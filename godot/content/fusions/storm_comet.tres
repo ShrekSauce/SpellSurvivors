@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_storm_comet.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "storm_comet"
+display_name = "Storm Comet"
+kind = 3
+color = Color(1.0, 0.85, 0.4, 1)
+icon_shape = "storm_comet"
+cooldown = 2.2
+damage = 144.1
+speed = 10.0
+radius = 2.2
+range = 10.0
+status_time = 2.5
+status_power = 8.0
+pool_time = 4.0
+fx_count = 2
+fx_interval = 0.4
+fx_power = 0.8
+ability = "comet_storm"
+blurb = "The fireball lands, then lightning keeps striking whatever stands in its flames."
+max_level = 5
+fusion_parents = PackedStringArray("fireball", "chain_spark")
+icon = ExtResource("2")

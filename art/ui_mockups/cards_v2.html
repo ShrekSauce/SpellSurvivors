@@ -1,0 +1,122 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans)}
+  .label{font-weight:600;margin:18px 0 6px;font-size:15px}
+  .label span{font-weight:400;color:var(--muted-foreground);font-size:13px;margin-left:6px}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;
+    background:radial-gradient(circle at 30% 70%,#a65a5a 0 9px,transparent 10px),radial-gradient(circle at 72% 30%,#7f9a6e 0 10px,transparent 11px),linear-gradient(#5f7f56,#536f4b);
+    font-family:"Trebuchet MS",var(--font-sans)}
+  .dim{position:absolute;inset:0;background:rgba(10,12,30,.55)}
+  .row{position:absolute;left:0;right:0;top:24%;display:flex;justify-content:center;gap:14px}
+  .title{position:absolute;top:6%;width:100%;text-align:center}
+  .sub{position:absolute;top:15%;width:100%;text-align:center;color:#fff;font:700 11px "Trebuchet MS";opacity:.85}
+  svg.ic{width:64px;height:64px}
+
+  /* A — Faceted gem */
+  .a .title span{font:900 22px "Trebuchet MS";color:#fff;letter-spacing:2px;text-shadow:0 3px 0 #202340,0 0 18px #53ecff88}
+  .a .card{width:25%;aspect-ratio:3/4.1;border-radius:14px;position:relative;overflow:hidden;color:#fff;
+    background:linear-gradient(150deg,var(--c1) 0 30%,var(--c2) 30% 55%,#202340 55%);border:2px solid var(--edge);box-shadow:0 0 0 3px #202340,0 8px 18px rgba(0,0,0,.5)}
+  .a .card.sel{transform:translateY(-8px);box-shadow:0 0 0 3px #202340,0 0 0 5px var(--edge),0 0 26px var(--edge)}
+  .a .gem{position:absolute;left:50%;top:9%;transform:translateX(-50%);width:76px;height:76px;display:grid;place-items:center;
+    clip-path:polygon(50% 0,100% 30%,100% 70%,50% 100%,0 70%,0 30%);background:#202340}
+  .a .gem i{position:absolute;inset:3px;clip-path:inherit;background:radial-gradient(circle at 40% 35%,var(--c1),var(--c2))}
+  .a .gem svg{position:relative;width:46px;height:46px}
+  .a .tag{position:absolute;top:8px;left:8px;font:900 8px "Trebuchet MS";letter-spacing:1px;padding:2px 6px;border-radius:4px;background:#202340;color:var(--edge)}
+  .a .rar{position:absolute;top:8px;right:8px;font:900 8px "Trebuchet MS";padding:2px 6px;border-radius:4px;background:var(--rar);color:#202340}
+  .a .body{position:absolute;left:0;right:0;top:50%;padding:0 10px;text-align:center}
+  .a .nm{font:900 14px "Trebuchet MS"}
+  .a .st{margin-top:6px;font-size:10px;line-height:1.55;text-align:left;background:rgba(255,255,255,.06);border-radius:6px;padding:4px 7px}
+  .a .st b{color:#8fe38a}
+  .a .pips{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:4px}
+  .a .pips i{width:9px;height:12px;clip-path:polygon(50% 0,100% 35%,50% 100%,0 35%);background:#3a3f66}.a .pips i.on{background:var(--edge)}
+
+  /* B — Grimoire page */
+  .b .title span{display:inline-block;font:900 20px Georgia,serif;color:#202340;background:#fdf5e8;padding:3px 18px;border:3px solid #202340;border-radius:6px;box-shadow:0 4px 0 #202340}
+  .b .card{width:25%;aspect-ratio:3/4.1;background:#fdf5e8;border:3px solid #202340;border-radius:8px;box-shadow:0 5px 0 #202340;position:relative;color:#202340;text-align:center;padding:8px;box-sizing:border-box}
+  .b .card.sel{transform:translateY(-6px) rotate(-1deg)}
+  .b .win{height:42%;border:2px solid #202340;border-radius:4px;display:grid;place-items:center;background:linear-gradient(160deg,var(--c1),var(--c2));position:relative}
+  .b .ribbon{position:absolute;bottom:-9px;left:50%;transform:translateX(-50%);font:900 8px "Trebuchet MS";letter-spacing:1px;background:#202340;color:#fdf5e8;padding:2px 8px;border-radius:3px;white-space:nowrap}
+  .b .nm{font:700 15px Georgia,serif;margin-top:14px}
+  .b .ds{font-size:10px;margin-top:4px;line-height:1.4;color:#3a3f66}
+  .b .ds b{color:#2f8a3a}
+  .b .corner{position:absolute;top:-8px;right:-8px;width:22px;height:22px;border-radius:50%;background:var(--rar);border:2px solid #202340;font:900 10px Georgia;display:grid;place-items:center}
+  .b .pips{position:absolute;bottom:8px;left:0;right:0;font-size:11px;letter-spacing:2px}
+
+  /* C — Chunky v2 */
+  .c .title span{display:inline-block;transform:rotate(-2deg);background:#ffd23f;color:#3a2a00;font:900 20px "Trebuchet MS";padding:4px 18px;border-radius:999px;border:3px solid #202340;box-shadow:0 4px 0 #202340}
+  .c .card{width:25%;aspect-ratio:3/4.1;border-radius:18px;border:3px solid #202340;box-shadow:0 6px 0 #202340;background:#fff;position:relative;overflow:hidden;color:#202340;text-align:center}
+  .c .card.sel{transform:translateY(-6px) scale(1.04)}
+  .c .scene{height:46%;position:relative;background:
+      linear-gradient(135deg,transparent 0 40%,rgba(255,255,255,.18) 40% 60%,transparent 60%),
+      linear-gradient(200deg,var(--c1),var(--c2));display:grid;place-items:center;border-bottom:3px solid #202340}
+  .c .scene:after{content:"";position:absolute;left:0;right:0;bottom:0;height:22%;background:rgba(32,35,64,.25);clip-path:polygon(0 60%,20% 20%,45% 70%,70% 10%,100% 50%,100% 100%,0 100%)}
+  .c .scene svg{position:relative;z-index:1;width:58px;height:58px;filter:drop-shadow(0 3px 0 #202340)}
+  .c .tag{position:absolute;top:7px;left:7px;z-index:2;font:900 8px "Trebuchet MS";background:#202340;color:#fff;border-radius:999px;padding:2px 7px}
+  .c .rar{position:absolute;top:7px;right:7px;z-index:2;font:900 8px "Trebuchet MS";background:var(--rar);border:2px solid #202340;border-radius:999px;padding:1px 6px}
+  .c .nm{font:900 14px "Trebuchet MS";margin-top:8px}
+  .c .st{font-size:10px;margin:5px 10px 0;text-align:left;line-height:1.6}
+  .c .st div{display:flex;justify-content:space-between;border-bottom:1.5px dashed #e3e3e3}
+  .c .st b{color:#2f8a3a}
+  .c .pips{position:absolute;bottom:8px;left:0;right:0;display:flex;justify-content:center;gap:3px}
+  .c .pips i{width:10px;height:10px;border-radius:3px;background:#ddd;border:1.5px solid #202340}.c .pips i.on{background:var(--edge)}
+</style></head><body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <g id="bolt"><polygon points="32,4 44,24 36,24 46,60 20,30 30,30 22,4" fill="#53ecff" stroke="#202340" stroke-width="3" stroke-linejoin="round"/></g>
+  <g id="orbit"><circle cx="32" cy="32" r="18" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="4 4"/>
+    <polygon points="32,6 38,14 32,22 26,14" fill="#c79bff" stroke="#202340" stroke-width="2.5"/><polygon points="54,38 58,46 50,50 46,42" fill="#c79bff" stroke="#202340" stroke-width="2.5"/><polygon points="12,40 18,36 22,44 14,48" fill="#c79bff" stroke="#202340" stroke-width="2.5"/><circle cx="32" cy="32" r="5" fill="#fff" stroke="#202340" stroke-width="2.5"/></g>
+  <g id="boots"><path d="M20,10 h14 v26 l14,6 v10 h-28z" fill="#ffa24c" stroke="#202340" stroke-width="3" stroke-linejoin="round"/><path d="M12,24 h6 M8,32 h10 M12,40 h6" stroke="#fff" stroke-width="3" stroke-linecap="round"/></g>
+</defs></svg>
+
+<div class="label">A · Faceted gem <span>dark navy cards with faceted element colours, a gem icon frame, rarity and stat changes. Matches the low-poly art and the Grounded look.</span></div>
+<div class="screen a"><div class="dim"></div>
+  <div class="title"><span>LEVEL UP</span></div><div class="sub">Choose one · 1 / 2 / 3</div>
+  <div class="row">
+    <div class="card" style="--c1:#53ecff;--c2:#2f7fbf;--edge:#53ecff;--rar:#9ad0ff"><span class="tag">UPGRADE</span><span class="rar">RARE</span>
+      <div class="gem"><i></i><svg viewBox="0 0 64 64"><use href="#bolt"/></svg></div>
+      <div class="body"><div class="nm">Magic Bolt</div><div class="st">Damage 10 → <b>13</b><br>Cooldown 0.7s → <b>0.6s</b></div></div>
+      <div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+    <div class="card sel" style="--c1:#c79bff;--c2:#7654d8;--edge:#d8b8ff;--rar:#d8b8ff"><span class="tag">NEW SPELL</span><span class="rar">EPIC</span>
+      <div class="gem"><i></i><svg viewBox="0 0 64 64"><use href="#orbit"/></svg></div>
+      <div class="body"><div class="nm">Arcane Orbit</div><div class="st">3 shards circle you<br>6 dmg · hits <b>pierce</b></div></div>
+      <div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+    <div class="card" style="--c1:#ffc27a;--c2:#c46a2c;--edge:#ffc27a;--rar:#e0e0e0"><span class="tag">STAT</span><span class="rar">COMMON</span>
+      <div class="gem"><i></i><svg viewBox="0 0 64 64"><use href="#boots"/></svg></div>
+      <div class="body"><div class="nm">Swift Boots</div><div class="st">Move speed <b>+10%</b></div></div>
+      <div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+  </div>
+</div>
+
+<div class="label">B · Grimoire page <span>cream paper and navy ink, like Astra's model sheets. An illustrated window and a spellbook feel.</span></div>
+<div class="screen b"><div class="dim" style="background:rgba(10,12,30,.45)"></div>
+  <div class="title"><span>✦ Level Up ✦</span></div><div class="sub">Choose one · 1 / 2 / 3</div>
+  <div class="row">
+    <div class="card" style="--c1:#53ecff;--c2:#2f7fbf;--rar:#9ad0ff"><span class="corner">R</span>
+      <div class="win"><svg class="ic" viewBox="0 0 64 64"><use href="#bolt"/></svg><span class="ribbon">UPGRADE · LV 3</span></div>
+      <div class="nm">Magic Bolt</div><div class="ds">Damage 10 → <b>13</b>, Cooldown 0.7 → <b>0.6s</b></div><div class="pips">◆◆◆◇◇</div></div>
+    <div class="card sel" style="--c1:#c79bff;--c2:#7654d8;--rar:#d8b8ff"><span class="corner">E</span>
+      <div class="win"><svg class="ic" viewBox="0 0 64 64"><use href="#orbit"/></svg><span class="ribbon">NEW SPELL</span></div>
+      <div class="nm">Arcane Orbit</div><div class="ds">3 shards circle you, hitting for 6 damage.</div><div class="pips">◆◇◇◇◇</div></div>
+    <div class="card" style="--c1:#ffc27a;--c2:#c46a2c;--rar:#e0e0e0"><span class="corner">C</span>
+      <div class="win"><svg class="ic" viewBox="0 0 64 64"><use href="#boots"/></svg><span class="ribbon">STAT</span></div>
+      <div class="nm">Swift Boots</div><div class="ds">Move speed <b>+10%</b></div><div class="pips">◆◆◇◇◇</div></div>
+  </div>
+</div>
+
+<div class="label">C · Chunky v2 <span>today's style upgraded: an illustrated element scene, real icons, a stat table and rarity</span></div>
+<div class="screen c"><div class="dim" style="background:rgba(10,12,30,.4)"></div>
+  <div class="title"><span>LEVEL UP!</span></div><div class="sub" style="top:16%">Choose one · 1 / 2 / 3</div>
+  <div class="row" style="top:25%">
+    <div class="card" style="--c1:#53ecff;--c2:#2f7fbf;--edge:#53ecff;--rar:#9ad0ff"><div class="scene"><span class="tag">UPGRADE</span><span class="rar">RARE</span><svg viewBox="0 0 64 64"><use href="#bolt"/></svg></div>
+      <div class="nm">Magic Bolt</div><div class="st"><div><span>Damage</span><span>10 → <b>13</b></span></div><div><span>Cooldown</span><span>0.7 → <b>0.6s</b></span></div></div>
+      <div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+    <div class="card sel" style="--c1:#c79bff;--c2:#7654d8;--edge:#c79bff;--rar:#d8b8ff"><div class="scene"><span class="tag">NEW SPELL</span><span class="rar">EPIC</span><svg viewBox="0 0 64 64"><use href="#orbit"/></svg></div>
+      <div class="nm">Arcane Orbit</div><div class="st"><div><span>Shards</span><span>3</span></div><div><span>Damage</span><span>6</span></div></div>
+      <div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+    <div class="card" style="--c1:#ffc27a;--c2:#c46a2c;--edge:#ffa24c;--rar:#e0e0e0"><div class="scene"><span class="tag">STAT</span><span class="rar">COMMON</span><svg viewBox="0 0 64 64"><use href="#boots"/></svg></div>
+      <div class="nm">Swift Boots</div><div class="st"><div><span>Move speed</span><span><b>+10%</b></span></div></div>
+      <div class="pips"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
+  </div>
+</div>
+</body></html>

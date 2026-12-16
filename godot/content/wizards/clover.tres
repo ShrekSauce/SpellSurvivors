@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_clover.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "clover"
+display_name = "Clover"
+element = "NATURE"
+accent_color = Color(0.4941, 0.8784, 0.5412, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "thornline"
+passive_id = "hp_regen"
+passive_text = "HP regen: 1 HP/s"
+description = "Hedge witch. Mends herself by 1% of her max HP every second."
+spell_label = "Thornline"

@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/spirit_beam.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "spirit_beam"
+display_name = "Spirit Beam"
+icon_shape = "beam"
+kind = 6
+color = Color(0.95, 0.55, 1, 1)
+cooldown = 3.0
+damage = 6.0
+count = 1
+radius = 0.5
+range = 10.0
+duration = 0.4
+hit_cooldown = 0.1
+damage_per_level = 0.28
+cooldown_per_level = 0.93
+radius_per_level = 0.06
+count_every = 4
+apex_count = 1
+icon = ExtResource("2")

@@ -1,0 +1,115 @@
+extends Node
+## Autoload "GameSettings": loads, applies and saves user settings (user://settings.cfg).
+## Applied once on startup; the settings panel edits it through set_* + apply() + save().
+
+signal changed
+
+const PATH := "user://settings.cfg"
+const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const DEFAULT_SIZE := Vector2i(1280, 720)
+const DEFAULT_VOLUME := 0.7
+const TITLEBAR_ALLOWANCE := 48 # window decorations eat into the usable screen height
+
+var window_size := DEFAULT_SIZE
+var fullscreen := false
+var volume := DEFAULT_VOLUME # 0..1 linear, drives the Master bus
+var damage_numbers := true  # floating damage numbers (scenes/damage_numbers.gd)
+var screen_shake := true    # light camera shake on hits, bombs and big blasts
+var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
+var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
+var wizard := WizardDef.DEFAULT_ID # last wizard picked on the select screen (WizardDef id)
+
+var map := Sim.DEFAULT_MAP # last map picked (Sim.MAP_PATHS key)
+
+func _ready() -> void:
+	var had_file := load_settings()
+	for a in OS.get_cmdline_user_args(): # dev: --wizard=kiln plays that wizard (not saved unless a pick is made)
+		if a.begins_with("--wizard=") and WizardDef.has_id(a.substr(9)):
+			wizard = a.substr(9)
+		elif a.begins_with("--map=") and Sim.MAP_PATHS.has(a.substr(6)):
+			map = a.substr(6)
+		elif a == "--gfx=low" or a == "--gfx=high": # dev: force the graphics preset (not saved)
+			graphics_low = a == "--gfx=low"
+	apply(had_file) # no saved file: leave the project's default window untouched
+
+## Remembers the wizard picked on the select screen.
+func set_wizard(id: String) -> void:
+	if WizardDef.has_id(id):
+		wizard = id
+		save_settings()
+
+func set_map(id: String) -> void:
+	if Sim.MAP_PATHS.has(id):
+		map = id
+		save_settings()
+
+## Returns true if a settings file existed.
+func load_settings() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return false
+	window_size = Vector2i(int(cfg.get_value("display", "width", DEFAULT_SIZE.x)),
+		int(cfg.get_value("display", "height", DEFAULT_SIZE.y)))
+	fullscreen = bool(cfg.get_value("display", "fullscreen", false))
+	volume = clampf(float(cfg.get_value("audio", "master", DEFAULT_VOLUME)), 0.0, 1.0)
+	damage_numbers = bool(cfg.get_value("juice", "damage_numbers", true))
+	screen_shake = bool(cfg.get_value("juice", "screen_shake", true))
+	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
+	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
+	var w := str(cfg.get_value("game", "wizard", WizardDef.DEFAULT_ID))
+	wizard = w if WizardDef.has_id(w) else WizardDef.DEFAULT_ID
+	var m := str(cfg.get_value("game", "map", Sim.DEFAULT_MAP))
+	map = m if Sim.MAP_PATHS.has(m) else Sim.DEFAULT_MAP
+	return true
+
+func save_settings() -> int:
+	var cfg := ConfigFile.new()
+	cfg.set_value("display", "width", window_size.x)
+	cfg.set_value("display", "height", window_size.y)
+	cfg.set_value("display", "fullscreen", fullscreen)
+	cfg.set_value("display", "graphics", "low" if graphics_low else "high")
+	cfg.set_value("audio", "master", volume)
+	cfg.set_value("game", "wizard", wizard)
+	cfg.set_value("game", "map", map)
+	cfg.set_value("juice", "damage_numbers", damage_numbers)
+	cfg.set_value("juice", "screen_shake", screen_shake)
+	cfg.set_value("juice", "hit_stop", hit_stop)
+	return cfg.save(PATH)
+
+func apply(touch_window := true) -> void:
+	apply_volume(volume)
+	if is_inside_tree():
+		GraphicsPreset.apply(get_tree().root)
+	if touch_window and not TouchMode.is_phone():
+		_apply_window()
+	changed.emit()
+
+static func apply_volume(v: float) -> void:
+	var bus := AudioServer.get_bus_index("Master")
+	AudioServer.set_bus_mute(bus, v <= 0.001)
+	AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(v, 0.0001)))
+
+func _apply_window() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if fullscreen:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_size(window_size)
+	var screen := DisplayServer.window_get_current_screen()
+	var area := DisplayServer.screen_get_usable_rect(screen)
+	DisplayServer.window_set_position(area.position + (area.size - window_size) / 2 \
+		- Vector2i(0, TITLEBAR_ALLOWANCE / 3))
+
+## Common 16:9 sizes that fit the current screen (always at least one entry).
+func available_sizes() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if DisplayServer.get_name() != "headless":
+		var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen()).size
+		for s in SIZES:
+			if s.x <= usable.x and s.y + TITLEBAR_ALLOWANCE <= usable.y:
+				out.append(s)
+	if out.is_empty():
+		out.append(DEFAULT_SIZE)
+	return out

@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/moon_glaive.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "moon_glaive"
+display_name = "Moon Glaive"
+icon_shape = "glaive"
+kind = 7
+color = Color(0.72, 0.84, 1, 1)
+cooldown = 2.4
+damage = 14.0
+speed = 12.0
+count = 1
+radius = 0.75
+range = 7.5
+damage_per_level = 0.27
+cooldown_per_level = 0.93
+radius_per_level = 0.04
+count_every = 3
+apex_count = 1
+apex_radius = 0.3
+icon = ExtResource("2")
+late_damage_per_level = 1.0

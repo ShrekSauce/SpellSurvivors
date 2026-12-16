@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_tesla_ring.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "tesla_ring"
+display_name = "Tesla Ring"
+kind = 1
+color = Color(1.0, 0.95, 0.45, 1)
+icon_shape = "tesla_ring"
+damage = 44.1
+speed = 3.4
+count = 5
+radius = 0.55
+range = 3.4
+hit_cooldown = 0.5
+fx_interval = 0.4
+fx_power = 1.6
+fx_radius = 0.7
+ability = "tesla_arcs"
+blurb = "Lightning arcs between the orbiting shards and zaps anything crossing the ring."
+max_level = 5
+fusion_parents = PackedStringArray("orbit", "chain_spark")
+icon = ExtResource("2")

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_area.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "area"
+display_name = "Wide Sigil"
+amount = 0.1
+desc_format = "+%d%% spell area"
+color = Color(1, 0.75, 0.35, 1)
+icon_shape = "ring"
+icon = ExtResource("2")

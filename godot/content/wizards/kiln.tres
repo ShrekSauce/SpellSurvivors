@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_kiln.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "kiln"
+display_name = "Kiln"
+element = "FIRE"
+accent_color = Color(1, 0.4784, 0.302, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "fireball"
+passive_id = "burn_spreads"
+passive_text = "Burn spreads"
+description = "Furnace mage. Burning foes ignite the ones next to them."
+spell_label = "Fireball"

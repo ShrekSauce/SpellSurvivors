@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_satellite_battery.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "satellite_battery"
+display_name = "Satellite Battery"
+kind = 1
+color = Color(0.45, 0.6, 1.0, 1)
+icon_shape = "satellite_battery"
+damage = 268.2
+speed = 3.0
+count = 4
+radius = 0.6
+range = 3.0
+hit_cooldown = 0.5
+count_every = 2
+damage_per_level = 0.3
+fx_interval = 1.0
+fx_power = 1.2
+fx_radius = 10.0
+ability = "shard_fire"
+blurb = "Arcane shards circle you and each one fires bolts outward on its own."
+max_level = 5
+fusion_parents = PackedStringArray("bolt", "orbit")
+icon = ExtResource("2")

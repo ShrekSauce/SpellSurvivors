@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_wisp_choir.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "wisp_choir"
+display_name = "Wisp Choir"
+kind = 8
+color = Color(0.6, 1.0, 0.9, 1)
+icon_shape = "wisp_choir"
+cooldown = 0.6
+damage = 9.2
+speed = 18.0
+count = 4
+radius = 0.45
+range = 11.0
+pierce = 2
+duration = 1.0
+fx_count = 3
+fx_power = 0.5
+fx_radius = 2.2
+fx_interval = 3.0
+ability = "wisp_choir"
+blurb = "Five wisps each sing a fan of piercing shots, and every third volley they burst."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "wisp_familiar"
+evolve_tome = "luck"
+icon = ExtResource("2")

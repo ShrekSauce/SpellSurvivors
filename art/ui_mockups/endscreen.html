@@ -1,0 +1,88 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans)}
+  .label{font-weight:600;margin:18px 0 6px;font-size:15px}
+  .label span{font-weight:400;color:var(--muted-foreground);font-size:13px;margin-left:6px}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;
+    background:radial-gradient(circle at 30% 70%,#e58a8a 0 9px,transparent 10px),radial-gradient(circle at 72% 30%,#bfe0a8 0 10px,transparent 11px),radial-gradient(circle at 20% 25%,#c9c2d6 0 22px,transparent 23px),linear-gradient(#a7c79e,#98bb8e);
+    color:#222;font-family:"Trebuchet MS",var(--font-sans)}
+  .dim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+  .pill{display:inline-block;font:900 22px "Trebuchet MS";padding:4px 20px;border-radius:999px;border:3px solid #222;box-shadow:0 4px 0 #222;transform:rotate(-2deg)}
+  .win{background:#ffd23f}.lose{background:#ff6b6b;color:#fff;text-shadow:0 2px 0 #222}
+  .panel{background:#fff;border:3px solid #222;border-radius:18px;box-shadow:0 6px 0 #222}
+  .btn{display:inline-block;font:900 13px "Trebuchet MS";padding:7px 18px;border-radius:12px;border:3px solid #222;box-shadow:0 4px 0 #222;background:#fff}
+  .btn.go{background:#8fd16a}
+  .stat{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:2px dashed #e6e6e6}
+  .stat b{font-weight:900}
+  .center{position:absolute;left:0;right:0;text-align:center}
+
+  /* A */
+  .a .p{position:absolute;left:50%;top:22%;transform:translateX(-50%);width:44%;padding:14px 16px}
+  .a .big{display:flex;justify-content:space-around;margin:2px 0 8px}
+  .a .big div{text-align:center}.a .big b{display:block;font:900 22px "Trebuchet MS"}.a .big span{font-size:9px;letter-spacing:1px;color:#777}
+  /* B */
+  .b .l{position:absolute;left:5%;top:27%;width:40%;padding:12px 14px;box-sizing:border-box}
+  .b .r{position:absolute;right:5%;top:27%;width:46%;padding:12px 14px;box-sizing:border-box}
+  .b h4{margin:0 0 8px;font:900 12px "Trebuchet MS";letter-spacing:1px}
+  .bar{display:flex;align-items:center;gap:6px;font-size:11px;margin:6px 0}
+  .bar .ic{width:20px;height:20px;border-radius:6px;border:2px solid #222;display:grid;place-items:center;font-size:11px;flex:none}
+  .bar .t{width:62px}.bar .tr{flex:1;height:10px;border-radius:5px;background:#eee;border:1.5px solid #222;overflow:hidden}.bar .tr i{display:block;height:100%}
+  .bar .n{width:38px;text-align:right;font-weight:900}
+  /* C */
+  .c .row{position:absolute;left:4%;right:4%;top:23%;display:flex;gap:10px}
+  .c .col{flex:1;padding:10px;text-align:center;position:relative}
+  .c .av{width:34px;height:34px;border-radius:50%;margin:0 auto 4px;border:3px solid #222}
+  .c .nm{font:900 12px "Trebuchet MS"}
+  .c .mvp{position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#ffd23f;border:2px solid #222;border-radius:999px;font:900 9px "Trebuchet MS";padding:1px 7px}
+  .c .stat{font-size:10.5px}
+  .c .ready{margin-top:6px;font:900 9px "Trebuchet MS";padding:2px 6px;border-radius:999px;display:inline-block;border:2px solid #222}
+</style></head><body>
+
+<div class="label">A · Simple summary <span>one card: big numbers, a few stats, Retry / Menu</span></div>
+<div class="screen a"><div class="dim"></div>
+  <div class="center" style="top:7%"><span class="pill win">VICTORY!</span></div>
+  <div class="panel p">
+    <div class="big"><div><b>10:00</b><span>SURVIVED</span></div><div><b>1,284</b><span>KILLS</span></div><div><b>Lv 17</b><span>LEVEL</span></div></div>
+    <div class="stat"><span>Damage dealt</span><b>48,210</b></div>
+    <div class="stat"><span>Elites slain</span><b>9</b></div>
+    <div class="stat"><span>Gems collected</span><b>1,602</b></div>
+    <div class="stat" style="border:0"><span>Gold earned</span><b>🪙 240</b></div>
+  </div>
+  <div class="center" style="bottom:8%"><span class="btn go">↻ PLAY AGAIN</span>&nbsp;&nbsp;<span class="btn">MAIN MENU</span></div>
+</div>
+
+<div class="label">B · Spell breakdown <span>stats on the left, damage per spell on the right — shows the defeat version</span></div>
+<div class="screen b"><div class="dim"></div>
+  <div class="center" style="top:6%"><span class="pill lose">DEFEATED</span><div style="color:#fff;font:700 12px 'Trebuchet MS';margin-top:8px;text-shadow:0 1px 2px #000">Fell at 06:42 to a Brute</div></div>
+  <div class="panel l"><h4>RUN STATS</h4>
+    <div class="stat"><span>Kills</span><b>742</b></div>
+    <div class="stat"><span>Level</span><b>12</b></div>
+    <div class="stat"><span>Damage dealt</span><b>21,530</b></div>
+    <div class="stat"><span>Damage taken</span><b>1,140</b></div>
+    <div class="stat" style="border:0"><span>Gold earned</span><b>🪙 96</b></div>
+  </div>
+  <div class="panel r"><h4>DAMAGE BY SPELL</h4>
+    <div class="bar"><div class="ic" style="background:#8fd16a">⚡</div><span class="t">Magic Bolt</span><div class="tr"><i style="width:100%;background:#8fd16a"></i></div><span class="n">11.2k</span></div>
+    <div class="bar"><div class="ic" style="background:#6ab7ff">◎</div><span class="t">Frost Nova</span><div class="tr"><i style="width:58%;background:#6ab7ff"></i></div><span class="n">6.5k</span></div>
+    <div class="bar"><div class="ic" style="background:#c79bff">✦</div><span class="t">Orbit</span><div class="tr"><i style="width:34%;background:#c79bff"></i></div><span class="n">3.8k</span></div>
+  </div>
+  <div class="center" style="bottom:7%"><span class="btn go">↻ TRY AGAIN</span>&nbsp;&nbsp;<span class="btn">MAIN MENU</span></div>
+</div>
+
+<div class="label">C · Co-op scoreboard <span>one column per wizard, MVP badge, everyone readies up to restart</span></div>
+<div class="screen c"><div class="dim"></div>
+  <div class="center" style="top:6%"><span class="pill win">VICTORY!</span><div style="color:#fff;font:700 12px 'Trebuchet MS';margin-top:8px;text-shadow:0 1px 2px #000">Survived 10:00 · Team level 17</div></div>
+  <div class="row">
+    <div class="panel col"><div class="mvp">MVP</div><div class="av" style="background:#c56fe6"></div><div class="nm">Player 1</div>
+      <div class="stat"><span>Kills</span><b>512</b></div><div class="stat"><span>Damage</span><b>19.4k</b></div><div class="stat" style="border:0"><span>Revives</span><b>2</b></div><span class="ready" style="background:#8fd16a">READY</span></div>
+    <div class="panel col"><div class="av" style="background:#6ab7ff"></div><div class="nm">Player 2</div>
+      <div class="stat"><span>Kills</span><b>388</b></div><div class="stat"><span>Damage</span><b>14.1k</b></div><div class="stat" style="border:0"><span>Revives</span><b>0</b></div><span class="ready" style="background:#8fd16a">READY</span></div>
+    <div class="panel col"><div class="av" style="background:#ffa24c"></div><div class="nm">Player 3</div>
+      <div class="stat"><span>Kills</span><b>251</b></div><div class="stat"><span>Damage</span><b>9.8k</b></div><div class="stat" style="border:0"><span>Revives</span><b>3</b></div><span class="ready" style="background:#eee">…</span></div>
+    <div class="panel col"><div class="av" style="background:#8fd16a"></div><div class="nm">Player 4</div>
+      <div class="stat"><span>Kills</span><b>133</b></div><div class="stat"><span>Damage</span><b>4.9k</b></div><div class="stat" style="border:0"><span>Revives</span><b>1</b></div><span class="ready" style="background:#eee">…</span></div>
+  </div>
+  <div class="center" style="bottom:7%"><span class="btn go">↻ READY (2/4)</span>&nbsp;&nbsp;<span class="btn">LEAVE</span></div>
+</div>
+</body></html>

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/hourglass.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "cooldown"
+display_name = "Quick Hands"
+amount = 0.08
+desc_format = "Spells recharge %d%% faster"
+color = Color(0.85, 0.7, 1, 1)
+icon_shape = "clock"
+icon = ExtResource("2")

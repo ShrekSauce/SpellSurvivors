@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/thornline.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "thornline"
+display_name = "Thornline"
+icon_shape = "thorn"
+kind = 5
+color = Color(0.45, 0.9, 0.4, 1)
+cooldown = 1.7
+damage = 18.0
+speed = 22.0
+count = 6
+radius = 0.75
+range = 1.15
+status_time = 0.6
+damage_per_level = 0.3
+cooldown_per_level = 0.93
+radius_per_level = 0.08
+count_every = 2
+icon = ExtResource("2")
+apex_radius = 0.3
+apex_count = 1
+late_damage_per_level = 1.2

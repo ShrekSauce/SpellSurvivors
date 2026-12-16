@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_prism_pulse.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "prism_pulse"
+display_name = "Prism Pulse"
+kind = 2
+color = Color(0.85, 0.7, 1.0, 1)
+icon_shape = "prism_pulse"
+cooldown = 3.0
+damage = 48.0
+radius = 4.0
+duration = 0.5
+hit_cooldown = 0.12
+status_time = 1.5
+status_power = 0.3
+fx_count = 6
+fx_radius = 10.0
+fx_power = 0.5
+ability = "prism_rays"
+blurb = "A frost pulse that also fires six piercing beams outward."
+max_level = 5
+fusion_parents = PackedStringArray("spirit_beam", "nova")
+icon = ExtResource("2")

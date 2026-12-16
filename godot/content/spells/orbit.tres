@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/arcane_orbit.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "orbit"
+display_name = "Arcane Orbit"
+icon_shape = "orbit"
+kind = 1
+color = Color(0.8, 0.5, 1, 1)
+damage = 6.0
+speed = 3.2
+count = 3
+radius = 0.55
+range = 2.6
+hit_cooldown = 0.5
+count_every = 2
+radius_per_level = 0.04
+icon = ExtResource("2")
+apex_radius = 0.15
+damage_per_level = 0.25

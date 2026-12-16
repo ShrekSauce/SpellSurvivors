@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Imp"
+max_hp = 10.0
+speed = 1.95
+radius = 0.35
+contact_damage = 4.0
+color = Color(0.95, 0.3, 0.25, 1)
+scale = 0.8
+mesh_kind = 1
+xp_value = 1
+steer = 1
+intercept_ratio = 1.0
+intercept_lead_max = 1.2
+mix_from = 150.0
+mix_fade = 90.0
+turn_rate = 200.0

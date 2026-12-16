@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_volt.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "volt"
+display_name = "Volt"
+element = "STORM"
+accent_color = Color(1, 0.8902, 0.2235, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "chain_spark"
+passive_id = "quickstep"
+passive_text = "Quickstep: 3 hits, +15% speed"
+description = "Storm runner. A cast that hits three different foes gives her 15% move speed for 2 seconds."
+spell_label = "Chain Spark"

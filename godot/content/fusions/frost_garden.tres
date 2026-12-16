@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_frost_garden.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "frost_garden"
+display_name = "Frost Garden"
+kind = 2
+color = Color(0.6, 0.95, 0.85, 1)
+icon_shape = "frost_garden"
+cooldown = 3.5
+damage = 438.7
+radius = 5.0
+status_time = 1.5
+status_power = 0.5
+pool_time = 5.0
+fx_count = 8
+fx_power = 1.0
+fx_radius = 1.4
+ability = "frost_garden"
+blurb = "The nova raises a ring of ice spikes that freeze the ground for 5s."
+max_level = 5
+fusion_parents = PackedStringArray("nova", "thornline")
+icon = ExtResource("2")

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_crit.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "crit"
+display_name = "Keen Edge"
+amount = 0.05
+desc_format = "+%d%% crit chance, +%d%% dmg"
+color = Color(1, 0.85, 0.3, 1)
+icon_shape = "star"
+amount2 = 0.1
+icon = ExtResource("2")

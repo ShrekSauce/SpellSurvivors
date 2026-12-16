@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_meteor_lance.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "meteor_lance"
+display_name = "Meteor Lance"
+kind = 3
+color = Color(1.0, 0.62, 0.3, 1)
+icon_shape = "meteor_lance"
+cooldown = 2.0
+damage = 251.0
+speed = 12.0
+count = 1
+radius = 2.0
+range = 11.0
+status_time = 3.0
+status_power = 14.0
+pool_time = 3.0
+fx_count = 4
+fx_radius = 2.4
+ability = "meteor_line"
+blurb = "A line of meteors plunges toward the crowd, each leaving a burning pool."
+max_level = 5
+fusion_parents = PackedStringArray("bolt", "fireball")
+icon = ExtResource("2")

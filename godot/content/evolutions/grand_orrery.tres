@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_grand_orrery.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "grand_orrery"
+display_name = "Grand Orrery"
+kind = 1
+color = Color(0.85, 0.65, 1.0, 1)
+icon_shape = "grand_orrery"
+damage = 56.5
+speed = 3.4
+count = 6
+radius = 0.75
+range = 3.2
+hit_cooldown = 0.4
+fx_count = 8
+fx_radius = 1.7
+ability = "orrery"
+blurb = "Two counter-rotating rings of heavy shards."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "orbit"
+evolve_tome = "area"
+icon = ExtResource("2")

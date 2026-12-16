@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/swift_boots.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "move_speed"
+display_name = "Swift Boots"
+amount = 0.1
+desc_format = "+%d%% move speed"
+color = Color(0.45, 0.8, 1, 1)
+icon_shape = "boots"
+icon = ExtResource("2")

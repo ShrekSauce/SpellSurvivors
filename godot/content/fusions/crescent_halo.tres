@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_crescent_halo.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "crescent_halo"
+display_name = "Crescent Halo"
+kind = 1
+color = Color(0.9, 0.78, 1.0, 1)
+icon_shape = "crescent_halo"
+damage = 186.0
+speed = 3.0
+count = 4
+radius = 0.7
+range = 3.0
+hit_cooldown = 0.5
+fx_interval = 2.0
+fx_count = 2
+fx_power = 1.5
+fx_radius = 1.0
+ability = "crescent_throw"
+blurb = "Moon blades circle you and are hurled at foes, curving home again."
+max_level = 5
+fusion_parents = PackedStringArray("moon_glaive", "orbit")
+icon = ExtResource("2")

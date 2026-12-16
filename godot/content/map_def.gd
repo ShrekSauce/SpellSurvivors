@@ -1,0 +1,40 @@
+class_name MapDef
+extends Resource
+## Static description of one map (sim side, data only). All coordinates are world units on the
+## ground plane: Vector2(x, z), map centred on the origin. Built by tools/build_park_map.gd.
+## Collision queries live in core/map_collision.gd; visuals in scenes/park_map.gd.
+
+@export var display_name := "Park"
+## Outer lawn outline (closed, no repeated end point). The walkable area is this polygon
+## inset by `walk_inset` (the dense treeline eats the rim).
+@export var boundary := PackedVector2Array()
+@export var walk_inset := 2.0
+## Water polygons (river, stream, pond thickened from their centre paths). Slow, but walkable.
+@export var water: Array[PackedVector2Array] = []
+@export var water_names := PackedStringArray()   # "river" | "stream" | "pond", parallel to `water`
+@export var water_slow := 0.7                     # speed multiplier while wading
+## Bridges: oriented rects that cancel the water slow. angle is a rotation (radians) of the
+## rect about its centre in (x, z) coordinates; size is the full (x, z) extent before rotating.
+@export var bridge_centers := PackedVector2Array()
+@export var bridge_sizes := PackedVector2Array()
+@export var bridge_angles := PackedFloat32Array()
+## Circle blockers: (x, z, radius). kinds: "clump" (tree grove), "boulder", "lamp".
+@export var circle_blockers := PackedVector3Array()
+@export var circle_kinds := PackedStringArray()
+## Box blockers (oriented): centre, half extents, rotation (radians). kinds: "outcrop", "bench".
+@export var box_centers := PackedVector2Array()
+@export var box_halves := PackedVector2Array()
+@export var box_angles := PackedFloat32Array()
+@export var box_kinds := PackedStringArray()
+## Event clearings (x, z, radius): kept flat and open, drawn only in the F3 overlay.
+@export var clearings := PackedVector3Array()
+## Decoration only (no collision): small rocks standing in the water (x, z, radius).
+@export var island_rocks := PackedVector3Array()
+@export var spawn := Vector2.ZERO
+@export var decor_seed := 1234
+## Gold-cost chest spots (x, z): at the event clearings and along the routes between them.
+@export var chest_spots := PackedVector2Array()
+## Charge shrines (x, z): stand in the circle, pick 1 of 3 permanent buffs. Kept clear of chests, water and blockers.
+@export var shrine_spots := PackedVector2Array()
+## Curse shrines (x, z): dark obelisks. A short hold gives a reward and one permanent curse stack.
+@export var curse_spots := PackedVector2Array()

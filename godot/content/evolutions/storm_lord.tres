@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_storm_lord.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "storm_lord"
+display_name = "Storm Lord"
+kind = 4
+color = Color(1.0, 0.95, 0.5, 1)
+icon_shape = "storm_lord"
+cooldown = 0.6
+damage = 8.2
+radius = 5.0
+range = 10.0
+count = 5
+falloff = 0.88
+status_time = 0.3
+fx_power = 0.3
+fx_radius = 1.8
+ability = "storm_lord"
+blurb = "Lightning forks at every hop and detonates where it lands, stunning all nearby."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "chain_spark"
+evolve_tome = "crit"
+icon = ExtResource("2")

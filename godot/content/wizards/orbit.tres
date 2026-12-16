@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_orbit.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "orbit"
+display_name = "Orbit"
+element = "ARCANE"
+accent_color = Color(0.3255, 0.9255, 1, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "bolt"
+passive_id = "arcane_echo"
+passive_text = "Arcane Echo: 5th cast repeats"
+description = "Arcane scholar. Every fifth spell she casts echoes once for free."
+spell_label = "Magic Bolt"

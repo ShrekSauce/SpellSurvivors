@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_thunderclap.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "thunderclap"
+display_name = "Thunderclap"
+kind = 2
+color = Color(0.95, 0.95, 0.6, 1)
+icon_shape = "thunderclap"
+cooldown = 3.0
+damage = 58.0
+radius = 5.0
+status_time = 0.8
+fx_count = 6
+fx_power = 1.0
+fx_radius = 9.0
+ability = "clap_arcs"
+blurb = "The nova stuns, then lightning leaps out from its edge in six directions."
+max_level = 5
+fusion_parents = PackedStringArray("nova", "chain_spark")
+icon = ExtResource("2")

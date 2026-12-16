@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans)}
+  .label{font-weight:600;margin:18px 0 6px;font-size:15px}
+  .label span{font-weight:400;color:var(--muted-foreground);font-size:13px;margin-left:6px}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;
+    background:linear-gradient(#4d6a47,#425d3d);font-family:"Trebuchet MS",var(--font-sans)}
+  .dim{position:absolute;inset:0;background:rgba(10,12,30,.55)}
+  .title{position:absolute;top:5%;width:100%;text-align:center;font:900 22px "Trebuchet MS";color:#fff;letter-spacing:2px;text-shadow:0 3px 0 #202340}
+  .row{position:absolute;left:0;right:0;top:20%;display:flex;justify-content:center;align-items:flex-start;gap:14px}
+  img.ic{width:44px;height:44px;object-fit:contain;position:relative}
+  .rar{font:900 8px "Trebuchet MS";padding:2px 6px;border-radius:4px;color:#202340}
+  .r-c{background:#d8d8d8}.r-r{background:#6ab7ff}.r-e{background:#c79bff}.r-l{background:#ffd23f}
+
+  /* SPELL card: tall gem card (as now) */
+  .spell{width:24%;aspect-ratio:3/4.1;border-radius:14px;position:relative;overflow:hidden;color:#fff;
+    background:linear-gradient(150deg,var(--c1) 0 30%,var(--c2) 30% 55%,#202340 55%);border:2px solid var(--c1);box-shadow:0 0 0 3px #202340,0 8px 18px rgba(0,0,0,.5)}
+  .spell .kind{position:absolute;top:0;left:0;right:0;background:#202340;font:900 9px "Trebuchet MS";letter-spacing:2px;padding:4px 0;text-align:center;color:var(--c1)}
+  .spell .gem{position:absolute;left:50%;top:15%;transform:translateX(-50%);width:70px;height:70px;display:grid;place-items:center;clip-path:polygon(50% 0,100% 30%,100% 70%,50% 100%,0 70%,0 30%);background:#202340}
+  .spell .gem i{position:absolute;inset:3px;clip-path:inherit;background:radial-gradient(circle at 40% 35%,var(--c1),var(--c2))}
+  .spell .body{position:absolute;left:0;right:0;top:52%;padding:0 10px;text-align:center}
+  .spell .nm{font:900 14px "Trebuchet MS"}
+  .spell .st{margin-top:6px;font-size:10px;line-height:1.55;text-align:left;background:rgba(255,255,255,.07);border-radius:6px;padding:4px 7px}
+  .spell .st b{color:#8fe38a}
+  .spell .pips{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:4px}
+  .spell .pips i{width:9px;height:12px;clip-path:polygon(50% 0,100% 35%,50% 100%,0 35%);background:#3a3f66}.spell .pips i.on{background:var(--c1)}
+  .spell .rar{position:absolute;top:26px;right:8px}
+
+  /* PASSIVE card: short, parchment/stone tablet, round medallion, no gradient */
+  .pass{width:24%;aspect-ratio:3/3.1;margin-top:9%;border-radius:10px;position:relative;color:#202340;text-align:center;
+    background:#efe6d2;border:3px solid #202340;box-shadow:0 5px 0 #202340}
+  .pass:before{content:"";position:absolute;inset:5px;border:1.5px dashed #b9ab8c;border-radius:6px}
+  .pass .kind{position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#202340;color:#efe6d2;font:900 9px "Trebuchet MS";letter-spacing:2px;padding:3px 10px;border-radius:999px;white-space:nowrap}
+  .pass .med{width:58px;height:58px;border-radius:50%;margin:18px auto 4px;background:#fff;border:3px solid #202340;display:grid;place-items:center;box-shadow:inset 0 -4px 0 #e2d6bb}
+  .pass .med img{width:40px;height:40px}
+  .pass .nm{font:900 13px "Trebuchet MS"}
+  .pass .big{font:900 20px "Trebuchet MS";color:#2f8a3a;margin-top:2px}
+  .pass .rar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%)}
+  .pass .cnt{position:absolute;top:10px;right:12px;font:900 9px "Trebuchet MS";color:#8a7d60}
+
+  .key{display:flex;gap:16px;justify-content:center;position:absolute;bottom:4%;left:0;right:0;color:#fff;font-size:10px;opacity:.85}
+</style></head><body>
+
+<div class="label">Spell cards vs passive cards <span>different shape, material and layout, not just colour. Rarity is its own tag.</span></div>
+<div class="screen"><div class="dim"></div>
+  <div class="title">LEVEL UP</div>
+  <div class="row">
+    <div class="spell" style="--c1:#53ecff;--c2:#2f7fbf">
+      <div class="kind">⚔ SPELL UPGRADE</div><span class="rar r-r">RARE</span>
+      <div class="gem"><i></i><img class="ic" src="C:/Users/andre/Desktop/SpellSurvivors/art/icons/magic_bolt.png"></div>
+      <div class="body"><div class="nm">Magic Bolt · Lv 3</div><div class="st">Damage 10 → <b>14</b><br>Cooldown 0.7s → <b>0.6s</b></div></div>
+      <div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+    <div class="pass">
+      <div class="kind">✦ PASSIVE</div><span class="cnt">2 / 5</span>
+      <div class="med"><img src="C:/Users/andre/Desktop/SpellSurvivors/art/icons/swift_boots.png"></div>
+      <div class="nm">Swift Boots</div><div class="big">+10%</div><div style="font-size:10px">move speed</div>
+      <span class="rar r-c">COMMON</span></div>
+    <div class="spell" style="--c1:#c79bff;--c2:#7654d8">
+      <div class="kind">★ NEW SPELL</div><span class="rar r-e">EPIC</span>
+      <div class="gem"><i></i><img class="ic" src="C:/Users/andre/Desktop/SpellSurvivors/art/icons/arcane_orbit.png"></div>
+      <div class="body"><div class="nm">Arcane Orbit</div><div class="st">3 shards circle you<br>9 dmg (epic +50%)</div></div>
+      <div class="pips"><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+  </div>
+  <div class="key"><span>Tall gem card = spell (new or upgrade)</span><span>Short stone tablet with a medallion = passive stat</span><span>Rarity = coloured tag</span></div>
+</div>
+</body></html>

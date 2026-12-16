@@ -1,0 +1,1492 @@
+extends Node
+## Fixed-tick simulation. Owns all game state; ticks in _physics_process.
+## Rendering nodes only READ state from here. Input arrives only as InputCommands.
+
+signal player_added(id: int)
+signal ticked
+## Emitted when a queued level-up becomes the active one (the sim is paused until
+## it is answered). `cards` is an Array of card Dictionaries; a UI shows them and
+## calls apply_card(player_id, index). levelups_cleared fires when the queue empties.
+signal level_up(player_id: int, level: int, cards: Array)
+signal levelups_cleared
+## The pending level-up's cards were replaced (reroll or banish). The picker redraws; `level_up` is not re-emitted.
+signal cards_changed(player_id: int, level: int, cards: Array)
+enum RunState { RUNNING, VICTORY, DEFEAT }
+signal run_ended(state: int)
+signal run_restarted
+## The player's landing slam fired (presentation draws the burst).
+signal landing_slam(pos: Vector2, radius: float)
+
+# ---- One-frame presentation events. Plain values in sim space only, so a host can replicate them
+# ---- to clients, who play the VFX locally (see scenes/vfx_director.gd). No state hides in them.
+signal bolt_cast(pos: Vector2, dir: Vector2, spell_id: String, level: int)
+signal projectile_hit(pos: Vector2, spell_id: String, level: int)
+signal orbit_hit(pos: Vector2, spell_id: String, level: int)
+signal nova_cast(pos: Vector2, radius: float, spell_id: String, level: int)
+signal fireball_cast(pos: Vector2, dir: Vector2, spell_id: String, level: int)
+## A fireball landed: explosion radius and how long its burning pool lasts.
+signal fireball_land(pos: Vector2, radius: float, pool_time: float, spell_id: String, level: int)
+## One lightning link (from the caster or the previous target to the next one).
+signal chain_arc(from: Vector2, to: Vector2, spell_id: String, level: int)
+signal thorn_cast(pos: Vector2, dir: Vector2, spell_id: String, level: int)
+signal thorn_spike(pos: Vector2, radius: float, spell_id: String, level: int)
+## Spirit beam fired (the renderer follows the live Beam objects in spells.beams).
+signal beam_cast(pos: Vector2, dir: Vector2, length: float, width: float, duration: float, spell_id: String, level: int)
+signal glaive_cast(pos: Vector2, dir: Vector2, spell_id: String, level: int)
+signal glaive_hit(pos: Vector2, spell_id: String, level: int)
+## A player's spell damaged an enemy: final damage (damage tome and crit included) and the crit flag.
+## Fires for every hit, so connect cheaply (phase 3 damage numbers will throttle).
+signal enemy_damaged(pos: Vector2, amount: float, crit: bool, spell_id: String, owner: int)
+## An Arcane Echo repeat is about to fire at the caster.
+signal echo_cast(pos: Vector2)
+signal burn_spread(from: Vector2, to: Vector2)
+signal enemy_died(pos: Vector2, type_id: int, is_elite: bool)
+signal xp_collected(pos: Vector2, amount: int, big: bool)
+## A player gained at least one level (the level-up UI signal is level_up, above).
+signal player_leveled(player_id: int, pos: Vector2)
+signal player_dash(player_id: int, pos: Vector2, dir: Vector2)
+signal player_dash_end(player_id: int, pos: Vector2)
+signal enemy_proj_hit(pos: Vector2)
+signal spell_gained(player_id: int, pos: Vector2, spell_id: String)
+# ---- Loot (phase 3) and second wind (phase 7)
+## A player picked up gold (`amount` is final: Curse's bonus already applied).
+signal gold_collected(pos: Vector2, amount: int)
+## A power pickup was taken: "food" | "magnet" | "bomb" | "freeze".
+signal pickup_collected(kind: String, pos: Vector2, player_id: int)
+signal bomb_blast(pos: Vector2, radius: float)
+signal freeze_started(duration: float)
+## A chest opened (the sim pauses like a level-up; `items` are card-style dicts and are already applied).
+## `source` = "elite" | "map". The UI shows them and calls close_chest(player_id).
+signal chest_opened(player_id: int, items: Array, source: String)
+## A map chest was bought (the buy hold filled): position and gold paid.
+signal chest_bought(pos: Vector2, cost: int)
+## A player took a hit: damage, and the unit direction the blow travelled (attacker -> player; ZERO if unknown).
+signal player_hurt(player_id: int, amount: float, from_dir: Vector2)
+## A boss took a spell hit (for hit-stop / shake).
+signal boss_hit(pos: Vector2, amount: float, crit: bool)
+## A player would have died and was revived by their revive core.
+signal second_wind(player_id: int, pos: Vector2)
+
+## Two max-level spells merged into a fused spell / a max spell evolved (the flashy "FUSED!" moment).
+signal spell_fused(player_id: int, pos: Vector2, result_id: String, parents: PackedStringArray)
+signal spell_evolved(player_id: int, pos: Vector2, result_id: String, from_id: String)
+## Effects of fused / evolved spells (strikes, zones, pops); see SpellSystem.fx_event.
+signal fx_event(name: String, pos: Vector2, dir: Vector2, size: float, time: float, spell_id: String, level: int)
+
+# ---- Enemy hazards and bosses (phase 4)
+## A telegraphed hazard went off. kind: HazardManager.Kind; `style`: HazardManager.Style. A line carries its dir / length.
+signal hazard_fired(kind: int, pos: Vector2, radius: float, style: int, dir: Vector2, length: float)
+signal rock_spawned(pos: Vector2, radius: float)
+signal rock_gone(pos: Vector2, radius: float)
+## A Shielded elite's shield popped.
+signal shield_popped(pos: Vector2)
+## The boss entered phase 1 or 2 (0 based; 0 is the opening phase and isn't announced).
+signal boss_phase(phase: int, pos: Vector2)
+# ---- Interactables, team objectives and augments (phase 5)
+## A charge shrine filled (the sim pauses for the buff pick) / a curse shrine was taken: `reward` is "chest" or "gold".
+signal shrine_charged(index: int, pos: Vector2, player_id: int)
+signal curse_shrine_taken(index: int, pos: Vector2, player_id: int, reward: String)
+## A team objective appeared / began / was won / was lost (ObjectiveManager.Kind, position of the clearing).
+signal objective_started(kind: int, pos: Vector2)
+signal objective_engaged(kind: int, pos: Vector2)
+signal objective_succeeded(kind: int, pos: Vector2)
+signal objective_failed(kind: int, pos: Vector2, reason: String)
+signal crystal_hurt(pos: Vector2, hp_frac: float)
+## A pick (shrine buff or augment) is waiting; the sim is paused until pick_card(). kind: "shrine" | "augment".
+signal pick_offered(player_id: int, kind: String, cards: Array)
+## A pick was taken (the card that was chosen).
+signal pick_taken(player_id: int, kind: String, card: Dictionary)
+signal augment_added(player_id: int, spell_id: String, augment_id: String)
+## A Detonate augment went off on a non-projectile (projectile blasts are forwarded from ProjectileManager).
+signal aug_blast(pos: Vector2, radius: float, spell_id: String)
+
+## The final boss died: the run is won (run_ended follows at the end of the tick).
+signal boss_defeated(pos: Vector2)
+# ---- Co-op (M2)
+## The set of pending picks changed (a player answered, or a new one was presented). Co-op UIs re-check their own head.
+signal pending_changed
+## A co-op player fell (no second wind left) and bleeds out unless a teammate stands next to them.
+signal player_downed(player_id: int, pos: Vector2)
+signal player_revived(player_id: int, pos: Vector2)
+## A downed player bled out (dead for the rest of the run).
+signal player_bled_out(player_id: int, pos: Vector2)
+## A player left the run (disconnect after the grace period).
+signal player_removed(player_id: int)
+## The target time passed with the boss alive: the Gardener's Shades start hunting.
+signal final_pressure_started
+
+const MAP_PATHS := {
+	"park": "res://content/maps/park.tres",
+	"graveyard": "res://content/maps/graveyard.tres",
+}
+const DEFAULT_MAP := "park"
+## Map of the NEXT start_run(). Set by the menu / lobby (or --map=ID) before starting; identical on every peer in co-op.
+## start_run() does not reset it, so restart() and PLAY AGAIN keep the map.
+var map_id := DEFAULT_MAP
+const DEFAULT_WAVES := preload("res://content/wave_config.tres")
+static var PROGRESSION: ProgressionConfig = preload("res://content/progression_config.tres")   # (not const: the editor folds a const before the resource script is attached and reports parse errors)
+
+var run_seed: int = 0
+var tick: int = 0
+var tick_dt: float = 1.0 / 60.0
+var players: Dictionary = {}   # id -> PlayerState
+var rng_waves: SimRng
+var rng_drops: SimRng
+var rng_cards: SimRng
+var rng_combat: SimRng   # crit rolls
+var rng_loot: SimRng     # gold / pickup / chest rolls (own stream so loot never shifts drops or cards)
+var rng_haz: SimRng      # hazard targeting (spitter scatter, meteor spots)
+var rng_obj: SimRng      # shrine buff rolls, objective schedule / clearings, augment offers
+var shrines: ShrineManager       # charge and curse shrines standing on the map
+var objectives: ObjectiveManager # team objectives on the event clearings
+var hazards: HazardManager
+var final_pressure := false   # past the target time with the final boss alive
+var gold := 0            # team gold this run: bought chests spend it (meta currency comes later)
+var gold_earned := 0     # total gold picked up this run
+var chests: ChestManager # gold-cost chests standing on the map
+var enemies: EnemyManager
+var waves: WaveDirector
+var projectiles: ProjectileManager
+var spells: SpellSystem
+var pickups: PickupManager
+var progress: Progression
+var run_state: int = RunState.RUNNING
+var run_result: Dictionary = {}  # set when the run ends: {time, killer_type}
+var paused_for_levelup := false  # sim tick is skipped while true
+## Manual pause (pause menu, main menu idle): sim tick is skipped while true. Cleared by start_run.
+var paused := false
+## Dev toggle (--legacy): the pre-retune pacing and wave behaviour, for before/after comparisons.
+var legacy_tuning := false
+var player_speed := 0.0
+var dash_speed := 0.0
+var enemy_projectiles: EnemyProjectileManager
+var tick_usec := 0   # last tick's cost, for the debug HUD
+## Collision for the current map (boundary, water, blockers). Shared and read-only.
+var map: MapCollision
+## Half extent of the square the spatial hash and projectile culling cover (from the map).
+var arena_half := 60.0
+
+## Join data per player id: {"wizard": WizardDef id}. This is what a client sends to the host on join and
+## what the host replicates; restart() re-adds players from it.
+var player_joins: Dictionary = {}
+
+var _commands: Dictionary = {} # id -> latest InputCommand
+var _victory_pending := false  # the final boss died this tick: end the run when the tick finishes
+var _slam_at := -1             # tick of the pending landing slam (-1 none)
+var _pending: Array = []       # queued level-ups, each {player_id, level, cards}
+var _sid := 0                  # serial of the next pending entry (clients spot a new head by it)
+
+# ---- Co-op (M2). Solo never touches these: with one player every rule below falls back to the solo behaviour.
+const DOWN_BLEED := 30.0       # a downed co-op player bleeds out after this many seconds ...
+const REVIVE_TIME := 3.0       # ... unless a living teammate stands within REVIVE_RADIUS for this long
+const REVIVE_RADIUS := 2.2
+const REVIVE_HP := 0.4         # share of max HP a revived player gets back
+const REVIVE_INVULN := 1.5
+## The player this machine controls (the UI shows their picks and HUD). 0 in solo and on the host.
+var local_player_id := 0
+## Network client mirror: the sim never ticks; scenes/net/net_client.gd writes the host's snapshots into the managers.
+var net_client := false
+## Client: where InputCommands go instead of _commands (the prediction / send path). Unset = local sim.
+var input_sink: Callable
+## Client: pick actions (apply_card, reroll, ...) are forwarded here as (method, args) instead of running locally.
+var net_forward: Callable
+## Client: the end-of-run summary the host sent.
+var net_summary: Dictionary = {}
+## The card each player's picker highlights (player id -> index): a co-op pick timeout takes this one.
+var pick_highlight: Dictionary = {}
+## Players who left mid-run: id -> {"wizard", "stats"} (kept for the scoreboard).
+var departed: Dictionary = {}
+
+func _ready() -> void:
+	tick_dt = 1.0 / Engine.physics_ticks_per_second
+	for a in OS.get_cmdline_user_args():   # dev: --map=graveyard
+		if a.begins_with("--map=") and MAP_PATHS.has(a.substr(6)):
+			map_id = a.substr(6)
+	start_run(randi())
+
+func start_run(p_seed: int) -> void:
+	run_seed = p_seed
+	tick = 0
+	players.clear()
+	_commands.clear()
+	_pending.clear()
+	pick_highlight.clear()
+	departed.clear()
+	net_summary = {}
+	_slam_at = -1
+	paused_for_levelup = false
+	paused = false
+	run_state = RunState.RUNNING
+	run_result = {}
+	rng_waves = SimRng.stream(p_seed, "waves")
+	rng_drops = SimRng.stream(p_seed, "drops")
+	rng_cards = SimRng.stream(p_seed, "cards")
+	rng_combat = SimRng.stream(p_seed, "combat")
+	rng_loot = SimRng.stream(p_seed, "loot")
+	rng_haz = SimRng.stream(p_seed, "hazards")
+	rng_obj = SimRng.stream(p_seed, "objectives")
+	final_pressure = false
+	_victory_pending = false
+	gold = 0
+	gold_earned = 0
+	player_speed = 7.0 if legacy_tuning else PlayerState.CONFIG.move_speed
+	dash_speed = 24.0 if legacy_tuning else PlayerState.CONFIG.dash_speed
+	map = MapCollision.for_def(load(MAP_PATHS.get(map_id, MAP_PATHS[DEFAULT_MAP])) as MapDef)
+	arena_half = map.arena_half
+	enemies = EnemyManager.new(DEFAULT_WAVES.enemy_types, arena_half, legacy_tuning)
+	enemies.map = map
+	enemies.rng_crit = rng_combat
+	enemies.damaged.connect(enemy_damaged.emit)
+	enemies.player_hurt.connect(player_hurt.emit)
+	enemies.boss_hit.connect(boss_hit.emit)
+	enemies.on_lethal = _on_lethal
+	enemies.rng_haz = rng_haz
+	map.clear_dynamic()
+	hazards = HazardManager.new(enemies, map)
+	hazards.player_speed = player_speed
+	enemies.hazards = hazards
+	hazards.fired.connect(hazard_fired.emit)
+	hazards.rock_spawned.connect(rock_spawned.emit)
+	hazards.rock_gone.connect(rock_gone.emit)
+	enemies.shield_popped.connect(shield_popped.emit)
+	enemies.boss_phase.connect(boss_phase.emit)
+	enemy_projectiles = EnemyProjectileManager.new(enemies, arena_half)
+	enemies.projectiles = enemy_projectiles
+	waves = WaveDirector.new(DEFAULT_WAVES, rng_waves, enemies, arena_half, legacy_tuning)
+	waves.map = map
+	projectiles = ProjectileManager.new(enemies, arena_half)
+	spells = SpellSystem.new(enemies, projectiles)
+	spells.bolt_speed_mult = 20.0 / 15.0 if legacy_tuning else 1.0
+	pickups = PickupManager.new(PROGRESSION.max_gems, PROGRESSION.gem_fly_speed)
+	progress = Progression.new(PROGRESSION)
+	enemies.enemy_died.connect(_on_enemy_died)
+	pickups.collected.connect(_on_pickup_collected)
+	chests = ChestManager.new(map.def.chest_spots, PROGRESSION.map_chest_cost, PROGRESSION.map_chest_growth,
+		PROGRESSION.map_chest_hold)
+	chests.bought.connect(_on_chest_bought)
+	shrines = ShrineManager.new(map.def.shrine_spots, map.def.curse_spots)
+	shrines.charged.connect(_on_shrine_charged)
+	shrines.cursed.connect(_on_shrine_cursed)
+	objectives = ObjectiveManager.new(enemies, waves, map, rng_obj)
+	objectives.started.connect(objective_started.emit)
+	objectives.engaged.connect(objective_engaged.emit)
+	objectives.succeeded.connect(_on_objective_succeeded)
+	objectives.failed.connect(objective_failed.emit)
+	objectives.crystal_hurt.connect(crystal_hurt.emit)
+	projectiles.blasted.connect(aug_blast.emit)
+	spells.aug_blast.connect(aug_blast.emit)
+	spells.bolt_cast.connect(bolt_cast.emit)
+	spells.orbit_hit.connect(orbit_hit.emit)
+	spells.nova_cast.connect(nova_cast.emit)
+	spells.fireball_cast.connect(fireball_cast.emit)
+	spells.fireball_land.connect(fireball_land.emit)
+	spells.chain_arc.connect(chain_arc.emit)
+	spells.thorn_cast.connect(thorn_cast.emit)
+	spells.thorn_spike.connect(thorn_spike.emit)
+	spells.echo_cast.connect(echo_cast.emit)
+	spells.beam_cast.connect(beam_cast.emit)
+	spells.glaive_cast.connect(glaive_cast.emit)
+	spells.glaive_hit.connect(glaive_hit.emit)
+	spells.fx_event.connect(fx_event.emit)
+	enemies.burn_spread.connect(burn_spread.emit)
+	projectiles.hit.connect(projectile_hit.emit)
+	enemy_projectiles.hit_player.connect(enemy_proj_hit.emit)
+
+## Clean, frozen sim for the main menu: a fresh run with no players or enemies, not ticking.
+## PLAY calls start_run, which clears the pause.
+func enter_idle() -> void:
+	Engine.time_scale = 1.0
+	Engine.max_physics_steps_per_frame = 8
+	legacy_tuning = false
+	start_run(randi())
+	paused = true
+
+## Elapsed run time in seconds (paused time doesn't count: it's tick based).
+func run_time() -> float:
+	return tick * tick_dt
+
+## Starts a fresh run with a new seed, keeping the same player ids.
+func restart(p_seed: int = -1) -> void:
+	var joins := player_joins.duplicate(true)
+	start_run(randi() if p_seed < 0 else p_seed)
+	for id in joins:
+		add_player(id, joins[id].get("wizard", ""))
+	run_restarted.emit()
+
+## Dev helper: jump the run clock to `secs` and fill the arena to that time's density.
+func skip_to(secs: float) -> void:
+	tick = int(secs / tick_dt)
+	waves.skip_to(secs)
+	var center := map.def.spawn
+	for id in players:
+		center = players[id].pos
+		break
+	waves.spawn_burst(DEFAULT_WAVES.target_alive(secs) - enemies.count, center, 8.0, 28.0)
+
+func _check_run_end() -> void:
+	var any_alive := false
+	for id in players:
+		var p: PlayerState = players[id]
+		if p.alive:
+			any_alive = true
+		elif p.stats.died_at < 0.0 and not p.downed:
+			p.stats.died_at = run_time()
+	if _victory_pending:
+		_end_run(RunState.VICTORY)
+	elif not any_alive and not players.is_empty():
+		_end_run(RunState.DEFEAT)
+	elif run_time() >= DEFAULT_WAVES.run_length:
+		if not DEFAULT_WAVES.has_final_boss():
+			_end_run(RunState.VICTORY)   # no boss scheduled: surviving to the target time wins
+		elif not final_pressure:
+			final_pressure = true
+			waves.begin_final_pressure()
+			final_pressure_started.emit()
+
+func _end_run(state: int) -> void:
+	run_state = state
+	var killer := -1
+	var latest := -1.0
+	for id in players:
+		var st: PlayerStats = players[id].stats
+		if st.killed_by_type >= 0 and st.died_at >= latest:
+			latest = st.died_at
+			killer = st.killed_by_type
+	run_result = {"time": run_time() if state == RunState.VICTORY else maxf(latest, 0.0),
+		"killer_type": killer, "boss_killed": _victory_pending}
+	if state == RunState.VICTORY:
+		enemies.clear()
+		projectiles.count = 0
+		enemy_projectiles.count = 0
+		hazards.clear()
+		pickups.count = 0
+	_pending.clear()
+	if paused_for_levelup:
+		paused_for_levelup = false
+		levelups_cleared.emit()
+	run_ended.emit(state)
+
+## Everything the end screen shows. Totals are summed over players; the per-player
+## breakdown is kept for a future co-op scoreboard.
+func run_summary() -> Dictionary:
+	if net_client and not net_summary.is_empty():
+		return net_summary   # a network client shows the host's numbers
+	var by_spell := {}
+	var kills := 0
+	var taken := 0.0
+	var dealt := 0.0
+	var per_player := {}
+	for id in players:
+		var st: PlayerStats = players[id].stats
+		kills += st.kills
+		taken += st.damage_taken
+		dealt += st.damage_dealt()
+		for k in st.damage_by_spell:
+			by_spell[k] = by_spell.get(k, 0.0) + st.damage_by_spell[k]
+		per_player[id] = st.to_dict()
+	return {"state": run_state, "time": run_result.get("time", run_time()),
+		"killer_type": run_result.get("killer_type", -1), "boss_killed": run_result.get("boss_killed", false), "kills": kills,
+		"level": progress.level, "damage_dealt": dealt, "damage_taken": taken,
+		"gold": int(PROGRESSION.gold_for(kills, progress.level) * (1.0 + curse_level())),
+		"gold_picked_up": gold_earned,
+		"damage_by_spell": by_spell, "per_player": per_player}
+
+## `wizard_id` is the WizardDef id from the player's join data (unknown / empty = the default wizard).
+## `spawn` defaults to the map's player spawn (up to four players fan out within 2 units of it).
+func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF) -> PlayerState:
+	var wiz := WizardDef.by_id(wizard_id if wizard_id != "" else WizardDef.DEFAULT_ID)
+	if spawn == Vector2.INF:
+		spawn = map.def.spawn + Vector2.from_angle(id * TAU / 4.0) * (2.0 if id > 0 else 0.0)
+	var p := PlayerState.new()
+	p.id = id
+	p.wizard_id = wiz.id
+	p.pos = spawn
+	p.prev_pos = spawn
+	p.passive_id = wiz.passive_id
+	# Starting spell: the wizard's own, or Magic Bolt if the id isn't a known spell.
+	var start := spell_def(wiz.starting_spell_id)
+	if start == null:
+		start = spell_def(WizardDef.FALLBACK_SPELL)
+	p.spells.append(SpellInstance.new(start))
+	_apply_passive(p)
+	player_joins[id] = {"wizard": wiz.id}
+	players[id] = p
+	enemies.stats[id] = p.stats
+	enemies.owners[id] = p
+	p.rerolls_left = PROGRESSION.reroll_charges
+	p.skips_left = PROGRESSION.skip_charges
+	p.banishes_left = PROGRESSION.banish_charges
+	if tick == 0 and players.size() == 1 and not legacy_tuning:
+		# Run start: groups already walking in, and a landing slam shortly after the drop.
+		waves.opening(p.pos)
+		_slam_at = int(DEFAULT_WAVES.landing_delay / tick_dt)
+	player_added.emit(id)
+	return p
+
+## Wizard passives (WizardDef.passive_id). Arcane Echo lives in SpellSystem (it reads echo_every).
+func _apply_passive(p: PlayerState) -> void:
+	match p.passive_id:
+		"arcane_echo":        # Orbit: every 5th spell cast repeats once for free
+			p.echo_every = SpellSystem.ECHO_EVERY
+		"burn_spreads":       # Kiln: a burning enemy that dies passes its burn to the 2 nearest enemies
+			enemies.spread_owners[p.id] = true
+		"chill_lasts_longer": # Rime: slows she applies last 50% longer
+			p.chill_mult = 1.5
+		"quickstep":          # Volt: see SpellSystem._fire_chain (3 distinct hits in one cast) and _step_player
+			p.quickstep = true
+		"second_orbit":       # Dusk: every 4th Moon Glaive cast returns a second time for half damage (SpellSystem._cast)
+			p.second_orbit_every = SpellSystem.SECOND_ORBIT_EVERY
+		"hp_regen":           # Clover: 1% of max HP per second (1 HP/s at 100 max HP), see _step_player
+			p.regen_per_sec = 0.01
+
+func submit_input(id: int, cmd: InputCommand) -> void:
+	if input_sink.is_valid():
+		input_sink.call(id, cmd)
+		return
+	_commands[id] = cmd
+
+## Render interpolation fraction; frozen at 1 while the sim is paused.
+func interp_fraction() -> float:
+	return 1.0 if paused or paused_for_levelup or run_state != RunState.RUNNING else Engine.get_physics_interpolation_fraction()
+
+func _physics_process(_delta: float) -> void:
+	if net_client or paused or paused_for_levelup or run_state != RunState.RUNNING:
+		return
+	var t0 := Time.get_ticks_usec()
+	tick += 1
+	for id in players:
+		_step_player(players[id], _commands.get(id))
+	if _slam_at >= 0 and tick >= _slam_at:
+		_do_landing_slam()
+	waves.tick(tick_dt, players)
+	enemies.tick(tick_dt, players)
+	hazards.tick(tick_dt, players)
+	enemy_projectiles.tick(tick_dt, players)
+	spells.tick(tick_dt, tick, players)
+	projectiles.tick(tick_dt)
+	pickups.tick(tick_dt, players)
+	chests.tick(tick_dt, players, gold)
+	shrines.tick(tick_dt, players)
+	objectives.tick(tick_dt, players, run_time())
+	if players.size() > 1:
+		_tick_downed()
+	_check_run_end()
+	# A dash is an edge trigger: consume it so it fires once per command.
+	for id in _commands:
+		_commands[id].dash = false
+	tick_usec = Time.get_ticks_usec() - t0
+	ticked.emit()
+
+## The opening landing slam: damages everything around the first player and tells the presentation.
+func _do_landing_slam() -> void:
+	_slam_at = -1
+	for id in players:
+		var p: PlayerState = players[id]
+		enemies.damage_in_radius(p.pos, DEFAULT_WAVES.landing_radius, DEFAULT_WAVES.landing_damage)
+		landing_slam.emit(p.pos, DEFAULT_WAVES.landing_radius)
+		return
+
+func _step_player(p: PlayerState, cmd: InputCommand) -> void:
+	var dt := tick_dt
+	p.prev_pos = p.pos
+	p.hurt_flash = maxf(0.0, p.hurt_flash - dt)
+	if not p.alive:
+		p.moving = false
+		p.vel = Vector2.ZERO
+		return # dead players can't move, dash or cast
+	if p.wind_invuln > 0.0:   # second wind: no damage source gets through (contact and shots check hurt_cd)
+		p.hurt_cd = maxf(p.hurt_cd, p.wind_invuln)
+		p.wind_invuln = maxf(0.0, p.wind_invuln - dt)
+	if p.regen_per_sec > 0.0 and p.hp < p.max_hp:
+		p.hp = minf(p.max_hp, p.hp + p.max_hp * p.regen_per_sec * dt)
+	if p.quickstep_left > 0.0:
+		p.quickstep_left -= dt
+		if p.quickstep_left <= 0.0:
+			p.quickstep_left = 0.0
+			p.speed_mult -= SpellSystem.QUICKSTEP_BONUS
+	move_player(p, cmd, true)
+
+## Movement and dash of one player for one tick (no damage, regen or casting). Shared by the sim and a network
+## client's prediction of its own wizard (`emit` false: the host's events play the dash VFX).
+func move_player(p: PlayerState, cmd: InputCommand, emit: bool) -> void:
+	var dt := tick_dt
+	p.dash_cd_left = maxf(0.0, p.dash_cd_left - dt)
+	var move := cmd.move if cmd else Vector2.ZERO
+	p.moving = move.length_squared() > 0.001
+
+	if cmd and cmd.dash and p.dash_cd_left <= 0.0 and not p.is_dashing():
+		# Dash along input, else along current facing (yaw 0 faces -Z).
+		p.dash_dir = move.normalized() if p.moving else Vector2(-sin(p.facing), -cos(p.facing))
+		p.dash_time_left = PlayerState.CONFIG.dash_time
+		p.dash_cd_left = PlayerState.CONFIG.dash_cooldown
+		if emit:
+			player_dash.emit(p.id, p.pos, p.dash_dir)
+
+	if p.is_dashing():
+		p.dash_time_left -= dt
+		p.pos = map.advance(p.pos, p.dash_dir * dash_speed * dt, PlayerState.RADIUS)
+		if p.dash_time_left <= 0.0 and emit:
+			player_dash_end.emit(p.id, p.pos)
+	elif p.moving:
+		p.pos = map.advance(p.pos, move * player_speed * p.speed_mult * dt, PlayerState.RADIUS)
+		p.facing = atan2(-move.x, -move.y)
+	p.vel = (p.pos - p.prev_pos) / dt
+	var wcfg := DEFAULT_WAVES
+	p.move_avg = p.move_avg.lerp(move, 1.0 - exp(-dt / wcfg.bias_tau))
+
+func _on_enemy_died(p: Vector2, type_id: int, is_elite: bool) -> void:
+	enemy_died.emit(p, type_id, is_elite)
+	objectives.note_kill()
+	var d := enemies.defs[type_id]
+	if d.final_boss:
+		_victory_pending = true
+		boss_defeated.emit(p)
+	var n := d.elite_gem_count if is_elite else 1
+	var v := d.xp_value * (2 if is_elite else 1)
+	for i in n:
+		var off := rng_drops.unit_circle() * rng_drops.randf_range(0.0, 0.8 if is_elite else 0.3)
+		pickups.spawn(p + off, v, rng_drops)
+	_drop_loot(p, is_elite)
+
+## Gold, power pickups and elite chests (all from the loot stream). Normal enemies: a coin 10% of the time and a
+## power pickup 0.4%; elites: a pile of gold, their chest and a power pickup half the time.
+func _drop_loot(p: Vector2, is_elite: bool) -> void:
+	var pc := PROGRESSION
+	if is_elite:
+		for i in pc.elite_gold_coins:
+			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 1.4), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
+		pickups.spawn(p, 0, rng_loot, PickupManager.KIND_CHEST)
+		if rng_loot.randf() < pc.elite_pickup_chance:
+			pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
+		return
+	if rng_loot.randf() < pc.gold_drop_chance:
+		var big := rng_loot.randf() < pc.gold_big_chance
+		pickups.spawn(p + rng_loot.unit_circle() * 0.3, 3 if big else 1, rng_loot, PickupManager.KIND_GOLD)
+	var drop_chance: float = pc.pickup_drop_chance * (pc.early_pickup_mult if run_time() < pc.early_pickup_minutes * 60.0 else 1.0)
+	if rng_loot.randf() < drop_chance:
+		pickups.spawn(p, 0, rng_loot, _roll_pickup_kind())
+
+func _roll_pickup_kind() -> int:
+	var w := PROGRESSION.pickup_weights
+	var total := 0.0
+	for x in w:
+		total += x
+	var roll := rng_loot.randf() * total
+	for i in w.size():
+		roll -= w[i]
+		if roll < 0.0:
+			return PickupManager.KIND_FOOD + i
+	return PickupManager.KIND_FOOD
+
+func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) -> void:
+	var pl: PlayerState = players.get(player_id)
+	match kind:
+		PickupManager.KIND_XP:
+			xp_collected.emit(pos, amount, amount >= 5)
+			grant_xp(amount * xp_gain())
+		PickupManager.KIND_GOLD:
+			var g := maxi(1, roundi(amount * (1.0 + curse_level())))   # Curse pays more gold
+			gold += g
+			gold_earned += g
+			gold_collected.emit(pos, g)
+		PickupManager.KIND_FOOD:
+			if pl:
+				pl.hp = minf(pl.max_hp, pl.hp + pl.max_hp * PROGRESSION.food_heal)
+			pickup_collected.emit("food", pos, player_id)
+		PickupManager.KIND_MAGNET:
+			pickups.vacuum()
+			pickup_collected.emit("magnet", pos, player_id)
+		PickupManager.KIND_BOMB:
+			var c := pl.pos if pl else pos
+			enemies.bomb(c, PROGRESSION.bomb_radius, player_id, PROGRESSION.bomb_elite_damage)
+			pickup_collected.emit("bomb", pos, player_id)
+			bomb_blast.emit(c, PROGRESSION.bomb_radius)
+		PickupManager.KIND_FREEZE:
+			enemies.freeze(PROGRESSION.freeze_time)
+			pickup_collected.emit("freeze", pos, player_id)
+			freeze_started.emit(PROGRESSION.freeze_time)
+		PickupManager.KIND_CHEST:
+			open_chest(player_id, "elite")
+
+## Team XP multiplier: the XP tome and Curse's bonus, averaged over living players (XP is a shared pool).
+func xp_gain() -> float:
+	var sum := 0.0
+	var n := 0
+	for id in players:
+		var p: PlayerState = players[id]
+		if p.alive:
+			sum += p.xp_mult * (1.0 + p.curse)
+			n += 1
+	return sum / n if n > 0 else 1.0
+
+## The curse the wave director applies: the highest among the players (a cursed wizard drags the party in).
+func curse_level() -> float:
+	var c := 0.0
+	for id in players:
+		c = maxf(c, (players[id] as PlayerState).curse)
+	return c
+
+## Adds team XP. Every level gained queues one card pick per living player.
+func grant_xp(amount: float) -> void:
+	var gained := progress.add_xp(amount)
+	for l in gained:
+		for id in players:
+			if players[id].alive or players[id].downed:
+				_pending.append({"player_id": id, "level": progress.level - gained + l + 1, "sid": _next_sid()})
+	if gained > 0:
+		for id in players:
+			if players[id].alive:
+				player_leveled.emit(id, players[id].pos)
+	if not paused_for_levelup:
+		_present_next()
+
+func _next_sid() -> int:
+	_sid += 1
+	return _sid
+
+## The first pending entry of `player_id` (their current level-up / chest / pick), or {}. Every player answers their own
+## head; with one player this is simply the front of the queue.
+func head_for(player_id: int) -> Dictionary:
+	for e in _pending:
+		if e["player_id"] == player_id:
+			return e
+	return {}
+
+## `player_id` -1 = the front of the queue (solo), otherwise that player's head.
+func _head(player_id: int) -> Dictionary:
+	if player_id < 0:
+		return _pending[0] if not _pending.is_empty() else {}
+	return head_for(player_id)
+
+## The level-up currently waiting for a pick: {player_id, level, cards}, or {} if none.
+func current_levelup(player_id := -1) -> Dictionary:
+	var h := _head(player_id)
+	return h if not h.is_empty() and not h.has("chest") and not h.has("pick") else {}
+
+## The shrine / augment pick being shown right now: {player_id, pick = "shrine" | "augment", cards}, or {}.
+func current_pick(player_id := -1) -> Dictionary:
+	var h := _head(player_id)
+	return h if not h.is_empty() and h.has("pick") else {}
+
+## The chest being shown right now: {player_id, items, source, chest = true}, or {}.
+func current_chest(player_id := -1) -> Dictionary:
+	var h := _head(player_id)
+	return h if not h.is_empty() and h.has("chest") else {}
+
+## Ids of the players who still have something to answer (co-op "Choosing..." chips).
+func choosing_players() -> Array:
+	var out: Array = []
+	for e in _pending:
+		if not out.has(e["player_id"]):
+			out.append(e["player_id"])
+	return out
+
+## Presents every player's head that isn't shown yet (in solo: the front of the queue, as before). The sim stays paused
+## until the queue is empty.
+func _present_next() -> void:
+	var i := 0
+	while i < _pending.size():
+		var head: Dictionary = _pending[i]
+		if not is_same(head_for(head["player_id"]), head) or head.get("shown", false):
+			i += 1
+			continue
+		if head.has("chest"):
+			head["shown"] = true
+			paused_for_levelup = true   # chests share the level-up pause: the sim waits for close_chest
+			chest_opened.emit(head["player_id"], head["items"], head["source"])
+			i += 1
+			continue
+		if head.has("pick"):
+			var ppl: PlayerState = players.get(head["player_id"])
+			if not head.has("cards"):
+				head["cards"] = _make_pick_cards(head["pick"], ppl) if ppl else []
+			if head["cards"].is_empty():
+				if head["pick"] == "augment" and ppl:
+					_grant_gold(AUGMENT_FALLBACK_GOLD)   # nothing to augment (every spell is full): gold instead
+				_pending.remove_at(i)
+				continue
+			head["shown"] = true
+			paused_for_levelup = true
+			pick_offered.emit(head["player_id"], head["pick"], head["cards"])
+			i += 1
+			continue
+		var pl: PlayerState = players.get(head["player_id"])
+		head["cards"] = make_cards(pl) if pl else []
+		if not head["cards"].is_empty():
+			head["shown"] = true
+			paused_for_levelup = true
+			level_up.emit(head["player_id"], head["level"], head["cards"])
+			i += 1
+			continue
+		_pending.remove_at(i)
+	pending_changed.emit()
+	if _pending.is_empty():
+		paused_for_levelup = false
+		levelups_cleared.emit()
+
+## Removes an answered pending entry and presents what comes next.
+func _resolve(entry: Dictionary) -> void:
+	for k in _pending.size():
+		if is_same(_pending[k], entry):
+			_pending.remove_at(k)
+			break
+	_present_next()
+
+var _spell_index: Dictionary = {}
+
+## Any spell def by id: base, fused or evolved.
+func spell_def(id: String) -> SpellDef:
+	if _spell_index.is_empty():
+		for pool in [PROGRESSION.spell_pool, PROGRESSION.fusion_pool, PROGRESSION.evolution_pool]:
+			for d in pool:
+				_spell_index[d.id] = d
+	return _spell_index.get(id)
+
+## The fusion whose parents are exactly these two base spells (either order), or null.
+func fusion_for(a: String, b: String) -> SpellDef:
+	for f in PROGRESSION.fusion_pool:
+		if (f.fusion_parents[0] == a and f.fusion_parents[1] == b) or (f.fusion_parents[0] == b and f.fusion_parents[1] == a):
+			return f
+	return null
+
+## The evolved form of a base spell, or null.
+func evolution_for(base_id: String) -> SpellDef:
+	for e in PROGRESSION.evolution_pool:
+		if e.evolves_from == base_id:
+			return e
+	return null
+
+## Fusions this player can take right now: both parents owned at max level.
+func fusion_options(pl: PlayerState) -> Array:
+	var out: Array = []
+	for f in PROGRESSION.fusion_pool:
+		if pl.banished.has(f.id):
+			continue
+		var a := pl.find_spell(f.fusion_parents[0])
+		var b := pl.find_spell(f.fusion_parents[1])
+		if a != null and b != null and a.level >= a.def.max_level and b.level >= b.def.max_level:
+			out.append(f)
+	return out
+
+## Evolutions this player can take right now: the base spell at max level and its tome at max.
+func evolution_options(pl: PlayerState) -> Array:
+	var out: Array = []
+	for e in PROGRESSION.evolution_pool:
+		if pl.banished.has(e.id):
+			continue
+		var sp := pl.find_spell(e.evolves_from)
+		var sd := stat_def(e.evolve_tome)
+		if sp != null and sp.level >= sp.def.max_level and sd != null and pl.stat_levels.get(e.evolve_tome, 0) >= sd.max_level:
+			out.append(e)
+	return out
+
+## Recipes one step from ready, for the HUD glow: {spell_id: "fusion"|"evolution", ...} for ready ones and
+## "fusion_near"/"evolution_near" when one level is missing; tomes of evolutions map the same way under their id.
+func recipe_hints(pl: PlayerState) -> Dictionary:
+	var out := {}
+	for f in PROGRESSION.fusion_pool:
+		var a := pl.find_spell(f.fusion_parents[0])
+		var b := pl.find_spell(f.fusion_parents[1])
+		if a == null or b == null:
+			continue
+		var miss := (a.def.max_level - a.level) + (b.def.max_level - b.level)
+		if miss == 0:
+			out[a.def.id] = "fusion"
+			out[b.def.id] = "fusion"
+		elif miss == 1:
+			for x in [a, b]:
+				if not out.has(x.def.id):
+					out[x.def.id] = "fusion_near"
+	for e in PROGRESSION.evolution_pool:
+		var sp := pl.find_spell(e.evolves_from)
+		var sd := stat_def(e.evolve_tome)
+		if sp == null or sd == null:
+			continue
+		var tl: int = pl.stat_levels.get(e.evolve_tome, 0)
+		var miss := (sp.def.max_level - sp.level) + (sd.max_level - tl)
+		if tl == 0 and miss > 0:
+			continue
+		if miss == 0:
+			out[sp.def.id] = "evolution"
+			out["tome:" + sd.id] = "evolution"
+		elif miss == 1:
+			if not out.has(sp.def.id):
+				out[sp.def.id] = "evolution_near"
+			out["tome:" + sd.id] = "evolution_near"
+	return out
+
+func stat_def(id: String) -> StatCardDef:
+	for d in PROGRESSION.stat_cards:
+		if d.id == id:
+			return d
+	return null
+
+## Icon data for a card: {shape, color, texture}. Cards stay plain ids + text.
+func card_visual(card: Dictionary) -> Dictionary:
+	if card["type"] == "augment":   # an augment card shows the spell it will go on
+		var sd := spell_def(card["spell_id"])
+		return {"shape": sd.icon_shape, "color": sd.color, "texture": sd.icon}
+	if card["type"] == "stat":
+		var s := stat_def(card["id"])
+		return {"shape": s.icon_shape, "color": s.color, "texture": s.icon}
+	var d := spell_def(card["id"])
+	return {"shape": d.icon_shape, "color": d.color, "texture": d.icon}
+
+## Visual data of the two ingredients of a FUSION / EVOLUTION card: [{shape, color, texture}, ...].
+func ingredient_visuals(card: Dictionary) -> Array:
+	var out: Array = []
+	if card["type"] == "fusion":
+		for pid in card["parents"]:
+			out.append(card_visual({"type": "spell_new", "id": pid}))
+	elif card["type"] == "evolution":
+		out.append(card_visual({"type": "spell_new", "id": card["from"]}))
+		out.append(card_visual({"type": "stat", "id": card["tome"]}))
+	return out
+
+## Dev: card index -> forced rarity id (e.g. ["rare", "epic"]; the last entry repeats). Empty = real rolls.
+var force_rarity := PackedStringArray()
+
+## Rarity tier for the `idx`-th card of an offer, rolled from the card RNG (luck grows with run time and the Luck tome).
+func _roll_rarity(idx: int, pl: PlayerState) -> int:
+	if not force_rarity.is_empty():
+		var k := PROGRESSION.rarity_ids.find(force_rarity[mini(idx, force_rarity.size() - 1)])
+		if k >= 0:
+			return k
+	return PROGRESSION.roll_rarity(rng_cards.randf(), run_time() / 60.0, pl.luck)
+
+## Rolls the rarity of an upgrade card and rewrites its numbers and description to match.
+## New-spell cards stay common. The card carries its own `mult` / `gain`, so apply_card needs no re-roll.
+func _apply_rarity(card: Dictionary, pl: PlayerState, idx: int) -> void:
+	card["rarity"] = "common"
+	if card["type"] == "spell_new" or card["type"] == "fusion" or card["type"] == "evolution":
+		return
+	var r := _roll_rarity(idx, pl)
+	card["rarity"] = PROGRESSION.rarity_ids[r]
+	if card["type"] == "stat":
+		var mult := PROGRESSION.rarity_stat_mult[r]
+		card["mult"] = mult
+		card["desc"] = stat_def(card["id"]).describe(mult, card["level"])
+	else:
+		var def := spell_def(card["id"])
+		var owned := pl.find_spell(card["id"])
+		var gain := clampi(PROGRESSION.rarity_spell_levels[r], 1, def.max_level - owned.level)
+		card["gain"] = gain
+		card["level"] = owned.level + gain
+		card["desc"] = def.describe_upgrade(owned.level, owned.level + gain)
+
+## Every card this player could be offered right now. Slots full: only upgrades of owned items.
+## Banished ids are gone for the run.
+func card_pool(pl: PlayerState) -> Array:
+	var pool: Array = []
+	var spell_room := pl.spells.size() < PROGRESSION.spell_slots
+	var tome_room := pl.tome_ids().size() < PROGRESSION.tome_slots
+	for def in PROGRESSION.spell_pool:
+		if pl.banished.has(def.id):
+			continue
+		var owned := pl.find_spell(def.id)
+		if owned == null:
+			if spell_room:
+				pool.append({"type": "spell_new", "id": def.id, "name": def.display_name,
+					"desc": def.describe_new(), "level": 1, "max_level": def.max_level})
+		elif owned.level < def.max_level:
+			pool.append({"type": "spell_level", "id": def.id, "name": def.display_name,
+				"desc": def.describe_upgrade(owned.level), "level": owned.level + 1,
+				"max_level": def.max_level, "augments": owned.augments.duplicate()})
+	for extra in [PROGRESSION.fusion_pool, PROGRESSION.evolution_pool]:
+		for def in extra:
+			var owned := pl.find_spell(def.id)
+			if owned != null and owned.level < def.max_level and not pl.banished.has(def.id):
+				pool.append({"type": "spell_level", "id": def.id, "name": def.display_name,
+					"desc": def.describe_upgrade(owned.level), "level": owned.level + 1, "max_level": def.max_level,
+					"augments": owned.augments.duplicate()})
+	for def in PROGRESSION.stat_cards:
+		if pl.banished.has(def.id):
+			continue
+		var taken: int = pl.stat_levels.get(def.id, 0)
+		if taken < def.max_level and (taken > 0 or tome_room):
+			pool.append({"type": "stat", "id": def.id, "name": def.display_name,
+				"desc": def.describe(1.0, taken + 1), "level": taken + 1, "max_level": def.max_level})
+	return pool
+
+## Draws `cards_offered` distinct cards for a player using the card RNG. Cards whose id is in `avoid`
+## are only used when the pool has too few others (a reroll should show something new).
+func make_cards(pl: PlayerState, avoid: Array = []) -> Array:
+	var pool := card_pool(pl)
+	if not avoid.is_empty():
+		var fresh := pool.filter(func(c): return not avoid.has(c["id"]))
+		if fresh.size() >= PROGRESSION.cards_offered:
+			pool = fresh
+	var cards: Array = []
+	while cards.size() < PROGRESSION.cards_offered and not pool.is_empty():
+		cards.append(pool.pop_at(rng_cards.randi_range(0, pool.size() - 1)))
+	for i in cards.size():
+		_apply_rarity(cards[i], pl, i)
+	_insert_special_cards(cards, pl, avoid)
+	return cards
+
+## Dev: forces the fusion odds (null = ProgressionConfig.fusion_odds).
+var fusion_odds_override := -1.0
+
+func _fusion_card(f: SpellDef) -> Dictionary:
+	return {"type": "fusion", "id": f.id, "name": f.display_name, "desc": f.describe_new(), "level": 1,
+		"max_level": f.max_level, "parents": Array(f.fusion_parents), "rarity": "common"}
+
+func _evolution_card(e: SpellDef) -> Dictionary:
+	return {"type": "evolution", "id": e.id, "name": e.display_name, "desc": e.describe_new(), "level": 1,
+		"max_level": e.max_level, "from": e.evolves_from, "tome": e.evolve_tome, "rarity": "common"}
+
+## FUSION and EVOLUTION cards take priority over ordinary cards: an available evolution is always offered, an
+## available fusion with `fusion_odds` (60%), at most one of each per level-up. They replace random ordinary cards
+## (a reroll avoiding repeats may skip them: ordinary cards in `avoid` are the ones being avoided, specials are not).
+func _insert_special_cards(cards: Array, pl: PlayerState, _avoid: Array) -> void:
+	var specials: Array = []
+	var evos := evolution_options(pl)
+	if not evos.is_empty():
+		specials.append(_evolution_card(evos[rng_cards.randi_range(0, evos.size() - 1)]))
+	var fuses := fusion_options(pl)
+	if not fuses.is_empty():
+		var odds: float = fusion_odds_override if fusion_odds_override >= 0.0 else PROGRESSION.fusion_odds
+		if rng_cards.randf() < odds:
+			specials.append(_fusion_card(fuses[rng_cards.randi_range(0, fuses.size() - 1)]))
+	for sc in specials:
+		if cards.size() < PROGRESSION.cards_offered:
+			cards.append(sc)
+		else:
+			var k := rng_cards.randi_range(0, cards.size() - 1)
+			while cards[k]["type"] == "fusion" or cards[k]["type"] == "evolution":
+				k = (k + 1) % cards.size()
+			cards[k] = sc
+
+# ---- Reroll / skip / banish: act on the pending level-up of `player_id` (network-ready like apply_card).
+
+func _pending_for(player_id: int) -> Dictionary:
+	if not players.has(player_id):
+		return {}
+	return current_levelup(player_id)
+
+## Replaces the hand with fresh cards. Costs a reroll charge.
+func reroll(player_id: int) -> bool:
+	if net_client:
+		return _forward("reroll", [player_id])
+	var head := _pending_for(player_id)
+	var pl: PlayerState = players.get(player_id)
+	if head.is_empty() or pl.rerolls_left <= 0:
+		return false
+	var ids: Array = head["cards"].map(func(c): return c["id"])
+	var cards := make_cards(pl, ids)
+	if cards.is_empty():
+		return false
+	pl.rerolls_left -= 1
+	head["cards"] = cards
+	cards_changed.emit(player_id, head["level"], cards)
+	return true
+
+## Declines this level-up. Costs a skip charge; hands back ProgressionConfig.skip_xp_refund XP.
+func skip(player_id: int) -> bool:
+	if net_client:
+		return _forward("skip", [player_id])
+	var head := _pending_for(player_id)
+	var pl: PlayerState = players.get(player_id)
+	if head.is_empty() or pl.skips_left <= 0:
+		return false
+	pl.skips_left -= 1
+	progress.xp += PROGRESSION.skip_xp_refund
+	_resolve(head)
+	return true
+
+## Removes the card at `card_index` from this player's pool for the rest of the run, and draws a replacement.
+## Costs a banish charge.
+func banish(player_id: int, card_index: int) -> bool:
+	if net_client:
+		return _forward("banish", [player_id, card_index])
+	var head := _pending_for(player_id)
+	var pl: PlayerState = players.get(player_id)
+	if head.is_empty() or pl.banishes_left <= 0:
+		return false
+	var cards: Array = head["cards"]
+	if card_index < 0 or card_index >= cards.size():
+		return false
+	pl.banishes_left -= 1
+	pl.banished[cards[card_index]["id"]] = true
+	var in_hand: Array = cards.map(func(c): return c["id"])
+	var pool := card_pool(pl).filter(func(c): return not in_hand.has(c["id"]))
+	if pool.is_empty():
+		cards.remove_at(card_index)
+	else:
+		var c: Dictionary = pool[rng_cards.randi_range(0, pool.size() - 1)]
+		_apply_rarity(c, pl, card_index)
+		cards[card_index] = c
+	if cards.is_empty():
+		_resolve(head)
+	else:
+		cards_changed.emit(player_id, head["level"], cards)
+	return true
+
+## One level of a tome for `pl`; `mult` is the rarity multiplier on its amount.
+func _apply_stat(pl: PlayerState, def: StatCardDef, mult := 1.0, track := true) -> void:
+	if track:
+		pl.stat_levels[def.id] = pl.stat_levels.get(def.id, 0) + 1
+	var amount: float = def.amount * mult
+	match def.id:
+		"move_speed": pl.speed_mult += amount
+		"max_hp":
+			pl.max_hp += amount
+			pl.hp += amount
+		"magnet": pl.magnet_radius *= 1.0 + amount
+		"cooldown": pl.cooldown_mult = maxf(0.4, pl.cooldown_mult * (1.0 - amount))
+		"area": pl.area_mult += amount
+		"damage": pl.damage_mult += amount
+		"duration": pl.duration_mult += amount
+		"projectiles":
+			if def.step_levels.has(pl.stat_levels[def.id]):
+				pl.bonus_projectiles += 1
+			else:
+				pl.proj_speed_mult += amount
+		"crit":
+			pl.crit_chance = minf(1.0, pl.crit_chance + amount)
+			pl.crit_mult += def.amount2 * mult
+		"luck": pl.luck += amount
+		"curse": pl.curse += amount
+		"xp": pl.xp_mult += amount
+		"armor": pl.armor += amount
+		"regen": pl.regen_per_sec += amount
+	if def.id == "curse":
+		waves.curse = curse_level()
+
+## Dev / test: gives `pl` `levels` levels of tome `id` at common rarity (no card, no slot check).
+func dev_give_tome(pl: PlayerState, id: String, levels := 1) -> void:
+	for i in levels:
+		_apply_stat(pl, stat_def(id))
+
+## Applies the chosen card of the pending level-up. Returns false if the call
+## doesn't match the pending pick (wrong player, bad index). Network-ready:
+## a host can feed this from a client's message.
+func apply_card(player_id: int, card_index: int) -> bool:
+	if net_client:
+		return _forward("apply_card", [player_id, card_index])
+	var head := current_levelup(player_id)
+	if head.is_empty() or not head.has("cards"):
+		return false
+	var cards: Array = head["cards"]
+	if card_index < 0 or card_index >= cards.size():
+		return false
+	var pl: PlayerState = players[player_id]
+	var card: Dictionary = cards[card_index]
+	match card["type"]:
+		"spell_new":
+			if pl.find_spell(card["id"]) == null:
+				pl.spells.append(SpellInstance.new(spell_def(card["id"])))
+				spell_gained.emit(player_id, pl.pos, card["id"])
+		"spell_level":
+			var sp := pl.find_spell(card["id"])
+			sp.level = mini(sp.level + int(card.get("gain", 1)), spell_def(card["id"]).max_level)
+		"stat":
+			_apply_stat(pl, stat_def(card["id"]), float(card.get("mult", 1.0)))
+		"fusion":
+			if not _apply_fusion(pl, spell_def(card["id"])):
+				return false
+		"evolution":
+			if not _apply_evolution(pl, spell_def(card["id"])):
+				return false
+	_resolve(head)
+	return true
+
+## Fusion: both parents are removed and the fused spell joins at level 1 (in the first parent's slot). Frees a slot.
+func _apply_fusion(pl: PlayerState, f: SpellDef) -> bool:
+	if f == null or not fusion_options(pl).has(f):
+		return false
+	var a := pl.find_spell(f.fusion_parents[0])
+	var b := pl.find_spell(f.fusion_parents[1])
+	var at := mini(pl.spells.find(a), pl.spells.find(b))
+	var fused := SpellInstance.new(f)
+	fused.augments = Augments.carry([a, b], f)   # up to 2 augments survive the merge (the ones the new spell can use)
+	pl.spells.erase(a)
+	pl.spells.erase(b)
+	pl.spells.insert(at, fused)
+	pl.echoes.clear()
+	pl.aug_echoes.clear()
+	spell_fused.emit(pl.id, pl.pos, f.id, f.fusion_parents)
+	return true
+
+## Evolution: the base spell is replaced in its slot by the evolved form (level 1); the tome stays.
+func _apply_evolution(pl: PlayerState, e: SpellDef) -> bool:
+	if e == null or not evolution_options(pl).has(e):
+		return false
+	var sp := pl.find_spell(e.evolves_from)
+	var evolved := SpellInstance.new(e)
+	evolved.augments = Augments.carry([sp], e)
+	pl.spells[pl.spells.find(sp)] = evolved
+	pl.echoes.clear()
+	pl.aug_echoes.clear()
+	spell_evolved.emit(pl.id, pl.pos, e.id, e.evolves_from)
+	return true
+
+
+# ---------------------------------------------------------------- Chests
+
+## How many items a chest holds: 1, 3 or 5 (ProgressionConfig.chest_counts), the bigger ones likelier with Luck (VS-style).
+## `source` "map" uses the better table of bought chests.
+func chest_item_count(pl: PlayerState, source := "elite") -> int:
+	var w := PROGRESSION.chest_map_weights if source == "map" else PROGRESSION.chest_weights
+	var total := 0.0
+	for i in w.size():
+		total += w[i] * (1.0 + pl.luck * PROGRESSION.chest_luck_scale[i])
+	var roll := rng_loot.randf() * total
+	for i in w.size():
+		roll -= w[i] * (1.0 + pl.luck * PROGRESSION.chest_luck_scale[i])
+		if roll < 0.0:
+			return PROGRESSION.chest_counts[i]
+	return PROGRESSION.chest_counts[0]
+
+## Opens a chest for `player_id`: rolls and applies the reward right away, then queues it for the UI like a level-up
+## (the sim pauses until close_chest). Returns the items.
+func open_chest(player_id: int, source := "elite", forced_count := -1) -> Array:
+	var pl: PlayerState = players.get(player_id)
+	if pl == null or not pl.alive:
+		return []
+	var items := roll_chest(pl, source, forced_count)
+	_pending.append({"player_id": player_id, "chest": true, "items": items, "source": source, "sid": _next_sid()})
+	if not paused_for_levelup:
+		_present_next()
+	return items
+
+## Dismisses the chest being shown. Returns false if there isn't one for this player.
+func close_chest(player_id: int) -> bool:
+	if net_client:
+		return _forward("close_chest", [player_id])
+	var head := current_chest(player_id)
+	if head.is_empty():
+		return false
+	_resolve(head)
+	return true
+
+## Rolls and applies a chest's rewards. An available evolution, then fusion, is granted first; the rest are +1 level of
+## something the player owns (spells below max, tomes already taken), distinct ids first; with nothing left to upgrade
+## the item is gold. Items are card dicts ({type: spell_level | stat | fusion | evolution | gold, ...}).
+func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array:
+	var n := forced_count if forced_count > 0 else chest_item_count(pl, source)
+	var items: Array = []
+	var evos := evolution_options(pl)
+	if not evos.is_empty() and items.size() < n:
+		var e: SpellDef = evos[rng_loot.randi_range(0, evos.size() - 1)]
+		if _apply_evolution(pl, e):
+			items.append(_evolution_card(e))
+	var fuses := fusion_options(pl)
+	if not fuses.is_empty() and items.size() < n:
+		var f: SpellDef = fuses[rng_loot.randi_range(0, fuses.size() - 1)]
+		if _apply_fusion(pl, f):
+			items.append(_fusion_card(f))
+	while items.size() < n:
+		var pool: Array = card_pool(pl).filter(func(c): return c["type"] == "spell_level" \
+			or (c["type"] == "stat" and c["level"] > 1 and c["id"] != "curse"))
+		var chosen: Array = items.map(func(c): return c.get("id", ""))
+		var fresh := pool.filter(func(c): return not chosen.has(c["id"]))
+		if not fresh.is_empty():
+			pool = fresh
+		if pool.is_empty():
+			var amount := roundi(PROGRESSION.chest_gold_fallback * (1.0 + curse_level()))
+			gold += amount
+			gold_earned += amount
+			items.append({"type": "gold", "id": "gold", "name": "Gold", "desc": "+%d gold" % amount, "amount": amount,
+				"level": 1, "max_level": 1, "rarity": "common"})
+			continue
+		var c: Dictionary = pool[rng_loot.randi_range(0, pool.size() - 1)]
+		c["rarity"] = "common"
+		if c["type"] == "spell_level":
+			var sp := pl.find_spell(c["id"])
+			sp.level = mini(sp.level + 1, spell_def(c["id"]).max_level)
+		else:
+			_apply_stat(pl, stat_def(c["id"]), 1.0)
+		items.append(c)
+	return items
+
+func _on_chest_bought(index: int, player_id: int, cost: int) -> void:
+	gold -= cost
+	chest_bought.emit(chests.pos[index], cost)
+	open_chest(player_id, "map")
+
+# ---------------------------------------------------------------- Second wind
+
+## EnemyManager.on_lethal: a hit that would kill a player is answered by their revive core (one per player per run;
+## in co-op this is per player until networking decides a team rule). Back at 50% HP, 2 s invulnerable, and a nova
+## that damages, stuns and shoves away everything around them. Returns true if the player was saved.
+func _second_wind(pl: PlayerState) -> bool:
+	if pl.second_wind_left <= 0:
+		return false
+	var pc := PROGRESSION
+	pl.second_wind_left -= 1
+	pl.hp = pl.max_hp * pc.second_wind_hp
+	pl.wind_invuln = pc.second_wind_invuln
+	pl.hurt_cd = maxf(pl.hurt_cd, pc.second_wind_invuln)
+	enemies.knockback(pl.pos, pc.second_wind_radius, pc.second_wind_knockback)
+	enemies.blast(pl.pos, pc.second_wind_radius, pc.second_wind_damage, pl.id, "second_wind",
+		EnemyManager.FX_STUN, pc.second_wind_stun)
+	second_wind.emit(pl.id, pl.pos)
+	return true
+
+# ---------------------------------------------------------------- Shrines, objectives and augments (phase 5)
+
+const AUGMENT_FALLBACK_GOLD := 100   # an objective reward when no spell can take an augment
+const CURSE_GOLD := 150              # curse shrine: the gold reward (before the curse bonus)
+const CURSE_CHEST_ODDS := 0.5        # curse shrine: chance the reward is a 3-item chest instead of gold
+const CURSE_CHEST_ITEMS := 3
+## Charge shrine buffs: permanent run bonuses, each rolled for rarity (x1 / 1.5 / 2 / 3 like tomes). They do not take a tome slot.
+## `amount` is the common value; `text` is the card line for it.
+const SHRINE_BUFFS := [
+	{"id": "damage", "amount": 0.08, "unit": "%", "text": "damage"},
+	{"id": "area", "amount": 0.10, "unit": "%", "text": "area"},
+	{"id": "armor", "amount": 1.0, "unit": "", "text": "armor"},
+	{"id": "crit", "amount": 0.05, "unit": "%", "text": "crit chance"},
+	{"id": "move_speed", "amount": 0.10, "unit": "%", "text": "move speed"},
+	{"id": "magnet", "amount": 0.15, "unit": "%", "text": "pickup range"},
+]
+
+func _grant_gold(amount: int) -> void:
+	gold += amount
+	gold_earned += amount
+
+func _on_shrine_charged(index: int, player_id: int) -> void:
+	shrine_charged.emit(index, shrines.pos[index], player_id)
+	var pl: PlayerState = players.get(player_id)
+	if pl:
+		pl.shrines_used += 1
+	_pending.append({"player_id": player_id, "pick": "shrine", "sid": _next_sid()})
+	if not paused_for_levelup:
+		_present_next()
+
+## Curse shrine: +1 curse stack for the run (the Curse tome's amount on the player's curse stat: tougher, faster and more
+## numerous enemies, richer XP and gold) and an immediate reward: a free 3-item chest, or a pile of gold.
+func _on_shrine_cursed(index: int, player_id: int) -> void:
+	var pl: PlayerState = players.get(player_id)
+	if pl == null:
+		return
+	add_curse_stack(pl)
+	var reward := "chest" if rng_obj.randf() < CURSE_CHEST_ODDS else "gold"
+	curse_shrine_taken.emit(index, shrines.pos[index], player_id, reward)
+	if reward == "chest":
+		open_chest(player_id, "map", CURSE_CHEST_ITEMS)
+	else:
+		_grant_gold(roundi(CURSE_GOLD * (1.0 + curse_level())))
+
+func add_curse_stack(pl: PlayerState) -> void:
+	pl.curse += stat_def("curse").amount
+	pl.curse_stacks += 1
+	waves.curse = curse_level()
+
+func _on_objective_succeeded(kind: int, pos: Vector2) -> void:
+	objective_succeeded.emit(kind, pos)
+	for id in players:
+		if players[id].alive or players[id].downed:
+			_pending.append({"player_id": id, "pick": "augment", "sid": _next_sid()})
+	if not paused_for_levelup:
+		_present_next()
+
+func _make_pick_cards(kind: String, pl: PlayerState) -> Array:
+	return _make_shrine_cards(pl) if kind == "shrine" else make_augment_cards(pl)
+
+## Three distinct shrine buffs, each with its own rarity roll.
+func _make_shrine_cards(pl: PlayerState) -> Array:
+	var pool: Array = SHRINE_BUFFS.duplicate()
+	var cards: Array = []
+	while cards.size() < 3 and not pool.is_empty():
+		var b: Dictionary = pool.pop_at(rng_obj.randi_range(0, pool.size() - 1))
+		var r := PROGRESSION.roll_rarity(rng_obj.randf(), run_time() / 60.0, pl.luck)
+		var mult: float = PROGRESSION.rarity_stat_mult[r]
+		var amt: float = b["amount"] * mult
+		var val := ("+%d%%" % roundi(amt * 100.0)) if b["unit"] == "%" else ("+%d" % roundi(amt) if is_equal_approx(amt, roundf(amt)) else "+%.1f" % amt)
+		cards.append({"type": "stat", "id": b["id"], "name": stat_def(b["id"]).display_name, "desc": "%s %s" % [val, b["text"]],
+			"level": 1, "max_level": 1, "rarity": PROGRESSION.rarity_ids[r], "mult": mult, "amount": amt, "shrine": true})
+	return cards
+
+## Offers for an objective reward: up to 3 (augment, spell) pairs from this player's spells, preferring different
+## augments on different spells. Empty if every spell is full or nothing applies.
+func make_augment_cards(pl: PlayerState) -> Array:
+	var pool: Array = []
+	for sp in pl.spells:
+		for id in Augments.options(sp):
+			pool.append([sp, id])
+	for i in range(pool.size() - 1, 0, -1):   # seeded shuffle
+		var j := rng_obj.randi_range(0, i)
+		var t = pool[i]
+		pool[i] = pool[j]
+		pool[j] = t
+	var cards: Array = []
+	var ids := {}
+	var spells_used := {}
+	for tier in 3:
+		for e in pool:
+			if cards.size() >= 3:
+				break
+			var sp: SpellInstance = e[0]
+			var id: String = e[1]
+			if cards.any(func(c): return c["id"] == id and c["spell_id"] == sp.def.id):
+				continue
+			if tier == 0 and (ids.has(id) or spells_used.has(sp.def.id)):
+				continue
+			if tier == 1 and ids.has(id):
+				continue
+			ids[id] = true
+			spells_used[sp.def.id] = true
+			cards.append({"type": "augment", "id": id, "spell_id": sp.def.id, "spell_name": sp.def.display_name,
+				"name": Augments.name_of(id), "desc": "For %s\n%s" % [sp.def.display_name, Augments.describe(id)],
+				"level": sp.augments.size() + 1, "max_level": Augments.MAX_PER_SPELL, "rarity": "common",
+				"augments": sp.augments.duplicate()})
+	return cards
+
+## Takes card `card_index` of the pending shrine / augment pick. Returns false if there is no such pick for this player.
+func pick_card(player_id: int, card_index: int) -> bool:
+	if net_client:
+		return _forward("pick_card", [player_id, card_index])
+	var head := current_pick(player_id)
+	if head.is_empty() or not head.has("cards"):
+		return false
+	var cards: Array = head["cards"]
+	if card_index < 0 or card_index >= cards.size():
+		return false
+	var pl: PlayerState = players.get(player_id)
+	var card: Dictionary = cards[card_index]
+	if pl != null:
+		if head["pick"] == "shrine":
+			apply_shrine_buff(pl, card)
+		else:
+			add_augment(pl, card["spell_id"], card["id"])
+	for k in _pending.size():
+		if is_same(_pending[k], head):
+			_pending.remove_at(k)
+			break
+	pick_taken.emit(player_id, head["pick"], card)
+	_present_next()
+	return true
+
+## Applies a shrine buff card to a player (permanent for the run, no tome slot).
+func apply_shrine_buff(pl: PlayerState, card: Dictionary) -> void:
+	var a: float = card.get("amount", 0.0)
+	match card["id"]:
+		"damage": pl.damage_mult += a
+		"area": pl.area_mult += a
+		"armor": pl.armor += a
+		"crit": pl.crit_chance = minf(1.0, pl.crit_chance + a)
+		"move_speed": pl.speed_mult += a
+		"magnet": pl.magnet_radius *= 1.0 + a
+
+## Puts augment `aug_id` on the player's spell `spell_id`. False if the spell is missing, full, already has it, or it
+## doesn't apply to that spell.
+func add_augment(pl: PlayerState, spell_id: String, aug_id: String) -> bool:
+	var sp := pl.find_spell(spell_id)
+	if sp == null or sp.augments.size() >= Augments.MAX_PER_SPELL or sp.augments.has(aug_id) or not Augments.applies(sp.def, aug_id):
+		return false
+	sp.augments.append(aug_id)
+	augment_added.emit(pl.id, spell_id, aug_id)
+	return true
+
+## Dev: queue an augment reward for player `id` right now (--objective-reward, tests).
+func queue_augment_pick(id: int) -> void:
+	_pending.append({"player_id": id, "pick": "augment", "sid": _next_sid()})
+	if not paused_for_levelup:
+		_present_next()
+
+## Dev: queue a shrine buff pick for player `id` right now.
+func queue_shrine_pick(id: int) -> void:
+	_pending.append({"player_id": id, "pick": "shrine", "sid": _next_sid()})
+	if not paused_for_levelup:
+		_present_next()
+
+# ---------------------------------------------------------------- Co-op (M2): downed / revive, leaving, net hooks
+
+func _forward(method: String, args: Array) -> bool:
+	if net_forward.is_valid():
+		net_forward.call(method, args)
+	return true
+
+## EnemyManager.on_lethal: the revive core first (per player), then in co-op the player goes down instead of dying.
+## Solo: exactly the old second-wind rule.
+func _on_lethal(pl: PlayerState) -> bool:
+	if _second_wind(pl):
+		return true
+	if players.size() > 1:
+		_go_down(pl)
+		return true
+	return false
+
+func _go_down(pl: PlayerState) -> void:
+	pl.hp = 0.0
+	pl.alive = false
+	pl.downed = true
+	pl.bleed_left = DOWN_BLEED
+	pl.revive_progress = 0.0
+	pl.dash_time_left = 0.0
+	pl.moving = false
+	player_downed.emit(pl.id, pl.pos)
+
+## Downed players bleed out; a living teammate standing next to one fills the revive (it drains when they step away).
+func _tick_downed() -> void:
+	var dt := tick_dt
+	for id in players:
+		var pl: PlayerState = players[id]
+		if not pl.downed:
+			continue
+		var helped := false
+		for jd in players:
+			var o: PlayerState = players[jd]
+			if o.alive and o.pos.distance_squared_to(pl.pos) <= REVIVE_RADIUS * REVIVE_RADIUS:
+				helped = true
+				break
+		if helped:
+			pl.revive_progress += dt
+			if pl.revive_progress >= REVIVE_TIME:
+				revive_player(pl)
+			continue
+		pl.revive_progress = maxf(0.0, pl.revive_progress - dt * 0.5)
+		pl.bleed_left -= dt
+		if pl.bleed_left <= 0.0:
+			pl.downed = false
+			pl.bleed_left = 0.0
+			pl.stats.died_at = run_time()
+			player_bled_out.emit(pl.id, pl.pos)
+
+func revive_player(pl: PlayerState) -> void:
+	pl.downed = false
+	pl.alive = true
+	pl.revive_progress = 0.0
+	pl.bleed_left = 0.0
+	pl.hp = pl.max_hp * REVIVE_HP
+	pl.wind_invuln = REVIVE_INVULN
+	pl.hurt_cd = maxf(pl.hurt_cd, REVIVE_INVULN)
+	pl.stats.killed_by_type = -1
+	pl.stats.died_at = -1.0
+	player_revived.emit(pl.id, pl.pos)
+
+## A player leaves the run for good (network disconnect after the grace period). Their stats stay for the scoreboard
+## and anything they still had to answer is dropped.
+func remove_player(id: int) -> void:
+	var pl: PlayerState = players.get(id)
+	if pl == null:
+		return
+	departed[id] = {"wizard": pl.wizard_id, "stats": pl.stats}
+	players.erase(id)
+	_commands.erase(id)
+	enemies.owners.erase(id)
+	player_joins.erase(id)
+	pick_highlight.erase(id)
+	var keep: Array = []
+	for e in _pending:
+		if e["player_id"] != id:
+			keep.append(e)
+	var changed := keep.size() != _pending.size()
+	_pending = keep
+	player_removed.emit(id)
+	if changed:
+		_present_next()
+
+## Auto-answers `player_id`'s head (co-op pick timeout, or a player who left): the highlighted card, or closes the chest.
+func auto_resolve(player_id: int) -> bool:
+	var h := head_for(player_id)
+	if h.is_empty():
+		return false
+	if h.has("chest"):
+		return close_chest(player_id)
+	var n: int = h.get("cards", []).size()
+	var idx: int = clampi(pick_highlight.get(player_id, 0), 0, maxi(n - 1, 0))
+	if h.has("pick"):
+		return pick_card(player_id, idx)
+	return apply_card(player_id, idx)

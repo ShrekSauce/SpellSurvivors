@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_permafrost.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "permafrost"
+display_name = "Permafrost"
+kind = 2
+color = Color(0.7, 0.92, 1.0, 1)
+icon_shape = "permafrost"
+cooldown = 2.6
+damage = 53.1
+radius = 7.0
+count = 2
+status_time = 3.0
+status_power = 0.75
+pool_time = 4.0
+fx_power = 0.8
+fx_radius = 0.9
+fx_interval = 0.9
+ability = "permafrost"
+blurb = "A huge double pulse that freezes foes solid and leaves a deep frost field."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "nova"
+evolve_tome = "duration"
+icon = ExtResource("2")

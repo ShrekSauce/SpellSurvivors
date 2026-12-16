@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Splitter Small"
+max_hp = 6.0
+speed = 1.9
+radius = 0.3
+contact_damage = 4.0
+xp_value = 1
+color = Color(0.95, 0.6, 0.35, 1)
+scale = 0.6
+turn_rate = 220.0
+in_ring = false
+can_be_elite = false

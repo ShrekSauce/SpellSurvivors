@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Caster"
+max_hp = 22.0
+speed = 1.4
+radius = 0.4
+contact_damage = 3.0
+color = Color(0.2, 0.7, 0.95, 1)
+scale = 1.1
+mesh_kind = 3
+behavior = 1
+xp_value = 3
+mix_from = 300.0
+mix_fade = 90.0
+in_ring = false
+band_min = 8.0
+band_max = 11.0
+strafe_mult = 0.6
+attack_cooldown = 3.6
+fire_range = 14.0
+proj_speed = 3.0
+proj_damage = 6.0
+proj_radius = 0.3
+proj_life = 5.0
+can_be_elite = false
+turn_rate = 120.0

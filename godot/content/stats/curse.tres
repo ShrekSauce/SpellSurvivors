@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_curse.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "curse"
+display_name = "Hex Mask"
+amount = 0.1
+desc_format = "+%d%% harder foes, more XP and gold"
+color = Color(0.75, 0.35, 0.95, 1)
+icon_shape = "mask"
+icon = ExtResource("2")

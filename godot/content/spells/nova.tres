@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/frost_nova.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "nova"
+display_name = "Frost Nova"
+icon_shape = "nova"
+kind = 2
+color = Color(0.5, 0.8, 1, 1)
+cooldown = 4.0
+damage = 25.0
+radius = 5.0
+duration = 0.4
+radius_per_level = 0.09
+damage_per_level = 0.28
+icon = ExtResource("2")
+status_time = 2.0
+status_power = 0.4
+count = 1
+apex_count = 1
+apex_radius = 0.12

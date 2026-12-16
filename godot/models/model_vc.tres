@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://models/model_vc.gdshader" id="1_elpj4"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_elpj4")
+shader_parameter/emission_energy = null
+shader_parameter/rim_color = null
+shader_parameter/rim_strength = 0.0
+shader_parameter/step_hz = null
+shader_parameter/waddle_amp = null
+shader_parameter/bob_amp = null
+shader_parameter/squash_amp = null
+shader_parameter/lag_amp = null
+shader_parameter/lean_amp = null
+shader_parameter/float_mix = null
+shader_parameter/body_h = null

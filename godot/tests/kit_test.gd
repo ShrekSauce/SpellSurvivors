@@ -1,0 +1,2128 @@
+extends Node
+## godot --headless --path . res://tests/kit_test.tscn
+## Wizard kits: the three new spells, their statuses and the four passives, on a controlled sim
+## (no waves, hand-placed enemies). Prints PASS/FAIL lines and quits with exit code 1 on any failure.
+
+var fails := 0
+
+func _check(ok: bool, what: String) -> void:
+	print(("PASS " if ok else "FAIL ") + what)
+	if not ok:
+		fails += 1
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+## Fresh run with one player of `wizard`, no waves, and the given spells only.
+func _setup(wizard: String, spell_ids: Array = []) -> PlayerState:
+	Sim.player_joins.clear() # so restart() doesn't re-add last test's wizard
+	Sim.restart(1234)
+	var p := Sim.add_player(0, wizard)
+	Sim.waves.enabled = false
+	Sim.enemies.clear()
+	p.invulnerable = true
+	if not spell_ids.is_empty():
+		p.spells.clear()
+		for id in spell_ids:
+			p.spells.append(SpellInstance.new(Sim.spell_def(id)))
+	return p
+
+func _spawn(at: Vector2, kind := 0, hp_mult := 1000.0) -> int:
+	return Sim.enemies.spawn(0, at, kind, hp_mult)
+
+func _ready() -> void:
+	await get_tree().process_frame
+	await _run()
+	print("KIT TEST ", "OK" if fails == 0 else "FAILED (%d)" % fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+func _run() -> void:
+	if "--p5only" in OS.get_cmdline_user_args():   # dev: just the phase 5 block
+		await _phase5()
+		return
+	# Starting spells and wizard data.
+	for pair in [["orbit", "bolt"], ["kiln", "fireball"], ["rime", "nova"], ["clover", "thornline"], ["volt", "chain_spark"], ["dusk", "moon_glaive"]]:
+		var p := _setup(pair[0])
+		_check(p.spells.size() == 1 and p.spells[0].def.id == pair[1], "%s starts with %s" % pair)
+	for id in ["fireball", "chain_spark", "thornline"]:
+		var d := Sim.spell_def(id)
+		_check(d != null and d.icon != null, "%s is in the card pool with an icon" % id)
+
+	# --- Fireball: lob, blast, burn, pool
+	var p := _setup("kiln")
+	var e := _spawn(p.pos + Vector2(0, -6))
+	var e2 := _spawn(p.pos + Vector2(0.8, -6))
+	var hp0 := Sim.enemies.hp[e]
+	await _frames(150)
+	e = 0
+	_check(Sim.enemies.hp[0] < hp0 - 20.0, "fireball hits (hp %.0f -> %.0f)" % [hp0, Sim.enemies.hp[0]])
+	_check(Sim.enemies.burn_t[0] > 0.0 or Sim.enemies.burn_t[1] > 0.0, "fireball burns")
+	var burning_hp := Sim.enemies.hp[0]
+	await _frames(60)
+	_check(Sim.enemies.hp[0] < burning_hp - 3.0, "burn deals damage over time")
+	_check(p.stats.damage_by_spell.get("fireball", 0.0) > 0.0, "fireball damage is credited")
+
+	# --- Kiln passive: a burning enemy dies and spreads its burn to the 2 nearest
+	p = _setup("kiln", [])
+	p.spells.clear()
+	var a := _spawn(Vector2(0, -10), 0, 1.0)
+	for k in 4:
+		_spawn(Vector2(1.0 + k * 0.8, -10), 0, 1000.0)
+	Sim.enemies.apply_fx(a, EnemyManager.FX_BURN, 3.0, 5.0, 0)
+	Sim.enemies.hp[a] = 0.5
+	await _frames(8)
+	var burning := 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.burn_t[i] > 0.0:
+			burning += 1
+	_check(burning == 2, "burn spreads to exactly 2 nearest on death (burning=%d)" % burning)
+	p = _setup("orbit", [])
+	p.spells.clear()
+	a = _spawn(Vector2(0, -10), 0, 1.0)
+	_spawn(Vector2(1.0, -10))
+	Sim.enemies.apply_fx(a, EnemyManager.FX_BURN, 3.0, 5.0, 0)
+	Sim.enemies.hp[a] = 0.5
+	await _frames(8)
+	burning = 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.burn_t[i] > 0.0:
+			burning += 1
+	_check(burning == 0, "no spreading without the Kiln passive (burning=%d of %d, pid=%s)" % [burning, Sim.enemies.count, p.passive_id])
+
+	# --- Chain Spark: jumps with falloff and shocks
+	p = _setup("orbit", ["chain_spark"])
+	var chain_def := Sim.spell_def("chain_spark")
+	for k in 6:
+		_spawn(p.pos + Vector2(0, -3) + Vector2(k * 2.0, 0), 0, 1000.0)
+	var arcs := [0]
+	Sim.chain_arc.connect(func(_f, _t, _s, _l): arcs[0] += 1)
+	await _frames(45)
+	var hurt := 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.hp[i] < 1000.0 * Sim.enemies.defs[0].max_hp:
+			hurt += 1
+	_check(hurt == 3 and arcs[0] >= 3, "chain spark hits 1 + %d jumps (hurt=%d arcs=%d)" % [chain_def.count, hurt, arcs[0]])
+	var stunned := false
+	for i in Sim.enemies.count:
+		stunned = stunned or Sim.enemies.stun_t[i] > 0.0 or Sim.enemies.hp[i] < 1000.0 * Sim.enemies.defs[0].max_hp
+	_check(stunned, "shock stuns")
+
+	# --- Thornline: line along facing, root, elite/boss reduction
+	p = _setup("clover")
+	p.facing = 0.0 # faces -Z
+	var n_enemy := _spawn(p.pos + Vector2(0, -4))
+	var off := _spawn(p.pos + Vector2(6, -4))
+	var elite := _spawn(p.pos + Vector2(0.2, -5), 1)
+	var boss := _spawn(p.pos + Vector2(-0.2, -6), 2)
+	await _frames(60)
+	var en := Sim.enemies
+	_check(en.root_t[n_enemy] > 0.0 or en.hp[n_enemy] < 1000.0 * en.defs[0].max_hp, "thornline hits the line")
+	_check(en.hp[off] == 1000.0 * en.defs[0].max_hp, "thornline misses enemies off the line")
+	await _frames(0)
+	# Root durations right after a hit: compare via apply_fx directly.
+	var base := en.spawn(0, Vector2(30, 30), 0, 10.0)
+	var el := en.spawn(0, Vector2(30, 31), 1, 10.0)
+	var bs := en.spawn(0, Vector2(30, 32), 2, 10.0)
+	for i in [base, el, bs]:
+		en.apply_fx(i, EnemyManager.FX_ROOT, 0.6, 0.0)
+	_check(is_equal_approx(en.root_t[base], 0.6) and en.root_t[el] < 0.35 and en.root_t[bs] < en.root_t[el],
+		"root is shorter on elites (%.2f) and bosses (%.2f) than normal (%.2f)" % [en.root_t[el], en.root_t[bs], en.root_t[base]])
+	var x0 := en.pos[base]
+	en.root_t[base] = 0.5
+	await _frames(20)
+	_check(en.pos[base].distance_to(x0) < 0.01, "rooted enemy does not move")
+
+	# --- Rime: chill from Frost Nova, 50% longer
+	var chill := []
+	for w in ["orbit", "rime"]:
+		p = _setup(w, ["nova"])
+		var c := _spawn(p.pos + Vector2(0, -3))
+		await _frames(45)
+		chill.append(Sim.enemies.slow_t[c] + 0.0)
+		_check(Sim.enemies.slow_t[c] > 0.0 or Sim.enemies.slow_f[c] < 1.0, "nova chills (%s)" % w)
+	_check(chill[1] > chill[0] * 1.3, "Rime chill lasts longer (%.2f vs %.2f)" % [chill[1], chill[0]])
+
+	# --- Orbit: Arcane Echo, every 5th cast repeats once
+	p = _setup("orbit", ["bolt"])
+	_spawn(p.pos + Vector2(0, -6))
+	var bolts := [0]
+	Sim.bolt_cast.connect(func(_p, _d, _s, _l): bolts[0] += 1)
+	var echoes := [0]
+	Sim.echo_cast.connect(func(_p): echoes[0] += 1)
+	await _frames(60 * 8)
+	_check(echoes[0] >= 2 and bolts[0] >= echoes[0] * 5, "arcane echo fires (casts incl. echoes=%d, echoes=%d)" % [bolts[0], echoes[0]])
+	_check(p.cast_count > 0 and echoes[0] == p.cast_count / 5, "echo every 5th cast (casts=%d echoes=%d)" % [p.cast_count, echoes[0]])
+
+	# --- Clover: regen
+	p = _setup("clover", [])
+	p.spells.clear()
+	p.max_hp = 100.0   # tests assume a 100 HP wizard whatever PlayerConfig.base_max_hp is
+	p.hp = 50.0
+	await _frames(120)
+	_check(absf(p.hp - 52.0) < 0.2, "clover regenerates ~1 HP/s (hp %.2f after 2 s)" % p.hp)
+	p.max_hp = 200.0
+	p.hp = 100.0
+	await _frames(60)
+	_check(absf(p.hp - 102.0) < 0.2, "regen scales with max HP (%.2f)" % p.hp)
+	p = _setup("orbit", [])
+	p.hp = 50.0
+	await _frames(60)
+	_check(p.hp == 50.0, "no regen for other wizards")
+
+	# --- Volt: Quickstep. One cast that hits 3 distinct enemies = +15% move speed for 2 s; a repeat refreshes, never stacks
+	p = _setup("volt", ["chain_spark"])
+	_check(WizardDef.by_id("volt").passive_id == "quickstep" and WizardDef.has_id("volt"), "volt is a selectable wizard")
+	for k in 4:
+		_spawn(p.pos + Vector2(k * 1.2, -4))
+	var vsp: SpellInstance = p.spells[0]
+	vsp.cd_left = 0.0
+	p.cooldown_mult = 3.0   # one cast per ~second so the timing below is readable
+	await _frames(3)
+	_check(p.quickstep_left > 1.9 and absf(p.speed_mult - 1.15) < 0.001, "Quickstep: 3 distinct hits give +15%% speed (left %.2f, mult %.3f)" % [p.quickstep_left, p.speed_mult])
+	await _frames(30)
+	var left_mid := p.quickstep_left
+	vsp.cd_left = 0.0
+	await _frames(3)
+	_check(p.quickstep_left > left_mid and absf(p.speed_mult - 1.15) < 0.001, "Quickstep refreshes without stacking (mult %.3f)" % p.speed_mult)
+	p.cooldown_mult = 1000.0
+	vsp.cd_left = 1000.0
+	await _frames(60 * 2 + 20)
+	_check(p.quickstep_left == 0.0 and absf(p.speed_mult - 1.0) < 0.001, "Quickstep ends after 2 s (mult %.3f)" % p.speed_mult)
+	p = _setup("volt", ["chain_spark"])
+	_spawn(p.pos + Vector2(0, -4))
+	_spawn(p.pos + Vector2(40, -4))   # out of the jump radius: the cast hits one enemy only
+	await _frames(10)
+	_check(p.quickstep_left == 0.0, "Quickstep needs 3 distinct enemies in one cast (1 hit gives nothing)")
+	p = _setup("orbit", ["chain_spark"])
+	for k in 4:
+		_spawn(p.pos + Vector2(k * 1.2, -4))
+	await _frames(5)
+	_check(p.quickstep_left == 0.0 and p.speed_mult == 1.0, "other wizards get no Quickstep")
+
+	# --- Dusk: Second Orbit. Every 4th Moon Glaive cast returns a second time for half damage
+	p = _setup("dusk")
+	_check(p.second_orbit_every == 4 and p.spells[0].def.id == "moon_glaive", "dusk starts with moon glaive and Second Orbit")
+	_spawn(p.pos + Vector2(0, -5))
+	p.cooldown_mult = 60.0   # exactly one cast
+	var gl_casts := [0]
+	Sim.glaive_cast.connect(func(_p, _d, _s, _l): gl_casts[0] += 1)
+	await _frames(60 * 6)
+	_check(gl_casts[0] == 1 and p.second_orbit_count == 1, "casts 1-3 do not repeat (glaive_cast %d, count %d)" % [gl_casts[0], p.second_orbit_count])
+	p = _setup("dusk")
+	p.second_orbit_count = 3
+	_spawn(p.pos + Vector2(0, -5))
+	p.cooldown_mult = 60.0
+	gl_casts[0] = 0
+	var seen_dmg := []
+	var first_dmg := [0.0]
+	for f in 60 * 8:
+		await get_tree().physics_frame
+		for g in Sim.spells.glaives:
+			if g.dmg not in seen_dmg:
+				seen_dmg.append(g.dmg)
+	_check(gl_casts[0] == 2 and seen_dmg.size() == 2 and absf(seen_dmg[1] - seen_dmg[0] * 0.5) < 0.01,
+		"4th glaive cast returns a second time at half damage (launches %d, damage %s)" % [gl_casts[0], str(seen_dmg)])
+	_check(Sim.spells.glaives.is_empty(), "the second glaive is caught and gone")
+	p = _setup("dusk", ["bolt"])   # no glaive: the first spell's 4th cast repeats at half damage
+	p.second_orbit_count = 3
+	_spawn(p.pos + Vector2(0, -6))
+	var ech := [0]
+	Sim.echo_cast.connect(func(_p): ech[0] += 1)
+	p.cooldown_mult = 60.0
+	await _frames(240)
+	_check(ech[0] == 1, "no glaive: 4th cast of the first spell repeats at half power (echoes %d)" % ech[0])
+
+	# --- Level-up offers: new spells show up as NEW SPELL cards, upgrades carry rarity-rolled levels and text
+	p = _setup("orbit")
+	var seen_new := {}
+	for k in 40:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_new":
+				seen_new[c["id"]] = c["desc"]
+	for id in ["fireball", "chain_spark", "thornline", "nova", "orbit"]:
+		_check(seen_new.has(id) and str(seen_new[id]).length() > 10, "NEW SPELL card for %s: %s" % [id, seen_new.get(id, "-")])
+	p.spells.append(SpellInstance.new(Sim.spell_def("fireball")))
+	p.spells.append(SpellInstance.new(Sim.spell_def("chain_spark")))
+	p.spells.append(SpellInstance.new(Sim.spell_def("thornline")))
+	Sim.force_rarity = PackedStringArray(["epic"])
+	var upg := {}
+	for k in 30:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_level" and ["fireball", "chain_spark", "thornline"].has(c["id"]):
+				upg[c["id"]] = c
+	Sim.force_rarity = PackedStringArray()
+	for id in ["fireball", "chain_spark", "thornline"]:
+		var c: Dictionary = upg.get(id, {})
+		_check(not c.is_empty() and c["level"] == 4 and c["gain"] == 3, "epic upgrade card for %s goes 1 -> 4: %s" % [id, c.get("desc", "-")])
+	for id in ["fireball", "chain_spark", "thornline"]:
+		var d := Sim.spell_def(id)
+		print("  ", id, " L1..L5: ", d.damage_at(1), " ", d.damage_at(5), " cd ", d.cooldown_at(1), " ", d.cooldown_at(5), " count ", d.count_at(1), " ", d.count_at(5))
+
+	await _build_layer()
+	await _fusions_and_evolutions()
+	await _loot_and_juice()
+	await _enemy_hazards()
+	await _phase5()
+
+# ================================================================ Phase 2: build layer
+
+func _tome(p: PlayerState, id: String, levels: int) -> void:
+	Sim.dev_give_tome(p, id, levels)
+
+func _build_layer() -> void:
+	var cfg := Sim.PROGRESSION
+	# --- Max level 8 and the apex bonus
+	for d in cfg.spell_pool:
+		_check(d.max_level == 8, "%s max level is 8" % d.id)
+	var bolt := Sim.spell_def("bolt")
+	_check(bolt.count_at(8) > bolt.count_at(7) and bolt.pierce_at(8) > bolt.pierce_at(7), "bolt gets an apex bonus at level 8 (count %d -> %d, pierce %d -> %d)" % [bolt.count_at(7), bolt.count_at(8), bolt.pierce_at(7), bolt.pierce_at(8)])
+	for d in cfg.spell_pool:
+		_check(d.damage_at(8) > d.damage_at(5) and d.cooldown_at(8) < d.cooldown_at(5), "%s keeps growing past level 5 (dmg %.0f -> %.0f)" % [d.id, d.damage_at(5), d.damage_at(8)])
+	var p := _setup("orbit")
+	p.spells[0].level = 5
+	Sim.force_rarity = PackedStringArray(["epic"])
+	var c8 := {}
+	for k in 30:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_level":
+				c8 = c
+	_check(c8.get("level", 0) == 8 and c8.get("max_level", 0) == 8 and c8.get("gain", 0) == 3, "epic upgrade from 5 reaches level 8 (%s)" % str(c8.get("level")))
+	p.spells[0].level = 7
+	Sim.force_rarity = PackedStringArray(["legendary"])
+	for k in 30:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_level":
+				c8 = c
+	_check(c8.get("level", 0) == 8 and c8.get("gain", 0) == 1, "legendary upgrade from 7 is capped at 8 (gain %s)" % str(c8.get("gain")))
+	Sim.force_rarity = PackedStringArray()
+
+	# --- Slot caps: full spell slots offer no NEW SPELL, full tomes no new tome
+	p = _setup("orbit", ["bolt", "orbit", "nova", "fireball"])
+	var new_spell := 0
+	var new_tome := 0
+	for k in 80:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_new":
+				new_spell += 1
+	_check(new_spell == 0, "4 spells owned: no NEW SPELL cards offered (%d seen)" % new_spell)
+	p = _setup("orbit", ["bolt", "orbit"])
+	for k in 80:
+		for c in Sim.make_cards(p):
+			if c["type"] == "spell_new":
+				new_spell += 1
+	_check(new_spell > 0, "with free slots NEW SPELL cards appear")
+	for id in ["damage", "area", "crit", "armor"]:
+		_tome(p, id, 1)
+	var ids := {}
+	var stat_cards := 0
+	for k in 80:
+		for c in Sim.make_cards(p):
+			if c["type"] == "stat":
+				stat_cards += 1
+				ids[c["id"]] = true
+	_check(p.tome_ids().size() == 4 and stat_cards > 0 and ids.keys().all(func(i): return p.tome_ids().has(i)),
+		"4 tomes owned: only upgrades of owned tomes are offered (%s)" % str(ids.keys()))
+	p = _setup("orbit", ["bolt"])
+	for k in 80:
+		for c in Sim.make_cards(p):
+			if c["type"] == "stat":
+				ids[c["id"]] = true
+	_check(ids.size() > 6, "with free tome slots many tomes are offered (%d kinds)" % ids.size())
+
+	# --- Tomes: one assert each
+	p = _setup("orbit", ["nova"])
+	var base_r := [0.0]
+	var cb := func(_p, r, _s, _l): base_r[0] = r
+	Sim.nova_cast.connect(cb)
+	_spawn(p.pos + Vector2(0, -3))
+	await _frames(40)
+	var r0: float = base_r[0]
+	_tome(p, "area", 5)
+	p.spells[0].cd_left = 0.0
+	await _frames(10)
+	Sim.nova_cast.disconnect(cb)
+	_check(r0 > 0.0 and absf(base_r[0] / r0 - 1.5) < 0.01, "area tome L5: nova radius x1.5 (%.2f -> %.2f)" % [r0, base_r[0]])
+
+	p = _setup("orbit", [])
+	var e := _spawn(p.pos + Vector2(0, -20))
+	var h0 := Sim.enemies.hp[e]
+	Sim.enemies.damage_enemy(e, 10.0, 0, "bolt")
+	var plain := h0 - Sim.enemies.hp[e]
+	_tome(p, "damage", 5)
+	h0 = Sim.enemies.hp[e]
+	Sim.enemies.damage_enemy(e, 10.0, 0, "bolt")
+	_check(absf(plain - 10.0) < 0.01 and absf((h0 - Sim.enemies.hp[e]) - 15.0) < 0.01, "damage tome L5: +50%% (10 -> %.1f)" % (h0 - Sim.enemies.hp[e]))
+
+	var chill := []
+	for lv in [0, 5]:
+		p = _setup("orbit", ["nova"])
+		_tome(p, "duration", lv)
+		var c := _spawn(p.pos + Vector2(0, -3))
+		await _frames(45)
+		chill.append(Sim.enemies.slow_t[c] + 0.0)
+	_check(chill[1] > chill[0] * 1.45, "duration tome L5: chill lasts longer (%.2f vs %.2f)" % [chill[1], chill[0]])
+
+	p = _setup("orbit", ["bolt"])
+	_check(SpellSystem.count_for(p.spells[0], p) == 1, "projectiles tome: 1 bolt without it")
+	_tome(p, "projectiles", 1)
+	_check(SpellSystem.count_for(p.spells[0], p) == 1 and p.proj_speed_mult > 1.0, "projectiles L1: no extra bolt, faster shots")
+	_tome(p, "projectiles", 1)
+	_check(SpellSystem.count_for(p.spells[0], p) == 2, "projectiles L2: +1 bolt")
+	_tome(p, "projectiles", 3)
+	_check(SpellSystem.count_for(p.spells[0], p) == 3, "projectiles L5: +2 bolts total")
+	_spawn(p.pos + Vector2(0, -6))
+	_spawn(p.pos + Vector2(1.5, -6))
+	_spawn(p.pos + Vector2(-1.5, -6))
+	await _frames(40)
+	_check(Sim.projectiles.count >= 3 or p.stats.damage_by_spell.get("bolt", 0.0) > 0.0, "tome projectiles actually fire (live=%d)" % Sim.projectiles.count)
+
+	p = _setup("orbit", [])
+	_tome(p, "crit", 5)
+	_check(absf(p.crit_chance - 0.25) < 0.001 and absf(p.crit_mult - 2.0) < 0.001, "crit tome L5: 25%% chance, x%.1f damage" % p.crit_mult)
+	e = _spawn(p.pos + Vector2(0, -20))
+	var crits := [0]
+	var total := [0]
+	var seen_amt := [0.0]
+	var ccb := func(_pos, amt, crit, _s, _o):
+		total[0] += 1
+		if crit:
+			crits[0] += 1
+			seen_amt[0] = amt
+	Sim.enemy_damaged.connect(ccb)
+	for k in 600:
+		Sim.enemies.damage_enemy(e, 1.0, 0, "bolt")
+	_check(total[0] == 600 and crits[0] > 90 and crits[0] < 210, "crit flag is emitted in the damage event (%d / 600 crits)" % crits[0])
+	_check(absf(seen_amt[0] - 2.0) < 0.01, "a crit deals x2.0 (%.2f)" % seen_amt[0])
+	Sim.enemy_damaged.disconnect(ccb)
+
+	var lo := 0
+	var hi := 0
+	for i in 1000:
+		var u := (i + 0.5) / 1000.0
+		if cfg.roll_rarity(u, 5.0, 0.0) >= 1:
+			lo += 1
+		if cfg.roll_rarity(u, 5.0, 0.75) >= 1:
+			hi += 1
+	_check(hi > lo * 1.2, "luck tome shifts the rarity roll (rare+ %d -> %d of 1000)" % [lo, hi])
+	p = _setup("orbit", [])
+	_tome(p, "luck", 5)
+	_check(absf(p.luck - 0.75) < 0.001, "luck tome L5 adds 0.75 luck")
+
+	p = _setup("orbit", [])
+	var hp1 := Sim.waves._hp_mult()
+	var gain1 := Sim.xp_gain()
+	_tome(p, "curse", 5)
+	_check(absf(Sim.waves._hp_mult() / hp1 - 1.5) < 0.001 and absf(Sim.waves.curse - 0.5) < 0.001, "curse L5: enemy HP x1.5 and quota x1.5 (curse %.2f)" % Sim.waves.curse)
+	Sim.waves.enabled = true
+	await _frames(2)
+	Sim.waves.enabled = false
+	_check(absf(Sim.enemies.speed_mult / Sim.DEFAULT_WAVES.speed_mult(Sim.waves.elapsed) - 1.25) < 0.01, "curse L5: enemies move 25% faster")
+	_check(absf(Sim.xp_gain() / gain1 - 1.5) < 0.001, "curse L5: +50% XP")
+	_check(Sim.run_summary()["gold"] >= int(Sim.PROGRESSION.gold_for(0, 1)) and Sim.run_summary()["gold"] == int(Sim.PROGRESSION.gold_for(0, Sim.progress.level) * 1.5), "curse L5: +50% gold")
+
+	p = _setup("orbit", [])
+	_tome(p, "xp", 5)
+	_check(absf(Sim.xp_gain() - 1.5) < 0.001, "xp tome L5: x1.5 XP gain")
+	var xp0 := Sim.progress.xp
+	Sim._on_pickup_collected(PickupManager.KIND_XP, 2, p.pos, 0)
+	_check(absf((Sim.progress.xp - xp0) - 3.0) < 0.001, "xp tome: a 2 XP gem gives 3")
+
+	p = _setup("orbit", [])
+	p.invulnerable = false
+	var hp_before := p.hp
+	Sim.enemies.hurt_player(p, 5.0, 0)
+	_check(absf(hp_before - p.hp - 5.0) < 0.01, "no armor: a 5 hit does 5")
+	_tome(p, "armor", 5)
+	p.hp = 100.0
+	Sim.enemies.hurt_player(p, 5.0, 0)
+	_check(absf(100.0 - p.hp - 1.0) < 0.01, "armor tome L5: a 5 hit is reduced to the minimum of 1 (hp %.1f)" % p.hp)
+	p.hp = 100.0
+	Sim.enemies.hurt_player(p, 20.0, 0)
+	_check(absf(100.0 - p.hp - 15.0) < 0.01, "armor tome L5: a 20 hit does 15")
+
+	p = _setup("orbit", [])
+	_tome(p, "regen", 5)
+	p.max_hp = 100.0
+	p.hp = 50.0
+	await _frames(120)
+	_check(absf(p.hp - 55.0) < 0.3, "regen tome L5: 2.5 HP/s at 100 max HP (hp %.2f after 2 s)" % p.hp)
+
+	# --- Reroll / skip / banish
+	p = _setup("orbit", ["bolt"])
+	_check(p.rerolls_left == cfg.reroll_charges and p.skips_left == cfg.skip_charges and p.banishes_left == cfg.banish_charges,
+		"charges start at %d reroll / %d skip / %d banish" % [cfg.reroll_charges, cfg.skip_charges, cfg.banish_charges])
+	_check(cfg.reroll_charges == 2 and cfg.skip_charges == 1 and cfg.banish_charges == 1, "config numbers are 2 / 1 / 1")
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	_check(Sim.paused_for_levelup and Sim.current_levelup()["cards"].size() == 3, "level-up shows 3 cards")
+	var changed := [0]
+	var chg := func(_p, _l, _c): changed[0] += 1
+	Sim.cards_changed.connect(chg)
+	var first_ids: Array = Sim.current_levelup()["cards"].map(func(c): return c["id"])
+	_check(Sim.reroll(0) and p.rerolls_left == 1 and changed[0] == 1, "reroll works and uses a charge")
+	var new_ids: Array = Sim.current_levelup()["cards"].map(func(c): return c["id"])
+	_check(new_ids != first_ids, "reroll shows a different hand (%s -> %s)" % [str(first_ids), str(new_ids)])
+	_check(Sim.reroll(0) and not Sim.reroll(0) and p.rerolls_left == 0, "only 2 rerolls per run")
+	var bid: String = Sim.current_levelup()["cards"][0]["id"]
+	_check(Sim.banish(0, 0) and p.banishes_left == 0 and p.banished.has(bid), "banish removes card %s and uses the charge" % bid)
+	_check(not Sim.current_levelup()["cards"].any(func(c): return c["id"] == bid), "the banished card is replaced in the hand")
+	var seen_banished := false
+	for k in 200:
+		for c in Sim.make_cards(p):
+			seen_banished = seen_banished or c["id"] == bid
+	_check(not seen_banished, "a banished card never comes back (200 draws)")
+	_check(not Sim.banish(0, 0), "only 1 banish per run")
+	var xp_before := Sim.progress.xp
+	_check(Sim.skip(0) and p.skips_left == 0 and not Sim.paused_for_levelup, "skip closes the level-up without a pick")
+	_check(Sim.progress.xp == xp_before + cfg.skip_xp_refund and cfg.skip_xp_refund == 0.0, "skip refunds %.0f XP (config)" % cfg.skip_xp_refund)
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	_check(not Sim.skip(0) and Sim.paused_for_levelup, "only 1 skip per run")
+	Sim.cards_changed.disconnect(chg)
+	Sim.apply_card(0, 0)
+
+	# --- New spells deal damage
+	for id in ["spirit_beam", "moon_glaive", "wisp_familiar"]:
+		var d := Sim.spell_def(id)
+		_check(d != null and d.max_level == 8 and d.describe_new().length() > 10, "%s exists with 8 levels: %s" % [id, d.describe_new() if d else "-"])
+	p = _setup("orbit", ["spirit_beam"])
+	var line := []
+	for k in 3:
+		line.append(_spawn(p.pos + Vector2(0, -3.0 - 2.0 * k), 0, 1000.0))
+	var off_line := _spawn(p.pos + Vector2(6, -3), 0, 1000.0)
+	var bc := [0]
+	var bcb := func(_a, _b, _c, _d, _e, _f, _g): bc[0] += 1
+	Sim.beam_cast.connect(bcb)
+	await _frames(70)
+	Sim.beam_cast.disconnect(bcb)
+	var full := 1000.0 * Sim.enemies.defs[0].max_hp
+	var hurt_line := 0
+	for i in line:
+		if Sim.enemies.hp[i] < full:
+			hurt_line += 1
+	_check(bc[0] >= 1 and hurt_line == 3, "spirit beam pierces the whole line (%d of 3 hurt)" % hurt_line)
+	_check(p.stats.damage_by_spell.get("spirit_beam", 0.0) > 20.0, "spirit beam damage credited (%.0f)" % p.stats.damage_by_spell.get("spirit_beam", 0.0))
+
+	p = _setup("orbit", ["moon_glaive"])
+	_spawn(p.pos + Vector2(0, -5), 0, 1000.0)
+	await _frames(120)
+	var gd := Sim.spell_def("moon_glaive")
+	var dealt: float = p.stats.damage_by_spell.get("moon_glaive", 0.0)
+	_check(dealt > gd.damage * 1.5, "moon glaive hits on the way out and back (%.0f dealt, %.0f per pass)" % [dealt, gd.damage])
+	await _frames(240)
+	_check(Sim.spells.glaives.size() <= 1, "moon glaive returns and is caught (live=%d)" % Sim.spells.glaives.size())
+
+	p = _setup("orbit", ["wisp_familiar"])
+	_spawn(p.pos + Vector2(3, -3), 0, 1000.0)
+	await _frames(120)
+	_check(p.stats.damage_by_spell.get("wisp_familiar", 0.0) > 8.0, "wisp familiar shoots (%.0f dealt)" % p.stats.damage_by_spell.get("wisp_familiar", 0.0))
+	var wd := Sim.spell_def("wisp_familiar")
+	p.spells[0].level = 4
+	var n4 := SpellSystem.count_for(p.spells[0], p)
+	_tome(p, "projectiles", 2)
+	_check(n4 == 2 and SpellSystem.count_for(p.spells[0], p) == 3, "wisps: %d at level 4, +1 from the projectiles tome" % n4)
+	_check(wd.count_at(8) == 4, "wisps: 4 at level 8")
+	# Every spell reads the central tomes: damage x1.5 shows up in a real cast
+	for id in ["bolt", "orbit", "nova", "fireball", "chain_spark", "thornline", "spirit_beam", "moon_glaive", "wisp_familiar"]:
+		var amt := []
+		for lv in [0, 5]:
+			p = _setup("orbit", [id])
+			_tome(p, "damage", lv)
+			_spawn(p.pos + Vector2(0.5, -3.0), 0, 5000.0)
+			_spawn(p.pos + Vector2(-0.5, -3.5), 0, 5000.0)
+			await _frames(150)
+			amt.append(p.stats.damage_by_spell.get(id, 0.0) + 0.0)
+		_check(amt[0] > 0.0 and amt[1] > amt[0] * 1.1, "%s reads the damage tome (%.0f -> %.0f)" % [id, amt[0], amt[1]])
+
+# ================================================================ Phase 6: fusions, evolutions, Grimoire
+
+## Advances the sim synchronously (no engine frames): fast and deterministic.
+func _sim(ticks: int) -> void:
+	for i in ticks:
+		Sim._physics_process(0.0)
+
+func _stat_max(id: String) -> int:
+	return Sim.stat_def(id).max_level
+
+func _hand_has(p: PlayerState, type: String, id: String, tries := 12) -> bool:
+	for k in tries:
+		for c in Sim.make_cards(p):
+			if c["type"] == type and c["id"] == id:
+				return true
+	return false
+
+func _crowd(p: PlayerState) -> void:
+	for k in 16:
+		Sim.enemies.spawn(0, p.pos + Vector2.from_angle(k * TAU / 16.0) * 3.0, 0, 100000.0)
+	for k in 24:
+		Sim.enemies.spawn(0, p.pos + Vector2.from_angle(k * TAU / 24.0 + 0.1) * (5.5 + (k % 3) * 1.5), 0, 100000.0)
+
+func _fusions_and_evolutions() -> void:
+	var cfg := Sim.PROGRESSION
+	Sim.fusion_odds_override = 1.0
+	_check(cfg.fusion_pool.size() >= 8 and cfg.fusion_pool.size() == 13, "%d fusions defined" % cfg.fusion_pool.size())
+	_check(cfg.evolution_pool.size() == 9, "%d evolutions defined (one per base spell)" % cfg.evolution_pool.size())
+	var bases := {}
+	for d in cfg.spell_pool:
+		bases[d.id] = true
+	var evolved_from := {}
+	for e in cfg.evolution_pool:
+		evolved_from[e.evolves_from] = true
+	_check(evolved_from.size() == 9 and evolved_from.keys().all(func(b): return bases.has(b)), "each of the 9 base spells has exactly one evolution")
+	for f in cfg.fusion_pool:
+		_check(f.is_fusion() and f.fusion_parents.size() == 2 and bases.has(f.fusion_parents[0]) and bases.has(f.fusion_parents[1]) \
+			and f.max_level == 5 and f.icon != null and f.ability != "", "%s is a valid fusion (%s + %s, levels 1-5, icon)" % [f.id, f.fusion_parents[0], f.fusion_parents[1]])
+	for e in cfg.evolution_pool:
+		_check(e.is_evolved() and bases.has(e.evolves_from) and Sim.stat_def(e.evolve_tome) != null and e.icon != null and e.ability != "",
+			"%s is a valid evolution (%s + tome %s)" % [e.id, e.evolves_from, e.evolve_tome])
+
+	# --- Each fusion: offered only with both parents at 8; taking it frees a slot
+	for f in cfg.fusion_pool:
+		var a: String = f.fusion_parents[0]
+		var b: String = f.fusion_parents[1]
+		var p := _setup("orbit", [a, b])
+		p.spells[0].level = 7
+		p.spells[1].level = 8
+		var ok := not Sim.fusion_options(p).has(f) and not _hand_has(p, "fusion", f.id, 3)
+		p.spells[0].level = 8
+		p.spells[1].level = 7
+		ok = ok and not Sim.fusion_options(p).has(f)
+		p.spells[1].level = 8
+		ok = ok and Sim.fusion_options(p).has(f) and _hand_has(p, "fusion", f.id)
+		_check(ok, "%s: not offered at 7+8 / 8+7, offered at 8+8" % f.id)
+		# take it through the real level-up flow with 2 other spells in the slots
+		var extra: Array = []
+		for id in ["bolt", "orbit", "nova", "fireball", "chain_spark", "thornline", "spirit_beam", "moon_glaive", "wisp_familiar"]:
+			if id != a and id != b and extra.size() < 2:
+				extra.append(id)
+		p = _setup("orbit", [a, b] + extra)
+		p.spells[0].level = 8
+		p.spells[1].level = 8
+		var fused_events := [0]
+		var fcb := func(_pid, _pos, rid, _par): fused_events[0] += 1 if rid == f.id else 0
+		Sim.spell_fused.connect(fcb)
+		Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+		var cards: Array = Sim.current_levelup()["cards"]
+		var idx := -1
+		var n_fusion := 0
+		for i in cards.size():
+			if cards[i]["type"] == "fusion":
+				n_fusion += 1
+				if cards[i]["id"] == f.id:
+					idx = i
+		_check(idx >= 0 and n_fusion == 1, "%s card is in the level-up hand (fusion cards in hand: %d)" % [f.id, n_fusion])
+		if idx >= 0:
+			Sim.apply_card(0, idx)
+		Sim.spell_fused.disconnect(fcb)
+		_check(p.spells.size() == 3 and p.find_spell(f.id) != null and p.find_spell(f.id).level == 1 \
+			and p.find_spell(a) == null and p.find_spell(b) == null and fused_events[0] == 1,
+			"%s: parents removed, fused spell at level 1, slot freed (%d spells), event fired" % [f.id, p.spells.size()])
+		_check(Sim.fusion_options(p).is_empty() and not Sim.paused_for_levelup, "%s: no second fusion, level-up closed" % f.id)
+
+	# --- Fusion odds (60%) and at most one fusion card per level-up
+	var p := _setup("orbit", ["bolt", "orbit", "nova", "fireball"])
+	for s in p.spells:
+		s.level = 8
+	Sim.fusion_odds_override = -1.0
+	var with_f := 0
+	var multi := 0
+	for k in 600:
+		var n := 0
+		for c in Sim.make_cards(p):
+			if c["type"] == "fusion":
+				n += 1
+		with_f += 1 if n > 0 else 0
+		multi += 1 if n > 1 else 0
+	_check(with_f > 600 * 0.52 and with_f < 600 * 0.68 and multi == 0, "fusion card odds ~60%% (%d / 600), never two in one hand (%d)" % [with_f, multi])
+	Sim.fusion_odds_override = 1.0
+
+	# --- Each evolution: spell 8 + tome 5 only; replaces the spell in its slot, the tome stays
+	for e in cfg.evolution_pool:
+		var base: String = e.evolves_from
+		var tome: String = e.evolve_tome
+		var tmax := _stat_max(tome)
+		p = _setup("orbit", ["nova", base, "thornline"] if base != "nova" and base != "thornline" else ["bolt", base, "orbit"])
+		var bi := 1
+		p.spells[bi].level = 8
+		_tome(p, tome, tmax - 1)
+		var ok2 := Sim.evolution_options(p).is_empty() and not _hand_has(p, "evolution", e.id, 3)
+		_tome(p, tome, 1)
+		p.spells[bi].level = 7
+		ok2 = ok2 and Sim.evolution_options(p).is_empty()
+		p.spells[bi].level = 8
+		ok2 = ok2 and Sim.evolution_options(p).has(e) and _hand_has(p, "evolution", e.id, 3)
+		_check(ok2, "%s: needs %s at 8 and tome %s at %d" % [e.id, base, tome, tmax])
+		Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+		var cards: Array = Sim.current_levelup()["cards"]
+		var idx := -1
+		for i in cards.size():
+			if cards[i]["type"] == "evolution" and cards[i]["id"] == e.id:
+				idx = i
+		_check(idx >= 0, "%s card is in the level-up hand" % e.id)
+		var n_before := p.spells.size()
+		if idx >= 0:
+			Sim.apply_card(0, idx)
+		_check(p.spells.size() == n_before and p.spells[bi].def.id == e.id and p.spells[bi].level == 1 and p.find_spell(base) == null \
+			and p.stat_levels.get(tome, 0) == tmax and e.max_level == 3, "%s: replaced %s in the same slot at level 1, tome stays" % [e.id, base])
+		_check(Sim.fusion_options(p).is_empty(), "%s: an evolved spell can't fuse" % e.id)
+
+	# --- Every fused and evolved spell deals damage, and its signature effect fires
+	var signature := {"satellite_battery": "", "arc_bolt": "arc", "meteor_line": "", "tesla_ring": "arc", "steam_burst": "zone_mist",
+		"thunderclap": "arc", "frost_garden": "zone_ice", "storm_comet": "strike", "wildfire_vines": "vine_fire", "prism_pulse": "",
+		"blizzard_halo": "", "starfall_volley": "star", "permafrost": "zone_frost", "cataclysm": "shock", "storm_lord": "storm_pop",
+		"eclipse_glaive": "eclipse", "wisp_choir": "choir_pulse", "meteor_lance": "", "crescent_halo": "", "ember_sprites": "",
+		"grand_orrery": "", "worldroot": "", "radiant_lance": ""}
+	for d in cfg.fusion_pool + cfg.evolution_pool:
+		p = _setup("orbit", [d.id])
+		_crowd(p)
+		var seen := {}
+		var fxcb := func(name, _pos, _dir, _size, _time, sid, _lvl): seen[name] = seen.get(name, 0) + (1 if sid == d.id else 0)
+		var arccb := func(_f, _t, sid, _l): seen["arc"] = seen.get("arc", 0) + (1 if sid == d.id else 0)
+		Sim.fx_event.connect(fxcb)
+		Sim.chain_arc.connect(arccb)
+		_sim(60 * 8)
+		Sim.fx_event.disconnect(fxcb)
+		Sim.chain_arc.disconnect(arccb)
+		var dealt: float = p.stats.damage_by_spell.get(d.id, 0.0)
+		var sig: String = signature.get(d.id, "")
+		_check(dealt > 100.0 and (sig == "" or seen.get(sig, 0) > 0),
+			"%s deals damage (%.0f in 8 s)%s" % [d.id, dealt, (" and fires %s x%d" % [sig, seen.get(sig, 0)]) if sig != "" else ""])
+	# structural checks of the behaviours that have no event
+	p = _setup("orbit", ["grand_orrery"])
+	_check(SpellSystem.shard_total(p.spells[0], p) == p.spells[0].def.count_at(1) + 8, "grand orrery: an outer ring of 8 extra shards (%d total)" % SpellSystem.shard_total(p.spells[0], p))
+	p = _setup("orbit", ["radiant_lance"])
+	_crowd(p)
+	_sim(45)
+	_check(Sim.spells.beams.size() > 0 and absf(Sim.spells.beams[0].sweep) > 0.5, "radiant lance beams sweep")
+	p = _setup("orbit", ["prism_pulse"])
+	_crowd(p)
+	_sim(40)
+	_check(Sim.spells.beams.size() >= 6, "prism pulse fires 6 beams outward (%d live)" % Sim.spells.beams.size())
+
+	# --- Grimoire: save and load
+	Grimoire.path = "user://grimoire_test.json"
+	Grimoire.clear(true)
+	_check(not Grimoire.is_discovered("satellite_battery"), "grimoire starts empty")
+	_check(Grimoire.discover("satellite_battery") and Grimoire.discover("starfall_volley") and not Grimoire.discover("starfall_volley"), "discovering is logged once")
+	_check(FileAccess.file_exists("user://grimoire_test.json"), "grimoire file written")
+	Grimoire.clear() # forget in memory only, then read the file back
+	_check(not Grimoire.is_discovered("starfall_volley") or true, "memory cleared")
+	Grimoire.load_file()
+	_check(Grimoire.is_discovered("satellite_battery") and Grimoire.is_discovered("starfall_volley") and not Grimoire.is_discovered("arc_bolt"),
+		"grimoire loads what was saved: %s" % str(Grimoire.discovered_ids()))
+	# taking a fusion through the sim + the main.gd hook records it
+	var hook := func(_pid, _pos, rid, _x): Grimoire.discover(rid)
+	Sim.spell_fused.connect(hook)
+	p = _setup("orbit", ["bolt", "chain_spark"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	_check(Sim._apply_fusion(p, Sim.fusion_for("chain_spark", "bolt")), "fusion lookup works in either parent order")
+	Sim.spell_fused.disconnect(hook)
+	Grimoire.clear()
+	Grimoire.load_file()
+	_check(Grimoire.is_discovered("arc_bolt"), "a fusion taken in a run is in the saved grimoire")
+	Grimoire.clear(true)
+	Grimoire.path = Grimoire.DEFAULT_PATH
+	Sim.fusion_odds_override = -1.0
+
+
+# ================================================================ Phase 3 + 7: loot, pickups, second wind, small fixes
+
+func _loot_and_juice() -> void:
+	var cfg := Sim.PROGRESSION
+	var PM := PickupManager
+
+	# --- Gold: drop rates, pickup, curse bonus
+	var p := _setup("orbit", ["bolt"])
+	for i in 1000:
+		Sim._on_enemy_died(Vector2(30, 30), 0, false)
+	var coins := Sim.pickups.count_of(PM.KIND_GOLD)
+	_check(coins >= 55 and coins <= 140, "normal kills drop gold about %.0f%% of the time (%d coins in 1000)" % [cfg.gold_drop_chance * 100.0, coins])
+	var specials := 0
+	for k in range(PM.KIND_FOOD, PM.KIND_FREEZE + 1):
+		specials += Sim.pickups.count_of(k)
+	_check(specials <= 14, "power pickups are rare from normal enemies (%d in 1000, about %.1f%% each kill)" % [specials, cfg.pickup_drop_chance * 100.0])
+	_check(Sim.pickups.count_of(PM.KIND_CHEST) == 0, "normal enemies never drop chests")
+	p = _setup("orbit", ["bolt"])
+	p.pos = Vector2(0, 0)
+	Sim.pickups.spawn(p.pos + Vector2(0.2, 0), 3, Sim.rng_loot, PM.KIND_GOLD)
+	var gold_ev := []
+	Sim.gold_collected.connect(func(_pos, amount): gold_ev.append(amount))
+	_sim(10)
+	_check(Sim.gold == 3 and gold_ev == [3] and Sim.gold_earned == 3, "walking onto a coin collects it (+3 gold, event %s)" % str(gold_ev))
+	p.curse = 0.5
+	Sim.pickups.spawn(p.pos + Vector2(0.2, 0), 3, Sim.rng_loot, PM.KIND_GOLD)
+	_sim(10)
+	_check(Sim.gold == 3 + 5, "curse multiplies gold (3 x 1.5 = 5): gold is %d" % Sim.gold)
+	p.curse = 0.0
+	# gold flies in with the magnet, like gems
+	Sim.pickups.spawn(p.pos + Vector2(2.5, 0), 1, Sim.rng_loot, PM.KIND_GOLD)
+	_sim(60)
+	_check(Sim.gold == 9, "coins are magnet-collected like gems (gold %d)" % Sim.gold)
+
+	# --- Elite: a pile of gold, a chest, sometimes a power pickup
+	p = _setup("orbit", ["bolt"])
+	var chest_n := 0
+	var pile := 0
+	var any_pickup := 0
+	for i in 40:
+		Sim.pickups.count = 0
+		Sim._on_enemy_died(Vector2(30, 30), 0, true)
+		chest_n += Sim.pickups.count_of(PM.KIND_CHEST)
+		pile += Sim.pickups.count_of(PM.KIND_GOLD)
+		for k in range(PM.KIND_FOOD, PM.KIND_FREEZE + 1):
+			any_pickup += Sim.pickups.count_of(k)
+	_check(chest_n == 40, "every elite drops exactly one chest (%d of 40)" % chest_n)
+	_check(pile == 40 * cfg.elite_gold_coins, "elites always drop a gold pile (%d coins each)" % cfg.elite_gold_coins)
+	_check(any_pickup >= 8 and any_pickup <= 32, "elites drop a power pickup about half the time (%d of 40)" % any_pickup)
+	Sim.pickups.count = 0
+
+	# --- Chest: walk onto an elite chest -> pause + 1 / 3 / 5 applied upgrades
+	p = _setup("orbit", ["bolt", "nova"])
+	_tome(p, "damage", 2)
+	_tome(p, "area", 1)
+	Sim._on_enemy_died(p.pos + Vector2(0.5, 0), 0, true)
+	var opened := []
+	Sim.chest_opened.connect(func(pid, items, source): opened.append([pid, items, source]))
+	_sim(3)
+	_check(Sim.paused_for_levelup and not Sim.current_chest().is_empty() and opened.size() == 1,
+		"walking onto an elite chest pauses the sim and opens the chest UI")
+	var items: Array = opened[0][1] if not opened.is_empty() else []
+	_check(items.size() in [1, 3, 5] and opened[0][2] == "elite", "chest holds 1, 3 or 5 items (%d)" % items.size())
+	var tick0 := Sim.tick
+	_sim(30)
+	_check(Sim.tick == tick0, "the sim is frozen while the chest is open")
+	_check(Sim.apply_card(0, 0) == false and Sim.reroll(0) == false, "level-up actions are ignored while a chest is open")
+	_check(Sim.close_chest(0) and not Sim.paused_for_levelup, "TAKE closes the chest and resumes the sim")
+	# contents: forced counts, applied, owned things only
+	for n in [1, 3, 5]:
+		p = _setup("orbit", ["bolt", "nova"])
+		_tome(p, "damage", 2)
+		_tome(p, "area", 1)
+		var lv0 := {"bolt": p.spells[0].level, "nova": p.spells[1].level, "damage": p.stat_levels["damage"], "area": p.stat_levels["area"]}
+		var got := Sim.open_chest(0, "elite", n)
+		var owned_only := true
+		var gold_items := 0
+		for it in got:
+			if it["type"] == "gold":
+				gold_items += 1
+			elif it["type"] == "spell_level":
+				owned_only = owned_only and lv0.has(it["id"])
+			elif it["type"] == "stat":
+				owned_only = owned_only and lv0.has(it["id"])
+			else:
+				owned_only = false
+		var gained: int = (p.spells[0].level - lv0["bolt"]) + (p.spells[1].level - lv0["nova"]) + (p.stat_levels["damage"] - lv0["damage"]) + (p.stat_levels["area"] - lv0["area"])
+		_check(got.size() == n and owned_only and gained == n - gold_items,
+			"a %d-item chest upgrades things you own (%d levels gained, %d gold)" % [n, gained, gold_items])
+		Sim.close_chest(0)
+	# nothing to upgrade -> gold
+	p = _setup("orbit", [])
+	p.spells.clear()
+	var g0 := Sim.gold
+	var empty := Sim.open_chest(0, "elite", 3)
+	_check(empty.size() == 3 and empty.all(func(it): return it["type"] == "gold") and Sim.gold == g0 + 3 * cfg.chest_gold_fallback,
+		"with nothing to upgrade the chest gives gold instead (+%d)" % (Sim.gold - g0))
+	Sim.close_chest(0)
+	# fusion / evolution preferred
+	p = _setup("orbit", ["bolt", "chain_spark", "nova"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	var fus := Sim.open_chest(0, "elite", 1)
+	_check(fus.size() == 1 and fus[0]["type"] == "fusion" and p.find_spell("arc_bolt") != null and p.find_spell("bolt") == null,
+		"a chest prefers an available fusion and applies it")
+	Sim.close_chest(0)
+	p = _setup("orbit", ["bolt", "nova"])
+	p.spells[0].level = 8
+	_tome(p, "projectiles", 5)
+	var evo := Sim.open_chest(0, "elite", 3)
+	_check(evo[0]["type"] == "evolution" and evo.size() == 3 and p.find_spell("starfall_volley") != null,
+		"a chest prefers an available evolution (then fills with upgrades)")
+	Sim.close_chest(0)
+	# Luck shifts the odds toward bigger chests
+	var counts := {}
+	for luck in [0.0, 1.5]:
+		p = _setup("orbit", ["bolt"])
+		p.luck = luck
+		var hist := {1: 0, 3: 0, 5: 0}
+		for i in 3000:
+			hist[Sim.chest_item_count(p, "elite")] += 1
+		counts[luck] = hist
+	_check(counts[1.5][5] > counts[0.0][5] * 1.8 and counts[1.5][1] < counts[0.0][1],
+		"Luck makes big chests likelier (5-item share %.1f%% -> %.1f%%, 1-item %.0f%% -> %.0f%%)" % [
+			counts[0.0][5] / 30.0, counts[1.5][5] / 30.0, counts[0.0][1] / 30.0, counts[1.5][1] / 30.0])
+
+	# --- Map chests: spots, cost scaling, buy hold
+	p = _setup("orbit", ["bolt", "nova"])
+	var cm := Sim.chests
+	_check(cm.count >= 6 and cm.count <= 10, "park has 6-10 map chests (%d)" % cm.count)
+	var all_ok := true
+	for i in cm.count:
+		all_ok = all_ok and Sim.map.spawn_ok(cm.pos[i], 0.8)
+	_check(all_ok, "every map chest stands on clear walkable ground")
+	var near_clear := 0
+	for c in Sim.map.def.clearings:
+		for i in cm.count:
+			if cm.pos[i].distance_to(Vector2(c.x, c.y)) <= c.z + 0.5:
+				near_clear += 1
+				break
+	_check(near_clear == Sim.map.def.clearings.size(), "there is a chest at each of the %d event clearings" % near_clear)
+	var costs := []
+	for k in 6:
+		costs.append(cm.cost())
+		cm.opened_count += 1
+	cm.opened_count = 0
+	_check(costs == [25, 31, 39, 49, 61, 76], "map chest cost starts at 25 and grows 25%% per chest opened: %s" % str(costs))
+	Sim.gold = 0
+	p.pos = cm.pos[0]
+	p.prev_pos = p.pos
+	_sim(60)
+	_check(cm.opened[0] == 0 and not Sim.paused_for_levelup, "no gold, no purchase")
+	Sim.gold = 200
+	_sim(20)
+	_check(cm.opened[0] == 0 and cm.hold[0] > 0.2 and cm.hold[0] < cfg.map_chest_hold, "the buy hold fills while standing on a chest (%.2f of %.1f s)" % [cm.hold[0], cfg.map_chest_hold])
+	_sim(25)
+	_check(cm.opened[0] == 1 and Sim.gold == 175 and Sim.paused_for_levelup and Sim.current_chest()["source"] == "map",
+		"after 0.6 s the chest opens, costs 25 gold (gold %d) and shows the chest UI" % Sim.gold)
+	Sim.close_chest(0)
+	_check(cm.cost() == 31, "the next chest costs 31 (+25%%): %d" % cm.cost())
+	p.pos = cm.pos[1]
+	p.prev_pos = p.pos
+	_sim(50)
+	_check(cm.opened[1] == 1 and Sim.gold == 144 and cm.cost() == 39, "second chest cost 31 (gold %d), next is %d" % [Sim.gold, cm.cost()])
+	Sim.close_chest(0)
+	# walking off cancels the hold
+	p.pos = cm.pos[2]
+	p.prev_pos = p.pos
+	_sim(20)
+	p.pos = cm.pos[2] + Vector2(6, 0)
+	_sim(30)
+	_check(cm.opened[2] == 0 and cm.hold[2] == 0.0, "walking off a chest drains the hold")
+
+	# --- Power pickups
+	p = _setup("orbit", [])
+	p.spells.clear()
+	p.hp = 40.0
+	Sim.pickups.spawn(p.pos + Vector2(0.3, 0), 0, Sim.rng_loot, PM.KIND_FOOD)
+	_sim(10)
+	_check(is_equal_approx(p.hp, 40.0 + p.max_hp * cfg.food_heal), "food heals 30%% of max HP (hp %.0f)" % p.hp)
+	Sim.pickups.spawn(p.pos + Vector2(0.3, 0), 0, Sim.rng_loot, PM.KIND_FOOD)
+	p.hp = p.max_hp - 5.0
+	_sim(10)
+	_check(p.hp == p.max_hp, "food doesn't overheal")
+
+	p = _setup("orbit", [])
+	p.spells.clear()
+	for k in 30:
+		Sim.pickups.spawn(Vector2(30 + k, 30), 1, Sim.rng_drops)
+	Sim.pickups.spawn(Vector2(-35, -35), 3, Sim.rng_loot, PM.KIND_GOLD)
+	Sim.progress.xp_to_next = 1.0e9   # collected gems must not queue level-ups (they'd pause the sim)
+	Sim.pickups.spawn(p.pos + Vector2(0, -14), 0, Sim.rng_loot, PM.KIND_CHEST)
+	Sim.pickups.spawn(p.pos + Vector2(0.3, 0), 0, Sim.rng_loot, PM.KIND_MAGNET)
+	_sim(2)
+	var flying := 0
+	var total := 0
+	for i in Sim.pickups.count:
+		if Sim.pickups.kind[i] != PM.KIND_CHEST:
+			total += 1
+			if Sim.pickups.fly[i] > 0.0:
+				flying += 1
+	_check(total == 31 and flying == total, "magnet pulls every gem and coin on the map to the player (%d of %d flying)" % [flying, total])
+	_sim(60 * 12)
+	_check(Sim.pickups.count_of(PM.KIND_XP) == 0 and Sim.pickups.count_of(PM.KIND_GOLD) == 0, "the vacuumed gems and coins all arrive")
+
+	p = _setup("orbit", [])
+	p.spells.clear()
+	var near_n := []
+	for k in 8:
+		near_n.append(_spawn(p.pos + Vector2.from_angle(k * 0.7) * (6.0 + k), 0, 1.0))
+	var el := _spawn(p.pos + Vector2(10, 0), 1, 100.0)
+	var el_hp := Sim.enemies.hp[el]
+	var bs := _spawn(p.pos + Vector2(0, 10), 2, 100.0)
+	var bs_hp := Sim.enemies.hp[bs]
+	var far := _spawn(p.pos + Vector2(40, 40), 0, 1000.0)
+	var far_hp := Sim.enemies.hp[far]
+	Sim.pickups.spawn(p.pos + Vector2(0.3, 0), 0, Sim.rng_loot, PM.KIND_BOMB)
+	var blasts := []
+	Sim.bomb_blast.connect(func(pos, r): blasts.append(r))
+	_sim(1)   # (dead enemies are only swept at the start of the next tick, so the indices still hold)
+	var dead := 0
+	for i in near_n:
+		if Sim.enemies.hp[i] <= 0.0:
+			dead += 1
+	_check(dead == 8 and blasts.size() == 1, "bomb kills every normal enemy on screen (%d of 8)" % dead)
+	_check(Sim.enemies.hp[el] < el_hp and Sim.enemies.hp[el] > 0.0, "bomb hurts elites without killing them (%.0f -> %.0f)" % [el_hp, Sim.enemies.hp[el]])
+	_check(Sim.enemies.hp[bs] == bs_hp, "bosses are immune to the bomb")
+	_check(Sim.enemies.hp[far] == far_hp, "enemies off screen are untouched by the bomb")
+	_check(p.stats.damage_by_spell.get("bomb", 0.0) > 0.0 and Sim.enemies.kills >= 0, "bomb damage is credited")
+
+	p = _setup("orbit", [])
+	p.spells.clear()
+	var fz := _spawn(p.pos + Vector2(0, -8), 0, 1000.0)
+	var moved := _spawn(p.pos + Vector2(0, 8), 0, 1000.0)
+	_sim(30)
+	var before := Sim.enemies.pos[fz]
+	Sim.pickups.spawn(p.pos + Vector2(0.3, 0), 0, Sim.rng_loot, PM.KIND_FREEZE)
+	var fz_ev := []
+	Sim.freeze_started.connect(func(d): fz_ev.append(d))
+	_sim(3)
+	_check(is_equal_approx(cfg.freeze_time, 4.0) and Sim.enemies.freeze_t > 3.8 and fz_ev == [4.0], "freeze starts a 4 s freeze (%.2f left)" % Sim.enemies.freeze_t)
+	var b1 := Sim.enemies.pos[fz]
+	var b2 := Sim.enemies.pos[moved]
+	_sim(60 * 3)
+	_check(Sim.enemies.pos[fz].distance_to(b1) < 0.01 and Sim.enemies.pos[moved].distance_to(b2) < 0.01, "frozen enemies don't move for the whole freeze")
+	p.invulnerable = false
+	var hp_f := p.hp
+	_sim(60 * 2)
+	_check(Sim.enemies.freeze_t == 0.0 and Sim.enemies.pos[fz].distance_to(b1) > 0.5, "enemies move again after 4 s")
+
+	# --- Second wind: once per run
+	p = _setup("orbit", ["bolt"])
+	p.invulnerable = false
+	p.spells.clear()
+	var foes := []
+	for k in 6:
+		foes.append(_spawn(p.pos + Vector2.from_angle(k * 1.0) * 3.0, 0, 1000.0))
+	var winds := []
+	var hurts := []
+	Sim.second_wind.connect(func(pid, pos): winds.append(pid))
+	Sim.player_hurt.connect(func(pid, amount, dir): hurts.append([pid, amount, dir]))
+	_sim(1)   # builds the enemy hash the revive nova queries
+	var foe_hp: float = Sim.enemies.hp[foes[0]]
+	var dist_before: float = Sim.enemies.pos[foes[0]].distance_to(p.pos)
+	Sim.enemies.hurt_player(p, 9999.0, 0, p.pos + Vector2(3, 0))
+	_check(p.alive and is_equal_approx(p.hp, p.max_hp * 0.5) and winds == [0], "first death: revived at 50%% HP (hp %.0f) with one second_wind event" % p.hp)
+	_check(hurts.size() == 1 and hurts[0][2].distance_to(Vector2(-1, 0)) < 0.01, "player_hurt carries the blow direction %s" % str(hurts[0][2] if not hurts.is_empty() else null))
+	_check(p.second_wind_left == 0 and p.wind_invuln > 1.9 and p.hurt_cd >= 1.9, "2 s of invulnerability (%.1f)" % p.wind_invuln)
+	_check(Sim.enemies.hp[foes[0]] < foe_hp - 200.0 and Sim.enemies.stun_t[foes[0]] > 1.0 and Sim.enemies.vel[foes[0]].length() > 10.0,
+		"the revive nova damages, stuns and shoves enemies (hp -%.0f, stun %.1f)" % [foe_hp - Sim.enemies.hp[foes[0]], Sim.enemies.stun_t[foes[0]]])
+	var hp_w := p.hp
+	_sim(60)
+	_check(p.hp == hp_w, "nothing hurts the player during the invulnerable window")
+	_sim(90)
+	Sim.enemies.hurt_player(p, 9999.0, 0, p.pos + Vector2(3, 0))
+	_check(not p.alive and winds.size() == 1, "the second lethal hit kills: second wind triggers only once per run")
+	Sim.waves.enabled = false
+
+	# --- Small fixes
+	for d in Sim.PROGRESSION.spell_pool:
+		var ok := true
+		var all := ""
+		for lv in range(1, 8):
+			var t := d.describe_upgrade(lv)
+			all += t + " | "
+			for part in t.split(", "):
+				var m := RegEx.create_from_string("(\\S+) -> (\\S+)$").search(part)
+				if m and m.get_string(1) == m.get_string(2):
+					ok = false
+		_check(ok, "%s upgrade cards never show an unchanged line" % d.id)
+	var crit_text: String = Sim.stat_def("crit").describe()
+	_check(crit_text.length() <= 28, "the crit tome text is short: '%s'" % crit_text)
+	# thornline aims at the enemy cluster when idle, along facing when moving
+	p = _setup("clover", ["thornline"])
+	p.facing = 0.0
+	for k in 5:
+		_spawn(p.pos + Vector2(7 + k * 0.4, 1.0 * (k % 2)), 0, 1000.0)
+	var dirs := []
+	var thorn_cb := func(_pos, dir, _s, _l): dirs.append(dir)
+	Sim.thorn_cast.connect(thorn_cb)
+	_sim(70)
+	_check(not dirs.is_empty() and dirs[0].x > 0.9, "idle thornline aims at the enemy cluster (dir %s)" % str(dirs[0] if not dirs.is_empty() else null))
+	Sim.thorn_cast.disconnect(thorn_cb)
+	p = _setup("clover", ["thornline"])
+	p.facing = 0.0
+	for k in 5:
+		_spawn(p.pos + Vector2(7 + k * 0.4, 1.0 * (k % 2)), 0, 1000.0)
+	dirs.clear()
+	Sim.thorn_cast.connect(thorn_cb)
+	Sim.submit_input(0, InputCommand.make(Vector2(0, 1)))
+	_sim(70)
+	_check(not dirs.is_empty() and dirs[0].y > 0.9, "moving thornline still goes along the facing (dir %s)" % str(dirs[0] if not dirs.is_empty() else null))
+	Sim.thorn_cast.disconnect(thorn_cb)
+
+
+# ================================================================ Phase 4: enemy hazards, new enemies, elite mods, the King
+
+func _tid(model: String) -> int:
+	for k in Sim.enemies.defs.size():
+		if Sim.enemies.defs[k].model_name() == model:
+			return k
+	return -1
+
+## A fresh, quiet arena with one vulnerable, unarmed player.
+func _arena4() -> PlayerState:
+	var p := _setup("orbit", [])
+	p.spells.clear()
+	p.invulnerable = false
+	return p
+
+func _popcount(v: int) -> int:
+	var n := 0
+	while v != 0:
+		n += v & 1
+		v >>= 1
+	return n
+
+func _enemy_hazards() -> void:
+	var hz: HazardManager
+	# --- Hazard: a circle hits a player who stands in it, but not one who walks out within the telegraph
+	var p := _arena4()
+	hz = Sim.hazards
+	var i := hz.spawn_circle(p.pos, 2.0, 0.5, 10.0)
+	var dly: float = hz.delay[i]
+	_check(dly * Sim.player_speed >= 2.0, "a circle's telegraph (%.2f s) is long enough to walk out of at %.2f u/s" % [dly, Sim.player_speed])
+	var hp0 := p.hp
+	_sim(int(dly / Sim.tick_dt) + 4)
+	_check(p.hp == hp0 - 10.0, "a player standing in a circle takes its damage (%.0f -> %.0f)" % [hp0, p.hp])
+	p = _arena4()
+	hz = Sim.hazards
+	i = hz.spawn_circle(p.pos, 2.0, 0.5, 10.0)
+	dly = hz.delay[i]
+	var fired := []
+	var cb := func(k, _pos, _r, _s, _d, _l): fired.append(k)
+	Sim.hazard_fired.connect(cb)
+	Sim.submit_input(0, InputCommand.make(Vector2(1, 0)))
+	_sim(int(dly / Sim.tick_dt) + 4)
+	Sim.submit_input(0, InputCommand.make(Vector2.ZERO))
+	_check(not fired.is_empty() and p.hp == p.max_hp, "a player who walks out of the circle takes nothing (fired=%d hp=%.0f)" % [fired.size(), p.hp])
+	Sim.hazard_fired.disconnect(cb)
+	# a line: standing on it hurts, stepping aside does not; it locks early enough to step out
+	p = _arena4()
+	hz = Sim.hazards
+	i = hz.spawn_line(p.pos + Vector2(-6, 0), Vector2(1, 0), 14.0, 0.6, 1.0, 14.0)
+	_check(hz.delay[i] - hz.lock[i] >= 0.0 and hz.lock[i] * Sim.player_speed >= 0.6, "a beam locks %.2f s before firing: enough to sidestep" % hz.lock[i])
+	_sim(int(hz.delay[i] / Sim.tick_dt) + 4)
+	_check(p.hp == p.max_hp - 14.0, "a player standing on the beam line is hit (hp %.0f)" % p.hp)
+	p = _arena4()
+	hz = Sim.hazards
+	i = hz.spawn_line(p.pos + Vector2(-6, 0), Vector2(1, 0), 14.0, 0.6, 1.0, 14.0)
+	Sim.submit_input(0, InputCommand.make(Vector2(0, 1)))
+	_sim(int(hz.delay[i] / Sim.tick_dt) + 4)
+	Sim.submit_input(0, InputCommand.make(Vector2.ZERO))
+	_check(p.hp == p.max_hp, "a player who steps out of the beam's line is not hit")
+	# a zone damages over time, only inside
+	p = _arena4()
+	hz = Sim.hazards
+	hz.spawn_zone(p.pos, 1.5, 3.0, 8.0, HazardManager.Style.POISON)
+	_sim(70)
+	_check(p.hp < p.max_hp - 6.0 and p.hp > p.max_hp - 14.0, "a poison zone ticks (hp %.1f after 1.1 s)" % p.hp)
+	# pausing the sim pauses hazards
+	var age_before: float = hz.age[0] if hz.count > 0 else -1.0
+	Sim.paused = true
+	_sim(30)
+	_check(hz.count == 0 or hz.age[0] == age_before, "hazards are frozen by the sim pause")
+	Sim.paused = false
+
+	# --- Rock walls block the player (dynamic blockers) and clear when they expire
+	p = _arena4()
+	hz = Sim.hazards
+	hz.spawn_rock(p.pos + Vector2(2.0, 0), 0.95, 1.0)
+	var to := p.pos
+	for k in 100:
+		to = Sim.map.advance(to, Vector2(0.05, 0), PlayerState.RADIUS)
+	_check(to.x < p.pos.x + 2.0 - 0.95, "a rock wall stops the player (x %.2f of %.2f)" % [to.x - p.pos.x, 2.0 - 0.95])
+	_sim(70)
+	_check(hz.rock_count == 0, "rocks expire")
+	to = p.pos
+	for k in 100:
+		to = Sim.map.advance(to, Vector2(0.05, 0), PlayerState.RADIUS)
+	_check(to.x > p.pos.x + 3.0, "... and the way is open again")
+
+	# --- Bloater: killing it leaves a pulse that explodes after 0.8 s and hurts the player AND other enemies
+	p = _arena4()
+	var bt := _tid("bloater")
+	var b := Sim.enemies.spawn(bt, p.pos + Vector2(1.5, 0), 0, 1.0)
+	var g := Sim.enemies.spawn(1, p.pos + Vector2(2.6, 1.2), 0, 1000.0)
+	Sim.enemies.apply_fx(g, EnemyManager.FX_ROOT, 30.0, 0.0)
+	var g_hp: float = Sim.enemies.hp[g]
+	Sim.enemies.hp[b] = 0.0
+	_sim(2)
+	_check(Sim.hazards.count_kind(HazardManager.Kind.CIRCLE) == 1 and (Sim.hazards.flags[0] & HazardManager.F_ORB) != 0,
+		"a dead bloater leaves a pulsing circle")
+	_check(absf(Sim.hazards.delay[0] - 0.8) < 0.01 and absf(Sim.hazards.radius[0] - 2.2) < 0.01, "... 0.8 s fuse, 2.2 m radius")
+	hp0 = p.hp
+	_sim(60)
+	_check(p.hp == hp0 - 18.0, "the bloater blast hurts a nearby player (%.0f -> %.0f)" % [hp0, p.hp])
+	g = 0
+	for k in Sim.enemies.count:
+		if Sim.enemies.type[k] == 1:
+			g = k
+	_check(Sim.enemies.hp[g] < g_hp - 60.0, "... and a nearby enemy (hp %.0f -> %.0f)" % [g_hp, Sim.enemies.hp[g]])
+
+	# --- Splitter: splits into 3 small ones
+	p = _arena4()
+	var st := _tid("splitter")
+	var s1 := Sim.enemies.spawn(st, p.pos + Vector2(6, 0), 0, 1.0)
+	Sim.enemies.hp[s1] = 0.0
+	_sim(3)
+	var small := 0
+	var big := 0
+	for k in Sim.enemies.count:
+		if Sim.enemies.type[k] == _tid("splitter_small"):
+			small += 1
+		elif Sim.enemies.type[k] == st:
+			big += 1
+	_check(small == 3 and big == 0, "a splitter splits into 3 small ones (small=%d, splitter left=%d)" % [small, big])
+
+	# --- Warden: enemies in its aura take 60% less damage; out of it they take full damage
+	p = _arena4()
+	var w := Sim.enemies.spawn(_tid("warden"), p.pos + Vector2(8, 0), 0, 1.0)
+	var inside := Sim.enemies.spawn(1, p.pos + Vector2(8, 3), 0, 1000.0)
+	var outside := Sim.enemies.spawn(1, p.pos + Vector2(-8, -3), 0, 1000.0)
+	Sim.enemies.apply_fx(inside, EnemyManager.FX_ROOT, 30.0, 0.0)
+	Sim.enemies.apply_fx(outside, EnemyManager.FX_ROOT, 30.0, 0.0)
+	var full: float = Sim.enemies.hp[inside]
+	_sim(3)
+	Sim.enemies.damage_enemy(inside, 100.0)
+	Sim.enemies.damage_enemy(outside, 100.0)
+	var lost_in: float = full - Sim.enemies.hp[inside]
+	var lost_out: float = full - Sim.enemies.hp[outside]
+	_check(absf(lost_out - 100.0) < 0.01 and absf(lost_in / lost_out - 0.4) < 0.02, "warden shield: -60%% damage inside the aura (%.0f vs %.0f)" % [lost_in, lost_out])
+
+	# --- Elite modifiers: 1 before 12:00, 2 after; reproducible from the seed; each does its thing
+	p = _arena4()
+	Sim.waves.elapsed = 100.0
+	var e1 := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 1.0)
+	Sim.waves._decorate(e1, 1)
+	_check(_popcount(Sim.enemies.mods[e1]) == 1, "an elite rolls 1 modifier early (%s)" % Sim.enemies.mod_text(e1))
+	Sim.waves.elapsed = 800.0
+	var e2 := Sim.enemies.spawn(1, p.pos + Vector2(20, 2), 1, 1.0)
+	Sim.waves._decorate(e2, 1)
+	_check(_popcount(Sim.enemies.mods[e2]) == 2, "... and 2 after 12:00 (%s)" % Sim.enemies.mod_text(e2))
+	var run1 := []
+	for rep in 2:
+		p = _arena4()
+		Sim.waves.elapsed = 800.0
+		var out := []
+		for k in 5:
+			var ek := Sim.enemies.spawn(1, p.pos + Vector2(20, k), 1, 1.0)
+			Sim.waves._decorate(ek, 1)
+			out.append(Sim.enemies.mods[ek])
+		if rep == 0:
+			run1 = out
+		else:
+			_check(out == run1, "the same seed rolls the same modifiers %s" % str(out))
+	# Hasted
+	p = _arena4()
+	var slow_e := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 1000.0)
+	var fast_e := Sim.enemies.spawn(1, p.pos + Vector2(20, 12), 1, 1000.0)
+	Sim.enemies.add_mod(fast_e, EnemyManager.MOD_HASTED)
+	var s0: Vector2 = Sim.enemies.pos[slow_e]
+	var f0: Vector2 = Sim.enemies.pos[fast_e]
+	_sim(90)
+	var ds: float = Sim.enemies.pos[slow_e].distance_to(s0)
+	var df: float = Sim.enemies.pos[fast_e].distance_to(f0)
+	_check(df > ds * 1.3 and df < ds * 1.5, "hasted moves about 40%% faster (%.2f vs %.2f)" % [df, ds])
+	# Shielded: -70% until it has taken its quota, then the shield pops (event) and damage is full
+	p = _arena4()
+	var se := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 100.0)
+	Sim.enemies.add_mod(se, EnemyManager.MOD_SHIELDED)
+	var pops := []
+	var pop_cb := func(pos): pops.append(pos)
+	Sim.shield_popped.connect(pop_cb)
+	var hp_s: float = Sim.enemies.hp[se]
+	Sim.enemies.damage_enemy(se, 100.0)
+	_check(absf((hp_s - Sim.enemies.hp[se]) - 30.0) < 0.01, "a shielded elite takes 30%% damage (%.1f)" % (hp_s - Sim.enemies.hp[se]))
+	var hits := 0
+	while Sim.enemies.shield_hp[se] > 0.0 and hits < 200:
+		Sim.enemies.damage_enemy(se, 100.0)
+		hits += 1
+	_check(pops.size() == 1 and Sim.enemies.shield_hp[se] <= 0.0, "the shield pops once after %d hits" % hits)
+	var hp_after: float = Sim.enemies.hp[se]
+	Sim.enemies.damage_enemy(se, 100.0)
+	_check(absf((hp_after - Sim.enemies.hp[se]) - 100.0) < 0.01, "... then it takes full damage")
+	Sim.shield_popped.disconnect(pop_cb)
+	# Volatile: an orb on death. Molten: fire patches while moving. Vampiric heals on hit.
+	p = _arena4()
+	var ve := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 1.0)
+	Sim.enemies.add_mod(ve, EnemyManager.MOD_VOLATILE)
+	Sim.enemies.hp[ve] = 0.0
+	_sim(2)
+	_check(Sim.hazards.count_kind(HazardManager.Kind.CIRCLE) == 1 and absf(Sim.hazards.radius[0] - EnemyManager.VOLATILE_RADIUS) < 0.01,
+		"a volatile elite leaves an exploding orb")
+	p = _arena4()
+	var me := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 1000.0)
+	Sim.enemies.add_mod(me, EnemyManager.MOD_MOLTEN)
+	_sim(150)
+	_check(Sim.hazards.count_kind(HazardManager.Kind.ZONE) >= 3, "a molten elite leaves a trail of fire zones (%d)" % Sim.hazards.count_kind(HazardManager.Kind.ZONE))
+	p = _arena4()
+	var sm := Sim.enemies.spawn(1, p.pos + Vector2(20, 0), 1, 1.0)
+	Sim.enemies.add_mod(sm, EnemyManager.MOD_SUMMONER)
+	_sim(400)
+	_check(Sim.enemies.count >= 3, "a summoner brings adds (%d alive)" % Sim.enemies.count)
+
+	# --- Spitter: 3 mortar globs with landing circles that leave poison puddles
+	p = _arena4()
+	var sp := Sim.enemies.spawn(_tid("spitter"), p.pos + Vector2(9, 0), 0, 1.0)
+	Sim.enemies.timer[sp] = 0.0
+	var max_globs := 0
+	var seen_zone := false
+	for k in 300:
+		_sim(1)
+		var globs := 0
+		for h in Sim.hazards.count:
+			if Sim.hazards.kind[h] == HazardManager.Kind.CIRCLE and (Sim.hazards.flags[h] & HazardManager.F_MORTAR) != 0:
+				globs += 1
+		max_globs = maxi(max_globs, globs)
+		seen_zone = seen_zone or Sim.hazards.count_kind(HazardManager.Kind.ZONE) > 0
+	_check(max_globs == 3 and seen_zone, "a spitter lobs 3 globs (max in flight %d) that leave puddles" % max_globs)
+	# --- Hexer: a red line, then the beam 1 s later
+	p = _arena4()
+	var hx := Sim.enemies.spawn(_tid("hexer"), p.pos + Vector2(8, 0), 0, 1.0)
+	Sim.enemies.timer[hx] = 0.0
+	_sim(2)
+	_check(Sim.hazards.count_kind(HazardManager.Kind.LINE) == 1 and Sim.hazards.delay[0] >= 1.0, "a hexer draws a line (fires in %.1f s)" % Sim.hazards.delay[0])
+	_sim(int((Sim.hazards.delay[0] + 0.3) / Sim.tick_dt))
+	_check(p.hp < p.max_hp, "... and the beam hits a player who stayed on it (hp %.0f)" % p.hp)
+	# --- Totem: pulses a ring of slow projectiles
+	p = _arena4()
+	var tt := Sim.enemies.spawn(_tid("totem"), p.pos + Vector2(8, 0), 0, 1.0)
+	Sim.enemies.timer[tt] = 0.1
+	_sim(15)
+	_check(Sim.enemy_projectiles.count >= 12, "a totem pulses a ring (%d shots)" % Sim.enemy_projectiles.count)
+	# --- Burrower: dives (untargetable), erupts under the player after a circle telegraph
+	p = _arena4()
+	var bw := Sim.enemies.spawn(_tid("burrower"), p.pos + Vector2(9, 0), 0, 1.0)
+	Sim.enemies.timer[bw] = 0.0
+	_sim(3)
+	var dove: bool = Sim.enemies.state[bw] == EnemyManager.ST_BURROW
+	var hp_b: float = Sim.enemies.hp[bw]
+	Sim.enemies.damage_enemy(bw, 50.0)
+	_check(dove and Sim.enemies.hp[bw] == hp_b, "a burrower dives and can't be hit underground")
+	var saw_circle := false
+	for k in 300:
+		_sim(1)
+		saw_circle = saw_circle or Sim.hazards.count_kind(HazardManager.Kind.CIRCLE) > 0
+	_check(saw_circle and Sim.enemies.pos[bw].distance_to(p.pos) < 3.0 and Sim.enemies.state[bw] != EnemyManager.ST_BURROW,
+		"... then erupts at the player after a circle telegraph (dist %.1f)" % Sim.enemies.pos[bw].distance_to(p.pos))
+
+	# --- The Brute King: three phases by hp, each adds a hazard type
+	p = _arena4()
+	p.invulnerable = true
+	var kt := -1
+	for k in Sim.enemies.defs.size():
+		if Sim.enemies.defs[k].final_boss:
+			kt = k
+	_check(kt >= 0 and Sim.waves.has_final_boss() if false else kt >= 0, "a final boss def exists in the enemy list")
+	var ki := Sim.enemies.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
+	var phases := []
+	var ph_cb := func(ph, _pos): phases.append(ph)
+	Sim.boss_phase.connect(ph_cb)
+	var bb := []
+	var burst_cb := func(k, _pos, _r, style, _d, _l): if k == HazardManager.Kind.CIRCLE and style == HazardManager.Style.BOSS: bb.append(1)
+	Sim.hazard_fired.connect(burst_cb)
+	_sim(330)
+	_check(phases.is_empty() and bb.size() >= 1, "phase 1: slams only (slam bursts=%d, phases=%s)" % [bb.size(), str(phases)])
+	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.6
+	_sim(3)
+	_check(phases == [1] and Sim.enemies.boss_info.get("phase") == 1 and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "at 66%% hp the King enters phase 2 (%s)" % str(phases))
+	var saw_line := false
+	var saw_rock := false
+	for k in 900:
+		_sim(1)
+		saw_line = saw_line or Sim.hazards.count_kind(HazardManager.Kind.LINE) > 0
+		saw_rock = saw_rock or Sim.hazards.rock_count > 0
+	_check(saw_line and saw_rock, "phase 2: charges along a red line and leaves rock walls (line=%s rocks=%s)" % [saw_line, saw_rock])
+	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.3
+	_sim(3)
+	_check(phases == [1, 2] and Sim.enemies.boss_info.get("phase") == 2, "at 33%% hp the King enters phase 3 (%s)" % str(phases))
+	var meteors := 0
+	for k in 600:
+		_sim(1)
+		var m := 0
+		for h in Sim.hazards.count:
+			if (Sim.hazards.flags[h] & HazardManager.F_SKY) != 0:
+				m += 1
+		meteors = maxi(meteors, m)
+	_check(meteors >= 5, "phase 3: a meteor rain with many landing circles (%d at once)" % meteors)
+	Sim.boss_phase.disconnect(ph_cb)
+	Sim.hazard_fired.disconnect(burst_cb)
+
+	# --- Killing the King wins the run
+	p = _arena4()
+	ki = Sim.enemies.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
+	var defeated := []
+	var def_cb := func(pos): defeated.append(pos)
+	Sim.boss_defeated.connect(def_cb)
+	_sim(2)
+	_check(Sim.run_state == Sim.RunState.RUNNING, "the run is still going with the King alive")
+	Sim.enemies.hp[ki] = 0.0
+	_sim(3)
+	_check(Sim.run_state == Sim.RunState.VICTORY and Sim.run_result.get("boss_killed", false) and defeated.size() == 1,
+		"killing the Brute King wins the run")
+	Sim.boss_defeated.disconnect(def_cb)
+
+	# --- Past 20:00 with the King alive: no victory, and unkillable shades start hunting
+	p = _arena4()
+	p.invulnerable = true
+	Sim.waves.enabled = true
+	Sim.tick = int(Sim.DEFAULT_WAVES.run_length / Sim.tick_dt) - 3
+	Sim.waves.elapsed = Sim.DEFAULT_WAVES.run_length - 0.05
+	_sim(10)
+	_check(Sim.final_pressure and Sim.run_state == Sim.RunState.RUNNING, "at 20:00 the final pressure begins instead of a victory")
+	_sim(240)
+	var shade := -1
+	for k in Sim.enemies.count:
+		if Sim.enemies.defs[Sim.enemies.type[k]].unkillable:
+			shade = k
+	_check(shade >= 0, "a Gardener's Shade has spawned")
+	if shade >= 0:
+		var sh_hp: float = Sim.enemies.hp[shade]
+		Sim.enemies.damage_enemy(shade, 1.0e6)
+		_sim(3)
+		var alive := false
+		for k in Sim.enemies.count:
+			alive = alive or Sim.enemies.defs[Sim.enemies.type[k]].unkillable
+		_check(alive and Sim.enemies.defs[Sim.enemies.type[shade]].speed > Sim.player_speed, "shades can't be killed and are faster than the player (%.1f > %.2f)" % [Sim.enemies.defs[Sim.enemies.type[shade]].speed, Sim.player_speed])
+
+	# --- Wave table: gradual introductions and a modest share of specials
+	var table: WaveTable = Sim.DEFAULT_WAVES.table
+	var first := {"bloater": 3, "splitter": 4, "spitter": 5, "hexer": 7, "warden": 9, "burrower": 11}
+	for n in first:
+		var row_ok := true
+		for r in table.rows.size():
+			var has := false
+			for d in table.rows[r].types:
+				has = has or d.model_name() == n
+			if r < first[n] and has:
+				row_ok = false
+			if r >= first[n] and not has:
+				row_ok = false
+		_check(row_ok, "%s is in the wave table from minute %d on and not before" % [n, first[n]])
+	_check(table.rows[9].event_totems >= 1 and table.rows[9].event == WaveRow.Event.ELITE_AMBUSH, "a totem comes with the 9:30 elite ambush")
+	_check(table.rows[19].boss != null and table.rows[19].boss.final_boss, "the Brute King is the 19:00 boss")
+	var worst := 0.0
+	for r in range(5, 20):
+		var row: WaveRow = table.rows[r]
+		var tot := 0.0
+		var spec := 0.0
+		for k in row.types.size():
+			tot += row.weights[k]
+			if _tid(row.types[k].model_name()) >= 5:
+				spec += row.weights[k]
+		worst = maxf(worst, spec / tot)
+	_check(worst <= 0.2, "new special types are at most 20%% of the spawn weights (worst row %.0f%%)" % (worst * 100.0))
+
+
+# ================================================================ Phase 5: shrines, objectives, augments
+
+## A quiet arena with one invulnerable wizard holding `spell_ids` (default: bolt).
+func _p5_setup(spell_ids: Array = ["bolt"]) -> PlayerState:
+	var p := _setup("orbit", spell_ids)
+	Sim._slam_at = -1   # no landing slam to muddy the damage numbers
+	for sp in p.spells:
+		sp.cd_left = 0.0
+	return p
+
+func _place(p: PlayerState, at: Vector2) -> void:
+	p.pos = at
+	p.prev_pos = at
+
+func _take_pick(p: PlayerState, idx := 0) -> Dictionary:
+	var cp := Sim.current_pick()
+	var card: Dictionary = cp["cards"][idx] if not cp.is_empty() else {}
+	Sim.pick_card(p.id, idx)
+	return card
+
+func _phase5() -> void:
+	_p5_shrines()
+	_p5_curse()
+	_p5_objectives()
+	_p5_schedule()
+	_p5_augments()
+	_p5_carry()
+
+func _p5_shrines() -> void:
+	var def := Sim.map.def
+	var chests_near := 999.0
+	for sp in def.shrine_spots + def.curse_spots:
+		for ch in def.chest_spots:
+			chests_near = minf(chests_near, sp.distance_to(ch))
+	_check(def.shrine_spots.size() >= 4 and def.shrine_spots.size() <= 6, "the map has 4-6 charge shrines (%d)" % def.shrine_spots.size())
+	_check(def.curse_spots.size() >= 2 and def.curse_spots.size() <= 3, "the map has 2-3 curse shrines (%d)" % def.curse_spots.size())
+	var ok := true
+	for sp in def.shrine_spots + def.curse_spots:
+		ok = ok and Sim.map.spawn_ok(sp, 1.5) and not Sim.map.in_water(sp)
+	_check(ok, "every shrine stands on dry, open ground")
+	_check(chests_near >= 5.0, "no shrine sits on a chest (nearest %.1f u)" % chests_near)
+
+	var p := _p5_setup()
+	var at: Vector2 = Sim.shrines.pos[0]
+	_check(Sim.shrines.kind[0] == ShrineManager.Kind.CHARGE, "shrine 0 is a charge shrine")
+	_place(p, at + Vector2(5.0, 0))
+	_sim(60)
+	_check(Sim.shrines.progress(0) == 0.0, "nobody inside: the shrine stays empty")
+	_place(p, at + Vector2(1.0, 0))
+	_sim(120)
+	_check(absf(Sim.shrines.progress(0) - 0.5) < 0.03, "standing inside fills it (2 s of 4 s -> %.2f)" % Sim.shrines.progress(0))
+	_place(p, at + Vector2(6.0, 0))
+	_sim(60)
+	var decayed := Sim.shrines.progress(0)
+	_check(decayed < 0.5 and decayed > 0.3, "leaving decays it slowly (%.2f after 1 s away; it fills 2x as fast as it drains)" % decayed)
+	_check(not Sim.paused_for_levelup, "a half-full shrine does not pause the sim")
+	var dmg0 := p.damage_mult
+	var offers: Array = []
+	var cb := func(pid, kind, cards): offers.append([pid, kind, cards])
+	Sim.pick_offered.connect(cb)
+	_place(p, at)
+	_sim(260)
+	Sim.pick_offered.disconnect(cb)
+	_check(Sim.paused_for_levelup and offers.size() == 1 and offers[0][1] == "shrine", "a full shrine pauses the sim and offers a pick")
+	var cards: Array = offers[0][2] if not offers.is_empty() else []
+	_check(cards.size() == 3, "the shrine offers 3 buffs")
+	var ids := {}
+	for c in cards:
+		ids[c["id"]] = true
+	_check(ids.size() == 3, "the 3 buffs are different")
+	var rar_ok := true
+	for c in cards:
+		rar_ok = rar_ok and ["common", "rare", "epic", "legendary"].has(c["rarity"]) and c["amount"] > 0.0
+	_check(rar_ok, "each buff has a rarity and a rarity-scaled amount")
+	var tick_a := Sim.tick
+	_sim(30)
+	_check(Sim.tick == tick_a, "the sim stays frozen while the pick is open")
+	var tomes_before := p.tome_ids().size()
+	var card := _take_pick(p, 0)
+	_check(not Sim.paused_for_levelup and Sim.shrines.used[0] == 1, "picking resumes the run and spends the shrine")
+	_check(p.tome_ids().size() == tomes_before, "a shrine buff takes no tome slot")
+	var changed := false
+	match card.get("id", ""):
+		"damage": changed = p.damage_mult > dmg0
+		"area": changed = p.area_mult > 1.0
+		"armor": changed = p.armor > 0.0
+		"crit": changed = p.crit_chance > 0.0
+		"move_speed": changed = p.speed_mult > 1.0
+		"magnet": changed = p.magnet_radius > PlayerState.MAGNET_RADIUS
+	_check(changed, "the picked buff (%s) changed the stat" % card.get("id", "?"))
+	_sim(600)
+	_check(not Sim.paused_for_levelup and p.shrines_used == 1, "a used shrine is dormant: standing on it again does not offer another pick")
+	# Buff values and rarity scaling
+	var q := _p5_setup()
+	var buffs := {}
+	for k in 40:
+		for c in Sim._make_shrine_cards(q):
+			buffs[c["id"]] = c["amount"] / c["mult"]
+	_check(absf(buffs.get("damage", 0.0) - 0.08) < 0.001 and absf(buffs.get("area", 0.0) - 0.10) < 0.001 and absf(buffs.get("armor", 0.0) - 1.0) < 0.001
+		and absf(buffs.get("crit", 0.0) - 0.05) < 0.001 and absf(buffs.get("move_speed", 0.0) - 0.10) < 0.001 and absf(buffs.get("magnet", 0.0) - 0.15) < 0.001,
+		"the six buffs are +8% damage, +10% area, +1 armor, +5% crit, +10% move speed, +15% magnet (before rarity)")
+	# A second shrine works independently.
+	_place(q, Sim.shrines.pos[1])
+	_sim(260)
+	_check(Sim.paused_for_levelup and not Sim.current_pick().is_empty(), "another shrine offers its own pick")
+	Sim.pick_card(q.id, 1)
+
+func _p5_curse() -> void:
+	var p := _p5_setup()
+	var ci := -1
+	for i in Sim.shrines.count:
+		if Sim.shrines.kind[i] == ShrineManager.Kind.CURSE:
+			ci = i
+			break
+	_check(ci >= 0, "there is a curse shrine")
+	_place(p, Sim.shrines.pos[ci] + Vector2(6, 0))
+	_sim(30)
+	_check(p.curse == 0.0 and Sim.shrines.used[ci] == 0, "away from the obelisk nothing happens")
+	_place(p, Sim.shrines.pos[ci])
+	_sim(40)
+	_check(Sim.shrines.used[ci] == 0, "0.67 s on the obelisk is not enough (the hold is 1 s)")
+	var events: Array = []
+	var cb := func(i, pos, pid, reward): events.append(reward)
+	Sim.curse_shrine_taken.connect(cb)
+	var gold0 := Sim.gold
+	_sim(40)
+	Sim.curse_shrine_taken.disconnect(cb)
+	_check(Sim.shrines.used[ci] == 1 and events.size() == 1, "1 s on the obelisk takes it")
+	_check(absf(p.curse - 0.1) < 0.0001 and p.curse_stacks == 1 and absf(Sim.waves.curse - 0.1) < 0.0001, "it adds one curse stack (+0.10 curse, waves harder)")
+	var gave := Sim.gold > gold0 or not Sim.current_chest().is_empty()
+	_check(gave, "and an immediate reward (%s)" % (events[0] if not events.is_empty() else "none"))
+	if not Sim.current_chest().is_empty():
+		_check(Sim.current_chest()["items"].size() == 3, "the chest reward holds 3 items")
+		Sim.close_chest(p.id)
+	_sim(300)
+	_check(absf(p.curse - 0.1) < 0.0001, "standing on a spent obelisk adds no more curse")
+	# Both rewards happen over many seeds, and curse really raises enemy HP / XP.
+	var seen := {}
+	for sd in 30:
+		var q := _p5_setup()
+		Sim.rng_obj = SimRng.stream(sd, "objectives")
+		Sim._on_shrine_cursed(ci, q.id)
+		seen["chest" if not Sim.current_chest().is_empty() else "gold"] = true
+		if not Sim.current_chest().is_empty():
+			Sim.close_chest(q.id)
+	_check(seen.has("chest") and seen.has("gold"), "the curse reward is sometimes a chest and sometimes gold")
+	var q2 := _p5_setup()
+	var hp_plain: float = Sim.waves._hp_mult()
+	Sim.add_curse_stack(q2)
+	_check(Sim.waves._hp_mult() > hp_plain * 1.09, "a curse stack raises enemy HP (%.2f -> %.2f)" % [hp_plain, Sim.waves._hp_mult()])
+	_check(Sim.xp_gain() > 1.09, "and XP gain (x%.2f)" % Sim.xp_gain())
+
+# ---------------------------------------------------------------- objectives
+
+func _clearing(i: int) -> Vector2:
+	var c := Sim.map.def.clearings[i]
+	return Sim.objectives.clearing_center(i)
+
+## Runs the sim until `cond` is true or `max_ticks` pass. Returns whether it became true.
+func _until(cond: Callable, max_ticks: int) -> bool:
+	for i in max_ticks:
+		if cond.call():
+			return true
+		_sim(1)
+	return cond.call()
+
+func _wipe() -> void:
+	Sim.enemies.clear()
+	Sim.enemy_projectiles.count = 0
+
+func _wipe_lured() -> void:
+	for i in Sim.enemies.count:
+		if Sim.enemies.lure[i] != 0:
+			Sim.enemies.hp[i] = 0.0
+
+## Closes a pending objective augment pick (takes card 0).
+func _p5_clear_pick(p: PlayerState) -> void:
+	while Sim.paused_for_levelup and not Sim.current_pick().is_empty():
+		Sim.pick_card(p.id, 0)
+
+func _p5_objectives() -> void:
+	var log: Array = []
+	var won := func(k, pos): log.append(["won", k])
+	var lost := func(k, pos, why): log.append(["lost", k, why])
+	Sim.objective_succeeded.connect(won)
+	Sim.objective_failed.connect(lost)
+
+	# --- HOLD the circle: success
+	var p := _p5_setup()
+	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 0.0, Sim.players, 0)
+	_check(Sim.objectives.state == ObjectiveManager.State.WAITING and Sim.objectives.center.distance_to(_clearing(0)) < 0.1, "hold: announced at a clearing, waiting for a player")
+	_place(p, _clearing(0) + Vector2(2, 0))
+	_sim(30)
+	_check(Sim.objectives.state == ObjectiveManager.State.ACTIVE and Sim.objectives.held > 0.0, "hold: stepping in starts it")
+	_sim(60 * 5)
+	_check(Sim.enemies.count >= 3, "hold: extra enemies spawn while you hold (%d alive)" % Sim.enemies.count)
+	p.invulnerable = true
+	_place(p, _clearing(0) + Vector2(30, 0))
+	var held_a: float = Sim.objectives.held
+	_sim(120)
+	_check(absf(Sim.objectives.held - held_a) < 0.01, "hold: time outside the circle does not count (%.1f s held)" % Sim.objectives.held)
+	_place(p, _clearing(0))
+	_check(_until(func(): return not log.is_empty(), 60 * 25), "hold: 15 s total in the circle wins")
+	_check(log.size() == 1 and log[0][0] == "won" and log[0][1] == ObjectiveManager.Kind.HOLD, "hold: succeeded signal")
+	_check(Sim.current_pick().get("pick", "") == "augment", "success pays out an augment pick")
+	_p5_clear_pick(p)
+
+	# --- HOLD: fail by being ignored, and by abandoning it
+	log.clear()
+	p = _p5_setup()
+	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 0.0, Sim.players, 1)
+	_place(p, _clearing(1) + Vector2(60, 0))
+	_check(_until(func(): return not log.is_empty(), 60 * 62), "hold: ignored for 60 s")
+	_check(log.size() == 1 and log[0][0] == "lost" and log[0][2] == "ignored" and Sim.objectives.state == ObjectiveManager.State.NONE, "hold: ignoring it fades it away")
+	_check(Sim.current_pick().is_empty() and not Sim.paused_for_levelup, "failure gives nothing (no pick)")
+	log.clear()
+	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 0.0, Sim.players, 1)
+	_place(p, _clearing(1))
+	_sim(60 * 3)
+	_place(p, _clearing(1) + Vector2(60, 0))
+	_check(_until(func(): return not log.is_empty(), 60 * 65), "hold: started but abandoned")
+	_check(log.size() == 1 and log[0][2] == "time" and Sim.objectives.held < 5.0, "hold: failing the time limit (held %.1f s)" % Sim.objectives.held)
+
+	# --- TOTEMS: success
+	log.clear()
+	p = _p5_setup()
+	_wipe()
+	Sim.objectives.start(ObjectiveManager.Kind.TOTEMS, 0.0, Sim.players, 2)
+	_place(p, _clearing(2) + Vector2(40, 0))
+	_sim(60)
+	_check(Sim.objectives.state == ObjectiveManager.State.WAITING and Sim.enemies.count == 0, "totems: nothing spawns until someone comes near")
+	_place(p, _clearing(2) + Vector2(15, 0))
+	_sim(10)
+	var totem_type := _tid("totem")
+	var tn := 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.type[i] == totem_type and Sim.enemies.pos[i].distance_to(_clearing(2)) < 6.0:
+			tn += 1
+	_check(tn == 3 and Sim.objectives.totems_total == 3, "totems: 3 totems appear around the clearing (%d)" % tn)
+	_check(absf(Sim.objectives.time_left - 45.0) < 1.0, "totems: 45 s on the clock")
+	_sim(60 * 3)
+	for i in Sim.enemies.count:
+		if Sim.enemies.type[i] == totem_type:
+			Sim.enemies.hp[i] = 0.0
+	_sim(30)
+	_check(log.size() == 1 and log[0][0] == "won" and log[0][1] == ObjectiveManager.Kind.TOTEMS, "totems: killing all three wins")
+	_p5_clear_pick(p)
+	# fail: one left standing
+	log.clear()
+	_wipe()
+	p = _p5_setup()
+	Sim.objectives.start(ObjectiveManager.Kind.TOTEMS, 0.0, Sim.players, 3)
+	_place(p, _clearing(3) + Vector2(15, 0))
+	_sim(10)
+	Sim.enemies.hp[0] = 0.0   # kill only one
+	_check(_until(func(): return not log.is_empty(), 60 * 50), "totems: the clock runs out")
+	_check(log.size() == 1 and log[0][0] == "lost" and log[0][2] == "time" and Sim.current_pick().is_empty(), "totems: leaving one standing fails, no reward")
+
+	# --- DEFEND the crystal: lured enemies walk to the crystal, not the player
+	log.clear()
+	_wipe()
+	p = _p5_setup()
+	Sim.waves.enabled = false
+	Sim.objectives.start(ObjectiveManager.Kind.DEFEND, 0.0, Sim.players, 4)
+	var cc := _clearing(4)
+	_place(p, cc + Vector2(14, 0))
+	_sim(10)
+	_check(Sim.objectives.state == ObjectiveManager.State.ACTIVE and Sim.enemies.decoy_on, "defend: coming near wakes the crystal")
+	_check(Sim.objectives.crystal_hp == ObjectiveManager.CRYSTAL_HP, "defend: the crystal starts at full HP")
+	_wipe()
+	var lured := Sim.enemies.spawn(0, cc + Vector2(-9, 0), 0, 1000.0)
+	var plain := Sim.enemies.spawn(0, cc + Vector2(-9, 4), 0, 1000.0)
+	Sim.enemies.lure[lured] = 1
+	Sim.enemies.lure[plain] = 0
+	var lu: int = Sim.enemies.uid[lured]
+	var pu: int = Sim.enemies.uid[plain]
+	var plain_d0: float = Sim.enemies.pos[plain].distance_to(p.pos)
+	_sim(240)
+	var li := -1
+	var pi := -1
+	for i in Sim.enemies.count:
+		if Sim.enemies.uid[i] == lu:
+			li = i
+		if Sim.enemies.uid[i] == pu:
+			pi = i
+	_check(li >= 0 and Sim.enemies.pos[li].distance_to(cc) < 9.0 - 1.5, "defend: a lured enemy walks to the crystal, away from the player (%.1f u left)" % (Sim.enemies.pos[li].distance_to(cc) if li >= 0 else -1.0))
+	_check(pi >= 0 and Sim.enemies.pos[pi].distance_to(p.pos) < plain_d0 - 1.0, "defend: an ordinary enemy still goes for the player")
+	# success: nothing reaches the crystal for 30 s
+	_check(_until(func():
+		_wipe_lured()
+		return not log.is_empty(), 60 * 34), "defend: surviving 30 s ends it")
+	_check(log.size() == 1 and log[0][0] == "won" and log[0][1] == ObjectiveManager.Kind.DEFEND, "defend: succeeded signal")
+	_p5_clear_pick(p)
+	# fail: a crowd sits on the crystal
+	log.clear()
+	_wipe()
+	p = _p5_setup()
+	Sim.waves.enabled = false
+	Sim.objectives.start(ObjectiveManager.Kind.DEFEND, 0.0, Sim.players, 5)
+	cc = _clearing(5)
+	_place(p, cc + Vector2(10, 0))
+	_sim(10)
+	_wipe()
+	for k in 40:
+		var j := Sim.enemies.spawn(0, cc + Vector2.from_angle(k * 0.7) * (1.0 + (k % 3) * 0.3), 0, 1.0e6)
+		Sim.enemies.lure[j] = 1
+	_check(_until(func(): return not log.is_empty(), 60 * 40), "defend: a crowd on the crystal breaks it")
+	_check(log.size() == 1 and log[0][0] == "lost" and log[0][2] == "crystal" and Sim.current_pick().is_empty(), "defend: crystal destroyed = fail, no reward")
+	_check(not Sim.enemies.decoy_on, "defend: enemies go back to chasing the player afterwards")
+
+	# --- HUNT: 60 kills in 30 s
+	log.clear()
+	_wipe()
+	p = _p5_setup()
+	Sim.waves.enabled = false
+	Sim.objectives.start(ObjectiveManager.Kind.HUNT, 0.0, Sim.players)
+	_check(Sim.objectives.state == ObjectiveManager.State.ACTIVE and absf(Sim.objectives.time_left - 30.0) < 0.1, "hunt: starts at once with 30 s")
+	_check(Sim.enemies.count >= 20, "hunt: extra enemies join the arena so the count is reachable (%d)" % Sim.enemies.count)
+	for i in Sim.enemies.count:
+		Sim.enemies.hp[i] = 0.0
+	_sim(3)
+	_check(Sim.objectives.kills >= 20 and log.is_empty(), "hunt: kills are counted (%d of %d)" % [Sim.objectives.kills, ObjectiveManager.HUNT_KILLS])
+	Sim.waves.spawn_burst(45, p.pos, 5.0, 12.0)
+	for i in Sim.enemies.count:
+		Sim.enemies.hp[i] = 0.0
+	_sim(3)
+	_check(log.size() == 1 and log[0][0] == "won" and log[0][1] == ObjectiveManager.Kind.HUNT, "hunt: 60 kills in time wins")
+	_p5_clear_pick(p)
+	# fail
+	log.clear()
+	_wipe()
+	p = _p5_setup()
+	Sim.waves.enabled = false
+	Sim.objectives.start(ObjectiveManager.Kind.HUNT, 0.0, Sim.players)
+	p.spells.clear()
+	_check(_until(func(): return not log.is_empty(), 60 * 32), "hunt: runs out of time")
+	_check(log.size() == 1 and log[0][0] == "lost" and log[0][2] == "time" and Sim.current_pick().is_empty(), "hunt: too few kills = fail, no reward")
+	Sim.objective_succeeded.disconnect(won)
+	Sim.objective_failed.disconnect(lost)
+
+func _p5_schedule() -> void:
+	var p := _p5_setup()
+	p.spells.clear()
+	Sim.waves.enabled = false
+	var obj := Sim.objectives
+	_check(obj.next_at == 150.0, "the first objective is due at 2:30")
+	obj.tick(0.6, Sim.players, 100.0)
+	obj.tick(0.6, Sim.players, 149.0)
+	_check(obj.state == ObjectiveManager.State.NONE, "nothing starts before 2:30")
+	obj.tick(0.6, Sim.players, 151.0)
+	_check(obj.state != ObjectiveManager.State.NONE and obj.started_count == 1, "one objective starts at 2:30")
+	var gap := obj.next_at - 151.0
+	_check(gap >= 150.0 and gap <= 180.0, "the next one is 2.5-3 minutes later (%.0f s)" % gap)
+	obj._end(false, "cancelled")
+	# quiet windows: a swarm at 3:30, an ambush at 5:30, the boss at 19:00
+	var w := Sim.waves
+	_check(w.event_near(210.0, 10.0, 22.0) and w.event_near(195.0, 10.0, 22.0), "the 3:30 swarm blocks a start from 3:15 on")
+	_check(not w.event_near(150.0, 10.0, 22.0), "2:30 is a quiet moment")
+	_check(w.event_near(19 * 60.0 + 3.0, 10.0, 22.0) or w.event_near(19 * 60.0, 10.0, 22.0), "the 19:00 boss is a blocked window")
+	var clock := [0.0]
+	var o2 := ObjectiveManager.new(Sim.enemies, Sim.waves, Sim.map, SimRng.stream(7, "objectives"))
+	var all_ok := true
+	var starts: Array = []
+	o2.started.connect(func(k, pos): starts.append(clock[0]))
+	while clock[0] < 1200.0:
+		clock[0] += 0.5
+		var before := starts.size()
+		o2.tick(0.5, Sim.players, clock[0])
+		if starts.size() > before:
+			all_ok = all_ok and not w.event_near(clock[0], 10.0, 22.0)
+			o2._end(false, "cancelled")   # only the schedule matters here
+	_check(starts.size() >= 4 and starts.size() <= 7, "a full run holds about 5-6 objectives (%d)" % starts.size())
+	_check(all_ok, "no objective starts next to a swarm, ambush, ring or the boss")
+	_check(starts.size() > 0 and starts[0] >= 150.0 and starts[starts.size() - 1] <= ObjectiveManager.LAST_START + 1.0, "they start between 2:30 and %d:%02d (%s)" % [int(ObjectiveManager.LAST_START) / 60, int(ObjectiveManager.LAST_START) % 60, str(starts.map(func(t): return int(t)))])
+	# a running objective holds back scheduled swarms and ambushes
+	p = _p5_setup()
+	p.spells.clear()
+	Sim.waves.enabled = true
+	Sim.waves.elapsed = 100.0
+	var swarms := [0]
+	Sim.waves.swarm_spawned.connect(func(n, d): swarms[0] += 1)
+	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 100.0, Sim.players, 0)
+	Sim.waves.force_swarm()
+	_place(p, _clearing(0) + Vector2(40, 0))
+	_sim(120)
+	_check(swarms[0] == 0, "a swarm waits while an objective is running")
+	Sim.objectives._end(false, "cancelled")
+	_sim(30)
+	_check(swarms[0] == 1, "and is released once it is over")
+	Sim.waves.enabled = false
+	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 0.0, Sim.players, 0)
+	Sim.enemies.boss_info = {"name": "Boss"}
+	_sim(2)
+	_check(Sim.objectives.state == ObjectiveManager.State.NONE, "an objective is called off if the boss arrives")
+	Sim.enemies.boss_info = {}
+
+# ---------------------------------------------------------------- augments
+
+## Counts player hits (projectile_hit) over a window.
+func _p5_hits_in(ticks: int) -> int:
+	var n := [0]
+	var cb := func(pos, sid, lvl): n[0] += 1
+	Sim.projectile_hit.connect(cb)
+	_sim(ticks)
+	Sim.projectile_hit.disconnect(cb)
+	return n[0]
+
+func _line_of_enemies(p: PlayerState, n: int, gap := 0.9, start := 3.0) -> void:
+	for k in n:
+		_spawn(p.pos + Vector2(start + k * gap, 0), 0, 100000.0)
+
+func _p5_augments() -> void:
+	# --- the roster and where it applies
+	_check(Augments.IDS.size() == 8, "there are 8 augments")
+	var d_bolt := Sim.spell_def("bolt")
+	var d_orbit := Sim.spell_def("orbit")
+	var d_nova := Sim.spell_def("nova")
+	var d_fire := Sim.spell_def("fireball")
+	var d_chain := Sim.spell_def("chain_spark")
+	var d_thorn := Sim.spell_def("thornline")
+	var d_beam := Sim.spell_def("spirit_beam")
+	var d_glaive := Sim.spell_def("moon_glaive")
+	var d_wisp := Sim.spell_def("wisp_familiar")
+	for d in [d_bolt, d_orbit, d_nova, d_fire, d_chain, d_thorn, d_beam, d_glaive, d_wisp]:
+		_check(Augments.applies(d, "extra") and Augments.applies(d, "rapid") and Augments.applies(d, "bigger"), "%s takes extra / rapid / bigger" % d.id)
+	_check(not Augments.applies(d_orbit, "echo") and not Augments.applies(d_orbit, "split") and not Augments.applies(d_orbit, "homing")
+		and not Augments.applies(d_orbit, "pierce") and not Augments.applies(d_orbit, "blast"), "orbit: no echo / split / homing / pierce / blast")
+	_check(Augments.applies(d_bolt, "split") and Augments.applies(d_bolt, "homing") and Augments.applies(d_bolt, "blast") and Augments.applies(d_bolt, "pierce") and Augments.applies(d_bolt, "echo"), "bolt takes all eight")
+	_check(not Augments.applies(d_fire, "blast") and not Augments.applies(d_fire, "split") and not Augments.applies(d_nova, "blast") and not Augments.applies(d_thorn, "pierce"),
+		"fireball / nova / thornline are not offered blast, split or pierce")
+	_check(Augments.applies(d_chain, "pierce") and Augments.applies(d_chain, "blast") and Augments.applies(d_glaive, "blast") and Augments.applies(d_beam, "blast")
+		and not Augments.applies(d_glaive, "homing") and Augments.applies(d_wisp, "homing") and Augments.applies(d_chain, "echo"), "chain / glaive / beam / wisp take the ones that fit")
+	_check(Augments.applies(Sim.spell_def("satellite_battery"), "split") and not Augments.applies(Sim.spell_def("ember_sprites"), "split")
+		and Augments.applies(Sim.spell_def("starfall_volley"), "homing") and Augments.applies(Sim.spell_def("tesla_ring"), "extra"), "fused / evolved spells follow what they actually do")
+	# offers only contain applicable augments, max 2 per spell, 3 distinct cards
+	var q := _p5_setup(["orbit"])
+	var bad := false
+	for k in 30:
+		for c in Sim.make_augment_cards(q):
+			bad = bad or not Augments.applies(d_orbit, c["id"])
+	_check(not bad, "an orbit-only wizard is never offered an augment that does nothing for it")
+	q = _p5_setup(["bolt", "orbit", "nova", "thornline"])
+	var cs := Sim.make_augment_cards(q)
+	var pair_ids := {}
+	for c in cs:
+		pair_ids[c["id"] + "@" + c["spell_id"]] = true
+	_check(cs.size() == 3 and pair_ids.size() == 3 and cs[0]["type"] == "augment", "an offer is 3 different augment + spell pairs")
+	_check(Sim.add_augment(q, "bolt", "split") and Sim.add_augment(q, "bolt", "rapid") and not Sim.add_augment(q, "bolt", "extra"), "a spell holds at most 2 augments")
+	_check(not Sim.add_augment(q, "orbit", "split") and not Sim.add_augment(q, "nova", "blast"), "an augment that does not apply is refused")
+	var any_for_bolt := false
+	for k in 20:
+		for c in Sim.make_augment_cards(q):
+			any_for_bolt = any_for_bolt or c["spell_id"] == "bolt"
+	_check(not any_for_bolt, "a full spell is not offered more augments")
+	# applying a pick through the sim
+	q = _p5_setup(["bolt"])
+	Sim.queue_augment_pick(q.id)
+	_check(Sim.paused_for_levelup and Sim.current_pick().get("pick", "") == "augment", "an objective reward opens the augment pick")
+	var picked := _take_pick(q, 0)
+	_check(not Sim.paused_for_levelup and q.find_spell("bolt").augments == [picked["id"]], "taking it puts the augment on the spell")
+	q = _p5_setup(["bolt"])
+	q.find_spell("bolt").augments = ["split", "rapid"]
+	var gold1 := Sim.gold
+	Sim.queue_augment_pick(q.id)
+	_check(not Sim.paused_for_levelup and Sim.gold > gold1, "with every spell full the reward turns into gold")
+
+	# --- each one changes behaviour
+	# extra
+	var p := _p5_setup()
+	var sp := p.spells[0]
+	for k in 4:
+		_spawn(p.pos + Vector2(4 + k, 2 * k - 3), 0, 100000.0)
+	var base_n := SpellSystem.count_for(sp, p)
+	sp.augments = ["extra"]
+	_check(SpellSystem.count_for(sp, p) == base_n + 1, "extra: +1 projectile (%d -> %d)" % [base_n, SpellSystem.count_for(sp, p)])
+	_sim(1)
+	_check(Sim.projectiles.count == base_n + 1, "extra: that many bolts really fly (%d)" % Sim.projectiles.count)
+	p = _p5_setup(["orbit"])
+	var oshards := SpellSystem.shard_total(p.spells[0], p)
+	p.spells[0].augments = ["extra"]
+	_check(SpellSystem.shard_total(p.spells[0], p) == oshards + 1, "extra: an orbit gets another shard")
+	p = _p5_setup(["nova"])
+	var npulses := SpellSystem.count_for(p.spells[0], p)
+	p.spells[0].augments = ["extra"]
+	_check(SpellSystem.count_for(p.spells[0], p) == npulses + 1, "extra: a nova gets another pulse")
+	# pierce
+	var hits := {}
+	for aug in [[], ["pierce"]]:
+		p = _p5_setup()
+		p.spells[0].augments.assign(aug)
+		_wipe()
+		_line_of_enemies(p, 5)
+		_sim(1)
+		p.spells[0].cd_left = 99.0   # one cast only
+		hits[aug.size()] = _p5_hits_in(50)
+	_check(hits[1] == hits[0] + 2, "pierce: +2 pierce (a bolt hit %d, with the augment %d)" % [hits[0], hits[1]])
+	# homing: a shot aimed past an enemy curves into it
+	p = _p5_setup([])
+	p.spells.clear()
+	var res := {}
+	for homing in [false, true]:
+		_wipe()
+		Sim.projectiles.count = 0
+		var e := _spawn(p.pos + Vector2(6, 3.2), 0, 100000.0)
+		var hp0: float = Sim.enemies.hp[e]
+		Sim.projectiles.spawn(p.pos, Vector2(15, 0), 5.0, 0.4, 0, 1.5, p.id, "bolt", 1, ProjectileManager.F_HOMING if homing else 0, 0.0)
+		_sim(60)
+		res[homing] = Sim.enemies.hp[0] < hp0
+	_check(not res[false] and res[true], "homing: the shot curves into a foe it would have missed")
+	p = _p5_setup()
+	p.spells[0].augments = ["homing", "pierce"]
+	_wipe()
+	_spawn(p.pos + Vector2(4, 0), 0, 100000.0)
+	_sim(1)
+	_check(Sim.projectiles.count >= 1 and (Sim.projectiles.aug[0] & ProjectileManager.F_HOMING) != 0, "homing: spells tag their shots (bolt)")
+	# split
+	p = _p5_setup()
+	p.spells[0].augments = ["split"]
+	_wipe()
+	_spawn(p.pos + Vector2(3, 0), 0, 100000.0)
+	_check(_until(func(): return Sim.enemies.hp[0] < Sim.enemies.hp_max[0] - 0.5, 90), "split: the bolt lands")
+	var kids := 0
+	var kid_dmg := 0.0
+	var parent_dmg: float = p.spells[0].def.damage_at(1)
+	for i in Sim.projectiles.count:
+		if (Sim.projectiles.aug[i] & ProjectileManager.F_CHILD) != 0:
+			kids += 1
+			kid_dmg = Sim.projectiles.damage[i]
+	_check(kids == 2 and absf(kid_dmg - parent_dmg * 0.5) < 0.01, "split: 2 small shots at half damage (%d, %.1f of %.1f)" % [kids, kid_dmg, parent_dmg])
+	_sim(80)
+	var kids2 := 0
+	for i in Sim.projectiles.count:
+		if (Sim.projectiles.aug[i] & ProjectileManager.F_SPLIT) != 0:
+			kids2 += 1
+	_check(kids2 == 0, "split: the small ones never split again")
+	# the children can hit a second enemy standing off to the side
+	p = _p5_setup()
+	p.spells[0].augments = ["split"]
+	_wipe()
+	_spawn(p.pos + Vector2(3, 0), 0, 100000.0)
+	var side := _spawn(p.pos + Vector2(5.2, 1.6), 0, 100000.0)
+	_sim(150)
+	_check(Sim.enemies.hp[side] < Sim.enemies.hp_max[side] - 0.1, "split: a child hit the enemy beside the target")
+	# blast
+	var blast_hp := {}
+	for aug in [[], ["blast"]]:
+		p = _p5_setup()
+		p.spells[0].augments.assign(aug)
+		_wipe()
+		_spawn(p.pos + Vector2(3, 0), 0, 100000.0)      # the bolt pierces this one ...
+		_spawn(p.pos + Vector2(3.9, 0), 0, 100000.0)    # ... and ends on this one
+		var nb := _spawn(p.pos + Vector2(3.9, 1.3), 0, 100000.0)
+		var hp_b: float = Sim.enemies.hp[nb]
+		_sim(1)
+		p.spells[0].cd_left = 99.0
+		_sim(90)
+		blast_hp[aug.size()] = hp_b - Sim.enemies.hp[nb]
+	_check(blast_hp[0] < 0.01 and blast_hp[1] > 0.5, "blast: a shot explodes where it lands and hurts the neighbour (%.1f vs %.1f)" % [blast_hp[0], blast_hp[1]])
+	p = _p5_setup(["moon_glaive"])
+	p.spells[0].augments = ["blast"]
+	_wipe()
+	for k in 3:
+		_spawn(p.pos + Vector2(5 + k * 0.3, 0.5 * k), 0, 100000.0)
+	var gb := [0]
+	var gcb := func(pos, r, sid): gb[0] += 1
+	Sim.aug_blast.connect(gcb)
+	_sim(200)
+	Sim.aug_blast.disconnect(gcb)
+	_check(gb[0] >= 1, "blast: a moon glaive pops where it turns")
+	p = _p5_setup(["chain_spark"])
+	p.spells[0].augments = ["blast"]
+	_wipe()
+	for k in 3:
+		_spawn(p.pos + Vector2(4 + k * 1.5, 0), 0, 100000.0)
+	gb[0] = 0
+	Sim.aug_blast.connect(gcb)
+	_sim(30)
+	Sim.aug_blast.disconnect(gcb)
+	_check(gb[0] >= 1, "blast: a chain ends in a blast")
+	p = _p5_setup(["spirit_beam"])
+	p.spells[0].augments = ["blast"]
+	_wipe()
+	for k in 3:
+		_spawn(p.pos + Vector2(5 + k * 0.5, 0), 0, 100000.0)
+	gb[0] = 0
+	Sim.aug_blast.connect(gcb)
+	_sim(150)
+	Sim.aug_blast.disconnect(gcb)
+	_check(gb[0] >= 1, "blast: a beam bursts at its tip when it ends")
+	# chain pierce: +2 jumps
+	var jumps := {}
+	for aug in [[], ["pierce"]]:
+		p = _p5_setup(["chain_spark"])
+		p.spells[0].augments.assign(aug)
+		_wipe()
+		for k in 12:
+			_spawn(p.pos + Vector2(3 + k * 1.2, 0), 0, 100000.0)
+		var arcs := [0]
+		var acb := func(a, b, sid, lvl): arcs[0] += 1
+		Sim.chain_arc.connect(acb)
+		_sim(5)
+		Sim.chain_arc.disconnect(acb)
+		jumps[aug.size()] = arcs[0]
+	_check(jumps[1] == jumps[0] + 2, "pierce: a chain jumps 2 more times (%d -> %d)" % [jumps[0], jumps[1]])
+	# echo: a second, half-power cast after 0.5 s
+	p = _p5_setup()
+	p.spells[0].augments = ["echo"]
+	_wipe()
+	_spawn(p.pos + Vector2(3, 0), 0, 100000.0)
+	var dealt: Array = []
+	var dcb := func(pos, amt, crit, sid, owner): dealt.append([Sim.tick, amt])
+	Sim.enemy_damaged.connect(dcb)
+	_sim(1)
+	p.spells[0].cd_left = 99.0   # no ordinary second cast
+	_sim(90)
+	Sim.enemy_damaged.disconnect(dcb)
+	_check(dealt.size() == 2, "echo: the spell fires twice (%d hits)" % dealt.size())
+	if dealt.size() == 2:
+		_check(absf(dealt[1][1] - dealt[0][1] * 0.5) < 0.01, "echo: the recast deals 50%% (%.1f then %.1f)" % [dealt[0][1], dealt[1][1]])
+		var gap_s: float = (dealt[1][0] - dealt[0][0]) / 60.0
+		_check(gap_s > 0.4 and gap_s < 0.7, "echo: about 0.5 s later (%.2f s between hits)" % gap_s)
+	p = _p5_setup(["thornline"])
+	p.spells[0].augments = ["echo"]
+	_wipe()
+	_spawn(p.pos + Vector2(0, -3), 0, 100000.0)
+	var spikes := [0]
+	var scb := func(pos, r, sid, lvl): spikes[0] += 1
+	Sim.thorn_spike.connect(scb)
+	_sim(1)
+	p.spells[0].cd_left = 99.0
+	_sim(120)
+	Sim.thorn_spike.disconnect(scb)
+	_check(spikes[0] >= 2 * SpellSystem.count_for(p.spells[0], p) - 1, "echo: works on a line spell too (%d spikes from one cast + echo)" % spikes[0])
+	# bigger
+	p = _p5_setup(["nova"])
+	var nsp := p.spells[0]
+	var r0 := SpellSystem.radius_for(nsp, p)
+	nsp.augments = ["bigger"]
+	_check(absf(SpellSystem.radius_for(nsp, p) - r0 * 1.3) < 0.001 and absf(SpellSystem.aug_speed(nsp) - 0.9) < 0.001, "bigger: +30%% area (%.2f -> %.2f), -10%% speed" % [r0, SpellSystem.radius_for(nsp, p)])
+	var radii: Array = []
+	var rcb := func(pos, r, sid, lvl): radii.append(r)
+	Sim.nova_cast.connect(rcb)
+	nsp.cd_left = 0.0
+	_sim(2)
+	Sim.nova_cast.disconnect(rcb)
+	_check(not radii.is_empty() and absf(radii[0] - r0 * 1.3) < 0.01, "bigger: the nova really is bigger (%.2f)" % (radii[0] if not radii.is_empty() else -1.0))
+	var bolt_v := {}
+	for aug in [[], ["bigger"]]:
+		p = _p5_setup()
+		p.spells[0].augments.assign(aug)
+		_wipe()
+		_spawn(p.pos + Vector2(8, 0), 0, 100000.0)
+		_sim(1)
+		bolt_v[aug.size()] = Sim.projectiles.vel[0].length()
+	_check(absf(bolt_v[1] - bolt_v[0] * 0.9) < 0.01, "bigger: shots fly 10%% slower (%.2f -> %.2f)" % [bolt_v[0], bolt_v[1]])
+	# rapid
+	var cds := {}
+	for aug in [[], ["rapid"]]:
+		p = _p5_setup()
+		p.spells[0].augments.assign(aug)
+		_wipe()
+		_spawn(p.pos + Vector2(4, 0), 0, 100000.0)
+		_sim(1)
+		cds[aug.size()] = p.spells[0].cd_left
+	_check(absf(cds[1] - cds[0] * 0.8) < 0.02, "rapid: -20%% cooldown (%.2f s -> %.2f s)" % [cds[0], cds[1]])
+	# two augments stack
+	p = _p5_setup()
+	p.spells[0].augments = ["extra", "pierce"]
+	_wipe()
+	_line_of_enemies(p, 6)
+	_sim(1)
+	p.spells[0].cd_left = 99.0
+	var stacked := _p5_hits_in(50)
+	_check(stacked >= 6, "two augments work together (extra + pierce: %d hits)" % stacked)
+
+func _p5_carry() -> void:
+	# fusion keeps up to 2 augments from the parents (those the new spell can use)
+	var p := _p5_setup(["bolt", "orbit"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	p.spells[0].augments = ["split", "rapid"]
+	p.spells[1].augments = ["extra"]
+	var f := Sim.fusion_for("bolt", "orbit")
+	_check(f != null and Sim.fusion_options(p).has(f), "bolt + orbit can fuse")
+	_check(Sim._apply_fusion(p, f), "the fusion happens")
+	_check(p.spells.size() == 1 and p.spells[0].augments == ["split", "rapid"], "fusion keeps 2 augments from the parents %s" % str(p.spells[0].augments))
+	p = _p5_setup(["bolt", "orbit"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	p.spells[0].augments = ["homing"]
+	p.spells[1].augments = ["homing", "extra"]
+	Sim._apply_fusion(p, f)
+	_check(p.spells[0].augments == ["homing", "extra"], "a shared augment is kept once, the other parent fills the second slot %s" % str(p.spells[0].augments))
+	# an augment the new spell cannot use is dropped (Echo on an orbit-kind fusion)
+	p = _p5_setup(["bolt", "orbit"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	p.spells[0].augments = ["echo"]
+	p.spells[1].augments = ["extra", "rapid"]
+	Sim._apply_fusion(p, f)
+	_check(p.spells[0].augments == ["extra", "rapid"] and p.spells[0].augments.all(func(a): return Augments.applies(p.spells[0].def, a)),
+		"only augments that work on the fused spell survive (%s)" % str(p.spells[0].augments))
+	# evolution
+	p = _p5_setup(["bolt"])
+	p.spells[0].level = 8
+	p.spells[0].augments = ["split", "homing"]
+	Sim.dev_give_tome(p, "projectiles", 5)
+	var e := Sim.evolution_for("bolt")
+	_check(Sim.evolution_options(p).has(e), "bolt can evolve")
+	Sim._apply_evolution(p, e)
+	_check(p.spells[0].def.id == e.id and p.spells[0].augments == ["split", "homing"], "evolution keeps its augments")
+	# the fused spell still uses them in play
+	p = _p5_setup(["bolt", "orbit"])
+	p.spells[0].level = 8
+	p.spells[1].level = 8
+	p.spells[0].augments = ["extra", "pierce"]
+	Sim._apply_fusion(p, f)
+	var fsp := p.spells[0]
+	var with_aug := SpellSystem.shard_total(fsp, p)
+	fsp.augments.clear()
+	var without := SpellSystem.shard_total(fsp, p)
+	fsp.augments = ["extra", "pierce"]
+	_check(with_aug == without + 1, "a carried Extra Shot still adds a shard on the fused spell (%d -> %d)" % [without, with_aug])

@@ -1,0 +1,4 @@
+snapshots/
+builds/
+*.tmp
+__pycache__/

@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Hexer"
+max_hp = 30.0
+speed = 1.0
+radius = 0.45
+contact_damage = 3.0
+xp_value = 5
+color = Color(0.9, 0.2, 0.55, 1)
+scale = 1.0
+behavior = 4
+turn_rate = 140.0
+group_limit = 2
+in_ring = false
+band_min = 7.0
+band_max = 10.0
+strafe_mult = 0.4
+attack_cooldown = 5.0
+fire_range = 13.0
+beam_length = 16.0
+beam_half_width = 0.55
+beam_delay = 1.0
+beam_damage = 10.0
+beam_track_rate = 1.1

@@ -1,0 +1,307 @@
+class_name LobbyPanel
+extends CanvasLayer
+## MULTIPLAYER (M2): a modal panel in the settings-panel style. Two pages:
+##   connect  HOST (opens a lobby and shows its join code), JOIN (a code or an IP), BACK;
+##   lobby    the join code (big) and the raw IP:port, up to four player rows (slot colour, name, wizard, ready),
+##            CHANGE WIZARD (the normal wizard select), READY (clients), START (host, once everyone is ready), LEAVE.
+## Talks to the Net autoload only; the menu owns the wizard select (signal change_wizard).
+
+signal closed
+signal change_wizard
+signal change_map
+
+const THEME := preload("res://scenes/ui/chunky_theme.tres")
+const INK := Color("#222222")
+const MUTED := Color("#6b6b7a")
+const GREEN := Color("#3f9b2a")
+
+var _root: Control
+var _title: Label
+var _connect_page: VBoxContainer
+var _lobby_page: VBoxContainer
+var _code_edit: LineEdit
+var _status: Label
+var _host_btn: LiftButton
+var _join_btn: LiftButton
+var _back_btn: LiftButton
+var _code_label: Label
+var _ip_label: Label
+var _rows: Array = []      # [chip, name, wizard, ready] x 4
+var _wizard_btn: LiftButton
+var _map_btn: LiftButton
+var _map_label: Label
+var _ready_btn: LiftButton
+var _start_btn: LiftButton
+var _leave_btn: LiftButton
+var _my_ready := false
+
+func _ready() -> void:
+	layer = 20
+	visible = false
+	_root = Control.new()
+	_root.theme = THEME
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(center)
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = "EndPanel"
+	panel.custom_minimum_size = Vector2(760, 0)
+	center.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	_title = _label("MULTIPLAYER", 40, INK)
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_title)
+	_build_connect(box)
+	_build_lobby(box)
+	_status = _label("", 20, MUTED)
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(700, 0)
+	box.add_child(_status)
+	Net.lobby_changed.connect(_refresh)
+	Net.session_ended.connect(_on_session_ended)
+
+func _exit_tree() -> void:
+	if Net.lobby_changed.is_connected(_refresh):
+		Net.lobby_changed.disconnect(_refresh)
+	if Net.session_ended.is_connected(_on_session_ended):
+		Net.session_ended.disconnect(_on_session_ended)
+
+func _build_connect(box: VBoxContainer) -> void:
+	_connect_page = VBoxContainer.new()
+	_connect_page.add_theme_constant_override("separation", 14)
+	box.add_child(_connect_page)
+	var hint := _label("Play with up to 4 wizards. Host a game and share the code, or join a friend's.", 20, MUTED)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_connect_page.add_child(hint)
+	var hrow := HBoxContainer.new()
+	hrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	_host_btn = LiftButton.new().setup("HOST GAME", "ChunkyButtonGo", Vector2(320, 64), 30)
+	_host_btn.pressed.connect(_on_host)
+	hrow.add_child(_host_btn)
+	_connect_page.add_child(hrow)
+	var jrow := HBoxContainer.new()
+	jrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	jrow.add_theme_constant_override("separation", 14)
+	_code_edit = LineEdit.new()
+	_code_edit.placeholder_text = "Join code or IP  (e.g. 6C2P0-1Q0RW or 192.168.1.17)"
+	_code_edit.custom_minimum_size = Vector2(430, 64 if TouchMode.enabled() else 58)
+	_code_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT   # Android shows its keyboard when tapped
+	_code_edit.add_theme_font_size_override("font_size", 22)
+	_code_edit.add_theme_color_override("font_color", INK)
+	_code_edit.add_theme_color_override("font_placeholder_color", Color(MUTED, 0.8))
+	_code_edit.add_theme_stylebox_override("normal", _flat(Color.WHITE, 12, 3, INK))
+	_code_edit.add_theme_stylebox_override("focus", _flat(Color.WHITE, 12, 4, Color("#53b9ff")))
+	_code_edit.text_submitted.connect(func(_t): _on_join())
+	jrow.add_child(_code_edit)
+	_join_btn = LiftButton.new().setup("JOIN", "ChunkyButton", Vector2(160, 58), 28)
+	_join_btn.pressed.connect(_on_join)
+	jrow.add_child(_join_btn)
+	_connect_page.add_child(jrow)
+	var brow := HBoxContainer.new()
+	brow.alignment = BoxContainer.ALIGNMENT_CENTER
+	_back_btn = LiftButton.new().setup("BACK", "ChunkyButton", Vector2(200, 56), 26)
+	_back_btn.pressed.connect(close)
+	brow.add_child(_back_btn)
+	_connect_page.add_child(brow)
+
+func _build_lobby(box: VBoxContainer) -> void:
+	_lobby_page = VBoxContainer.new()
+	_lobby_page.add_theme_constant_override("separation", 10)
+	box.add_child(_lobby_page)
+	var code_box := VBoxContainer.new()
+	code_box.add_theme_constant_override("separation", 0)
+	var cap := _label("JOIN CODE", 18, MUTED)
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_box.add_child(cap)
+	_code_label = _label("", 52, INK)
+	_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_box.add_child(_code_label)
+	_ip_label = _label("", 18, MUTED)
+	_ip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_box.add_child(_ip_label)
+	_lobby_page.add_child(code_box)
+	for i in Net.MAX_PLAYERS:
+		var wrap := PanelContainer.new()
+		wrap.add_theme_stylebox_override("panel", _flat(Color("#f3f3f7"), 12, 2, Color("#d9d9e3")))
+		var row := HBoxContainer.new()
+		row.custom_minimum_size = Vector2(0, 48)
+		row.add_theme_constant_override("separation", 14)
+		wrap.add_child(row)
+		var chip := ColorRect.new()
+		chip.color = Net.color_of(i)
+		chip.custom_minimum_size = Vector2(16, 34)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(chip)
+		var nm := _label("", 24, INK)
+		nm.custom_minimum_size = Vector2(170, 0)
+		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(nm)
+		var wz := _label("", 22, INK)
+		wz.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wz.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(wz)
+		var rd := _label("", 20, GREEN)
+		rd.custom_minimum_size = Vector2(150, 0)
+		rd.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		rd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(rd)
+		_lobby_page.add_child(wrap)
+		_rows.append([chip, nm, wz, rd, wrap])
+	_map_label = _label("", 22, INK)
+	_map_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_page.add_child(_map_label)
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	btns.add_theme_constant_override("separation", 14)
+	_wizard_btn = LiftButton.new().setup("WIZARD", "ChunkyButton", Vector2(140, 56), 22)
+	_map_btn = LiftButton.new().setup("MAP", "ChunkyButton", Vector2(110, 56), 22)
+	_map_btn.pressed.connect(func(): change_map.emit())
+	_ready_btn = LiftButton.new().setup("READY", "ChunkyButtonGo", Vector2(140, 56), 22)
+	_start_btn = LiftButton.new().setup("START", "ChunkyButtonGo", Vector2(140, 56), 24)
+	_leave_btn = LiftButton.new().setup("LEAVE", "ChunkyButton", Vector2(140, 56), 22)
+	_wizard_btn.pressed.connect(func(): change_wizard.emit())
+	_ready_btn.pressed.connect(_on_ready)
+	_start_btn.pressed.connect(_on_start)
+	_leave_btn.pressed.connect(_on_leave)
+	for b in [_wizard_btn, _map_btn, _ready_btn, _start_btn, _leave_btn]:
+		btns.add_child(b)
+	_lobby_page.add_child(btns)
+
+func open() -> void:
+	visible = true
+	_refresh()
+	if Net.is_active():
+		_wizard_btn.grab()
+	else:
+		_host_btn.grab()
+
+func close() -> void:
+	if not visible:
+		return
+	visible = false
+	closed.emit()
+
+func _input(event: InputEvent) -> void:
+	if visible and event.is_action_pressed("ui_cancel") and not Net.is_active():
+		get_viewport().set_input_as_handled()
+		close()
+
+func _on_host() -> void:
+	var err := Net.host()
+	_status.text = err if err != "" else ""
+	_refresh()
+
+func _on_join() -> void:
+	var err := Net.join(_code_edit.text)
+	_status.text = err if err != "" else "Connecting…"
+	_refresh()
+
+func _on_ready() -> void:
+	_my_ready = not bool(Net.my_entry().get("ready", false))
+	Net.set_ready(_my_ready)
+
+func _on_start() -> void:
+	if Net.is_host() and Net.all_ready():
+		Net.start_run()
+
+func _on_leave() -> void:
+	Net.last_message = ""
+	Net.leave(false)
+	_status.text = ""
+	_refresh()
+	_host_btn.grab()
+
+func _on_session_ended(reason: String) -> void:
+	_status.text = reason
+	_refresh()
+
+func show_message(text: String) -> void:
+	_status.text = text
+
+func _refresh() -> void:
+	if not is_inside_tree():
+		return
+	var active := Net.is_active()
+	var in_lobby := active and (Net.is_host() or not Net.roster.is_empty())
+	_connect_page.visible = not in_lobby
+	_lobby_page.visible = in_lobby
+	_title.text = "LOBBY" if in_lobby else "MULTIPLAYER"
+	if not in_lobby:
+		_host_btn.visible = not active
+		return
+	if Net.is_host():
+		_code_label.text = Net.join_code()
+		_ip_label.text = "IP %s : %d   ·   friends outside your network need UDP port %d forwarded" % [JoinCode.local_ip(), Net.port, Net.port]
+		if _status.text == "Connecting…":
+			_status.text = ""
+	else:
+		var hp: Array = JoinCode.parse(_code_edit.text if _code_edit.text != "" else Net.join_target, Net.DEFAULT_PORT)
+		_code_label.text = JoinCode.encode(hp[0], hp[1]) if hp.size() == 2 and str(hp[0]).count(".") == 3 else "CONNECTED"
+		_ip_label.text = "Host %s : %d" % [hp[0], hp[1]] if hp.size() == 2 else ""
+		if _status.text == "Connecting…":
+			_status.text = ""
+	for i in _rows.size():
+		var r: Array = _rows[i]
+		var e := Net.entry_for_slot(i)
+		(r[4] as Control).modulate.a = 1.0 if not e.is_empty() else 0.45
+		if e.is_empty():
+			r[1].text = "Open slot"
+			r[2].text = "waiting for a player…"
+			r[3].text = ""
+			continue
+		r[1].text = e.name + ("  (you)" if i == Net.my_slot else "")
+		var wiz := WizardDef.by_id(e.wizard)
+		r[2].text = "%s · %s" % [wiz.display_name, wiz.element.capitalize()] if wiz else e.wizard
+		if i == 0:
+			r[3].text = "HOST"
+			r[3].add_theme_color_override("font_color", Color("#b07a00"))
+		elif e.ready:
+			r[3].text = "READY ✓"
+			r[3].add_theme_color_override("font_color", GREEN)
+		else:
+			r[3].text = "NOT READY"
+			r[3].add_theme_color_override("font_color", Color("#c0392b"))
+	var mname := "Park"
+	for m in MapSelect.MAPS:
+		if m.id == Net.map_id:
+			mname = m.name
+	_map_label.text = "Map: %s%s" % [mname, "" if Net.is_host() else "  (chosen by the host)"]
+	_map_btn.visible = Net.is_host()
+	_ready_btn.visible = Net.is_client()
+	_ready_btn.button.text = "UNREADY" if bool(Net.my_entry().get("ready", false)) else "READY"
+	_start_btn.visible = Net.is_host()
+	_start_btn.button.disabled = not Net.all_ready()
+	_start_btn.modulate.a = 1.0 if Net.all_ready() else 0.5
+	if Net.is_host() and not Net.all_ready():
+		_status.text = "Waiting for everyone to be ready…"
+	elif Net.is_host():
+		_status.text = "Everyone is ready: press START" if Net.roster.size() > 1 else "Share the code with your friends (START plays alone)"
+
+func _label(text: String, size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+static func _flat(bg: Color, radius: int, border: int, edge: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(radius)
+	sb.set_border_width_all(border)
+	sb.border_color = edge
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb

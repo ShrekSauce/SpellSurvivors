@@ -1,0 +1,1218 @@
+class_name EnemyManager
+extends RefCounted
+## All enemies as structure-of-arrays. No nodes, no physics bodies.
+## Dead enemies are flagged (hp <= 0) and swap-removed at the start of the next
+## tick, so indices stay valid for spatial-hash queries between ticks.
+
+signal enemy_died(pos: Vector2, type_id: int, elite: bool)
+## A dying burning enemy passed its burn on (Kiln's passive): presentation draws a small arc.
+signal burn_spread(from: Vector2, to: Vector2)
+## A player's spell hit an enemy (after the damage tome and crits): position, final damage, whether it
+## crit, spell id, owner. Presentation reads `crit` for damage numbers (phase 3 juice). Burn ticks don't emit.
+signal damaged(pos: Vector2, amount: float, crit: bool, spell_id: String, owner: int)
+
+## A player took a hit: damage dealt, and the direction the blow travelled (attacker -> player, unit; ZERO if unknown).
+signal player_hurt(player_id: int, amount: float, from_dir: Vector2)
+## A boss took a hit from a player's spell (position, final damage, crit): presentation shakes / hit-stops on it.
+signal boss_hit(pos: Vector2, amount: float, crit: bool)
+
+## An elite's shield broke (position): presentation plays the pop.
+signal shield_popped(pos: Vector2)
+## The boss entered a new phase (0 based) at this position.
+signal boss_phase(phase: int, pos: Vector2)
+
+const SEP_RADIUS := 1.0
+const NO_HEADING := 1.0e9
+const MIN_TURN_SPEED := 0.25 # forward speed fraction while facing away from the desired direction
+const COLLIDE_SCALE := 0.8   # enemy body radius used against walls and blockers
+const SLIDE_PUSH := 0.6      # tangential speed (x enemy speed) added while pressed against a blocker
+const SEP_MAX_NEIGHBORS := 6
+const SEP_WEIGHT := 1.5
+const ACCEL := 10.0
+const HASH_CELL := 2.0
+const FLASH_TIME := 0.1
+const LEGACY_SPEEDS := [4.8, 2.8, 1.6] # pre-retune speeds for the first three types (--legacy)
+
+# Charger / generic behaviour states (EnemyManager.state).
+const ST_APPROACH := 0
+const ST_TELEGRAPH := 1
+const ST_DASH := 2
+const ST_RECOVER := 3
+## Swarm-line member: ignores steering and separation, flies along `dir` (a velocity) for `timer`
+## seconds, then despawns silently (no kill, no XP, no death VFX). Set by WaveDirector.
+const ST_SWARM := 4
+## Phase-4 behaviour states. Burrower: BURROW (underground, fast, untargetable) -> ERUPT (waiting under the circle) ->
+## RECOVER (surfaced). Boss: RAIN (meteor shower), ROAR (phase change, a short pause).
+const ST_BURROW := 5
+const ST_ERUPT := 6
+const ST_RAIN := 7
+const ST_ROAR := 8
+## Elite modifier bits (EnemyManager.mods). Rolled for elites by the wave director.
+const MOD_VOLATILE := 1
+const MOD_MOLTEN := 2
+const MOD_HASTED := 4
+const MOD_SHIELDED := 8
+const MOD_VAMPIRIC := 16
+const MOD_SUMMONER := 32
+const MOD_NAMES := {MOD_VOLATILE: "Volatile", MOD_MOLTEN: "Molten", MOD_HASTED: "Hasted", MOD_SHIELDED: "Shielded",
+	MOD_VAMPIRIC: "Vampiric", MOD_SUMMONER: "Summoner"}
+const ALL_MODS := [MOD_VOLATILE, MOD_MOLTEN, MOD_HASTED, MOD_SHIELDED, MOD_VAMPIRIC, MOD_SUMMONER]
+const HASTED_MULT := 1.4        # Hasted: +40% speed
+const SHIELD_REDUCTION := 0.7   # Shielded: -70% damage until the shield pops
+const SHIELD_HP_FRAC := 0.3     # ... which happens once it has taken this share of its max hp (after the reduction)
+const VOLATILE_RADIUS := 2.8
+const VOLATILE_DELAY := 1.2
+const VOLATILE_DAMAGE := 24.0
+const MOLTEN_STEP := 0.55       # seconds between fire patches while moving
+const MOLTEN_LIFE := 3.0
+const MOLTEN_DPS := 9.0
+const VAMPIRIC_HEAL := 0.08     # share of max hp healed per hit it lands
+const SUMMON_EVERY := 6.0
+const SUMMON_COUNT := 2
+const SUMMON_CAP := 520         # no summons past this many alive
+const BOSS_PHASE_1 := 0.66
+const BOSS_PHASE_2 := 0.33
+const BURROW_CLOSE := 2.5
+# Per-spell on-hit effects (statuses). Plain per-enemy timers, ticked inside _move.
+const FX_NONE := 0
+const FX_BURN := 1   # damage over time: power = damage per second
+const FX_SLOW := 2   # chill: power = fraction of speed removed (0.4 = moves at 60%)
+const FX_STUN := 3   # shock: a short full stop
+const FX_ROOT := 4   # root: no movement
+const ELITE_FX_MULT := 0.5   # stun / root duration multiplier on elites
+const BOSS_FX_MULT := 0.25   # ... and on bosses
+const SPREAD_RADIUS := 4.0   # burn spread: how far a dying burning enemy looks
+const SPREAD_TARGETS := 2
+const SPREAD_MIN_TIME := 2.0
+const DESPAWN_HP := -1.0e9   # hp sentinel: removed by _sweep_dead without counting as a kill
+
+var defs: Array[EnemyDef]
+var count := 0
+var kills := 0
+var spawned := 0   # total enemies ever spawned this run (dev stats)
+var stats: Dictionary = {}   # player id -> PlayerStats, registered by Sim
+var owners: Dictionary = {}  # player id -> PlayerState, registered by Sim (damage tome, crits, armor)
+var rng_crit: SimRng         # crit rolls (a "combat" stream set by Sim); null = no crits
+var projectiles: EnemyProjectileManager   # set by Sim; casters fire into it
+var legacy := false
+var freeze_t := 0.0                       # freeze pickup: while > 0 every enemy stands still and deals no contact damage
+## Set by Sim: called when a hit would kill a player; returns true if something (second wind) saved them.
+var on_lethal: Callable
+var speed_mult := 1.0                     # global enemy speed multiplier (time ramp), set by Sim each tick
+var map: MapCollision                      # set by Sim; walls, water slow and blockers
+var hazards: HazardManager                 # set by Sim; telegraphed attacks, puddles and rocks
+var rng_haz: SimRng                        # hazard targeting (spitter scatter, meteor spots): a seeded stream set by Sim
+## Live boss summary for the HUD (updated every tick the boss lives): {} when none, else {name, frac, phase, uid}.
+var boss_info: Dictionary = {}
+
+var pos := PackedVector2Array()
+var prev_pos := PackedVector2Array()   # position at previous tick, for interpolation
+var vel := PackedVector2Array()
+var hp := PackedFloat32Array()
+var type := PackedInt32Array()
+var elite := PackedByteArray()
+var flash := PackedFloat32Array()      # hit-flash seconds left, read by the renderer
+var uid := PackedInt32Array()          # stable id (indices change on swap-remove)
+var last_hit_owner := PackedInt32Array() # player id that last damaged it (-1 none)
+var hit_until := PackedInt32Array()    # tick before which a hit-cooldown spell can't hit again
+var flank := PackedByteArray()         # 1 = steers by intercept (aims at the predicted player position)
+var state := PackedByteArray()         # behaviour state (charger: ST_*)
+var timer := PackedFloat32Array()      # behaviour timer (caster fire cooldown, charger phase time left)
+var dir := PackedVector2Array()        # charger: locked charge direction
+var heading := PackedFloat32Array()    # facing angle (rad); enemies turn toward their desired direction at turn_rate
+# Statuses (seconds left; 0 = none). The renderer tints from these.
+var burn_t := PackedFloat32Array()
+var burn_dps := PackedFloat32Array()
+var burn_owner := PackedInt32Array()   # player that lit it (kills and damage stats credit them)
+var slow_t := PackedFloat32Array()
+var slow_f := PackedFloat32Array()     # speed multiplier while chilled
+var stun_t := PackedFloat32Array()
+var root_t := PackedFloat32Array()
+# Phase 4
+var hp_max := PackedFloat32Array()     # hp at spawn (hp fraction for phases and the boss bar)
+var mods := PackedInt32Array()         # elite modifier bits
+var shield_hp := PackedFloat32Array()  # Shielded elites: damage left before the shield pops
+var aura_t := PackedFloat32Array()     # > 0 while a Warden's aura covers it (damage reduced)
+var phase := PackedByteArray()         # boss phase (0..2)
+var aux := PackedFloat32Array()        # behaviour scratch (spit counter, mod timers, rain spacing...)
+var cyc := PackedInt32Array()          # behaviour counter (boss attack index, globs left)
+var mod_t := PackedFloat32Array()      # modifier timer (Molten's fire-patch spacing)
+var lure := PackedByteArray()          # 1 = walks to the objective crystal (decoy) instead of the nearest player, while it is active
+
+## Defend-the-crystal objective: lured CHASE enemies steer to `decoy_pos` and stop at `decoy_radius` (set by ObjectiveManager).
+var decoy_on := false
+var decoy_pos := Vector2.ZERO
+var decoy_radius := 1.2
+## Players whose burning kills spread the burn (Kiln passive). player id -> true. Set by Sim.
+var spread_owners: Dictionary = {}
+
+var _arena_half: float
+var _next_uid := 1
+var _hash: SpatialHash
+var _near := PackedInt32Array()
+var _near2 := PackedInt32Array()
+var _spread_q := PackedFloat32Array()  # queued burn spreads: x, y, dps, time, owner per entry
+var _burn_acc: Dictionary = {}          # player id -> burn damage dealt this tick (stats)
+var _targets := PackedVector2Array()
+var _target_vels := PackedVector2Array()
+# Per-type caches so the hot loop avoids Resource property lookups.
+var _t_speed := PackedFloat32Array()
+var _t_radius := PackedFloat32Array()
+var _t_damage := PackedFloat32Array()
+var _t_behavior := PackedInt32Array()
+var _t_turn := PackedFloat32Array()    # turn rate, rad/s
+var _max_radius := 0.0
+var _t_unkill := PackedByteArray()
+var _t_reduction := PackedFloat32Array()   # warden aura reduction per type (aura_t > 0 uses the strongest warden's)
+var _split_ids := PackedInt32Array()       # SPLIT: the sim type id of each type's offspring (-1 none)
+var _spawn_q: Array = []                   # deferred spawns [type, pos, kind, hp_mult] (splits, summons): flushed after the tick
+var _aura_reduction := 0.6
+var _cur_tv := Vector2.ZERO               # velocity of the nearest player (set per enemy in _move)
+var _teleport := Vector2.INF              # set by a behaviour that wants to jump (burrower surfacing)
+
+func _init(p_defs: Array[EnemyDef], arena_half: float, p_legacy := false, capacity: int = 1024) -> void:
+	defs = p_defs
+	legacy = p_legacy
+	_arena_half = arena_half
+	_hash = SpatialHash.new(arena_half + 1.0, HASH_CELL)
+	for ti in defs.size():
+		var d := defs[ti]
+		_t_speed.append(LEGACY_SPEEDS[ti] if legacy and ti < LEGACY_SPEEDS.size() else d.speed)
+		_t_behavior.append(d.behavior)
+		_t_turn.append(deg_to_rad(d.turn_rate))
+		_t_radius.append(d.radius)
+		_t_damage.append(d.contact_damage)
+		_max_radius = maxf(_max_radius, d.radius)
+		_t_unkill.append(1 if d.unkillable else 0)
+		if d.behavior == EnemyDef.Behavior.WARDEN:
+			_aura_reduction = d.aura_reduction
+	for d in defs:
+		_split_ids.append(defs.find(d.split_into) if d.split_into != null else -1)
+	_resize(capacity)
+
+func _resize(cap: int) -> void:
+	pos.resize(cap); prev_pos.resize(cap); vel.resize(cap)
+	hp.resize(cap); type.resize(cap); elite.resize(cap)
+	flash.resize(cap); uid.resize(cap); hit_until.resize(cap); last_hit_owner.resize(cap)
+	flank.resize(cap); state.resize(cap); timer.resize(cap); dir.resize(cap); heading.resize(cap)
+	burn_t.resize(cap); burn_dps.resize(cap); burn_owner.resize(cap)
+	slow_t.resize(cap); slow_f.resize(cap); stun_t.resize(cap); root_t.resize(cap)
+	hp_max.resize(cap); mods.resize(cap); shield_hp.resize(cap); aura_t.resize(cap)
+	phase.resize(cap); aux.resize(cap); cyc.resize(cap); mod_t.resize(cap); lure.resize(cap)
+
+## kind: 0 normal, 1 elite, 2 boss (a boss is also an elite, drawn bigger).
+## p_heading: initial facing angle; NO_HEADING means "face the first desired direction".
+func spawn(type_id: int, p: Vector2, kind: int = 0, hp_mult: float = 1.0, p_flank := false, p_heading := NO_HEADING) -> int:
+	if count == pos.size():
+		_resize(count * 2)
+	var d := defs[type_id]
+	var i := count
+	count += 1
+	spawned += 1
+	p = p.clamp(Vector2(-_arena_half, -_arena_half), Vector2(_arena_half, _arena_half))
+	pos[i] = p
+	prev_pos[i] = p
+	vel[i] = Vector2.ZERO
+	hp[i] = d.max_hp * hp_mult * (d.elite_hp_mult if kind > 0 else 1.0)
+	type[i] = type_id
+	elite[i] = kind
+	last_hit_owner[i] = -1
+	flash[i] = 0.0
+	hit_until[i] = 0
+	flank[i] = 1 if p_flank else 0
+	state[i] = ST_APPROACH
+	dir[i] = Vector2.ZERO
+	heading[i] = p_heading
+	burn_t[i] = 0.0; burn_dps[i] = 0.0; burn_owner[i] = -1
+	slow_t[i] = 0.0; slow_f[i] = 1.0; stun_t[i] = 0.0; root_t[i] = 0.0
+	uid[i] = _next_uid
+	_next_uid += 1
+	hp_max[i] = hp[i]
+	mods[i] = 0; shield_hp[i] = 0.0; aura_t[i] = 0.0; phase[i] = 0; aux[i] = 0.0; cyc[i] = 0; mod_t[i] = 0.0; lure[i] = 0
+	# Stagger first shots by uid so a group of casters doesn't volley in sync (no RNG needed).
+	timer[i] = 0.0
+	match d.behavior:
+		EnemyDef.Behavior.CASTER, EnemyDef.Behavior.SPITTER, EnemyDef.Behavior.HEXER, EnemyDef.Behavior.TOTEM:
+			timer[i] = d.attack_cooldown * (0.3 + 0.7 * fposmod(uid[i] * 0.618034, 1.0))
+		EnemyDef.Behavior.BURROWER:
+			timer[i] = d.attack_cooldown * (0.2 + 0.5 * fposmod(uid[i] * 0.618034, 1.0))
+		EnemyDef.Behavior.BOSS:
+			timer[i] = 2.5
+			boss_info = {"name": d.display_name, "frac": 1.0, "phase": 0, "uid": uid[i]}
+	return i
+
+func tick(dt: float, players: Dictionary) -> void:
+	freeze_t = maxf(0.0, freeze_t - dt)
+	_sweep_dead()
+	if not _spawn_q.is_empty():
+		_flush_spawns()
+	_targets.clear()
+	_target_vels.clear()
+	for id in players:
+		var pl: PlayerState = players[id]
+		if pl.alive:
+			_targets.append(pl.pos)
+			_target_vels.append(pl.vel)
+	if count == 0:
+		return
+	_hash.rebuild(pos, count)
+	if not _spread_q.is_empty():
+		_apply_spreads()
+	_move(dt)
+	_contact_damage(dt, players)
+
+func _move(dt: float) -> void:
+	var nt := _targets.size()
+	var blend := 1.0 - exp(-ACCEL * dt)
+	var lo := Vector2(-_arena_half, -_arena_half)
+	var hi := Vector2(_arena_half, _arena_half)
+	var m := map
+	for i in count:
+		var p := pos[i]
+		prev_pos[i] = p
+		if flash[i] > 0.0:
+			flash[i] -= dt
+		# Statuses tick here, in the one existing per-enemy loop.
+		var spd_fx := 1.0
+		var frozen := false
+		if aura_t[i] > 0.0:
+			aura_t[i] -= dt
+		if burn_t[i] > 0.0:
+			burn_t[i] -= dt
+			var bd := burn_dps[i] * dt * (1.0 - _aura_reduction if aura_t[i] > 0.0 else 1.0)
+			hp[i] -= bd
+			last_hit_owner[i] = burn_owner[i]
+			_burn_acc[burn_owner[i]] = _burn_acc.get(burn_owner[i], 0.0) + bd
+		if _t_unkill[type[i]] != 0:
+			hp[i] = hp_max[i]
+		if slow_t[i] > 0.0:
+			slow_t[i] -= dt
+			spd_fx = slow_f[i]
+		if stun_t[i] > 0.0:
+			stun_t[i] -= dt
+			frozen = true
+		if root_t[i] > 0.0:
+			root_t[i] -= dt
+			frozen = true
+		if freeze_t > 0.0:
+			vel[i] = Vector2.ZERO
+			continue
+		if state[i] == ST_SWARM:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				hp[i] = DESPAWN_HP
+			vel[i] = dir[i]
+			pos[i] = (p + dir[i] * dt).clamp(lo, hi)
+			continue
+		if nt == 0 or frozen:
+			vel[i] = vel[i].lerp(Vector2.ZERO, blend) if nt == 0 else Vector2.ZERO
+			continue
+		var bk := 0
+		var bd2 := p.distance_squared_to(_targets[0])
+		for k in range(1, nt):
+			var d2 := p.distance_squared_to(_targets[k])
+			if d2 < bd2:
+				bd2 = d2
+				bk = k
+		var best := _targets[bk]
+		_cur_tv = _target_vels[bk]
+		var t := type[i]
+		var md := mods[i]
+		var spd := _t_speed[t] * speed_mult * spd_fx * (HASTED_MULT if (md & MOD_HASTED) != 0 else 1.0)
+		if md != 0:
+			_mod_tick(i, md, p, dt)
+		var dist := sqrt(bd2)
+		var desired := Vector2.ZERO
+		var touch := _t_radius[t] + PlayerState.RADIUS
+		var override_vel := false
+		var bh := _t_behavior[t]
+		var lured := decoy_on and lure[i] != 0 and bh == EnemyDef.Behavior.CHASE
+		if lured:   # Defend the crystal: this one walks to the crystal and ignores the players
+			best = decoy_pos
+			bd2 = p.distance_squared_to(best)
+			dist = sqrt(bd2)
+			touch = _t_radius[t] + decoy_radius
+		if bh == EnemyDef.Behavior.WARDEN:
+			_warden_aura(i, t, p)
+		match bh:
+			EnemyDef.Behavior.SPITTER:
+				desired = _spitter_desire(i, t, p, best, dist, spd, dt)
+			EnemyDef.Behavior.HEXER:
+				desired = _hexer_desire(i, t, p, best, dist, spd, dt)
+			EnemyDef.Behavior.BURROWER:
+				desired = _burrower_desire(i, t, p, best, dist, spd, dt)
+				override_vel = state[i] == ST_BURROW or state[i] == ST_ERUPT
+			EnemyDef.Behavior.TOTEM:
+				_totem_tick(i, t, p, dist, dt)
+				vel[i] = Vector2.ZERO
+				continue
+			EnemyDef.Behavior.BOSS:
+				desired = _boss_desire(i, t, p, best, dist, spd, dt)
+				override_vel = state[i] != ST_APPROACH
+			_:
+				pass
+		match bh:
+			EnemyDef.Behavior.CASTER:
+				desired = _caster_desire(i, t, p, best, dist, spd, dt)
+			EnemyDef.Behavior.CHARGER:
+				desired = _charger_desire(i, t, p, best, dist, spd, dt)
+				override_vel = state[i] == ST_DASH
+			EnemyDef.Behavior.CHASE, EnemyDef.Behavior.WARDEN:
+				if bd2 > touch * touch * 0.64: # stop just inside contact range
+					var aim := best
+					if flank[i] != 0 and not lured:
+						# Intercept: aim at where the player will be. Lead is clamped by distance
+						# (time to reach them) so enemies right next to the player don't overshoot.
+						aim += _target_vels[bk] * minf(defs[t].intercept_lead_max, dist / spd)
+					var to_aim := aim - p
+					var l := to_aim.length()
+					if l > 0.001:
+						desired = to_aim * (spd / l)
+		# Limited turn rate: rotate the heading toward the desired direction and slow down while
+		# misaligned, so enemies drift and overshoot instead of homing perfectly.
+		var dl2 := desired.length_squared()
+		if dl2 > 0.0001 and not override_vel:
+			var want := desired.angle()
+			var hd := heading[i]
+			if hd > 1.0e8:
+				hd = want
+			var step := _t_turn[t] * dt
+			hd += clampf(angle_difference(hd, want), -step, step)
+			heading[i] = hd
+			desired = Vector2.from_angle(hd) * (sqrt(dl2) * maxf(MIN_TURN_SPEED, cos(angle_difference(hd, want))))
+		# Separation from nearby enemies (capped neighbour count keeps clumps cheap).
+		var n := _hash.query_radius(p, SEP_RADIUS, pos, _near, SEP_MAX_NEIGHBORS + 1)
+		var push := Vector2.ZERO
+		for k in n:
+			var j := _near[k]
+			if j == i:
+				continue
+			var off := p - pos[j]
+			var l2 := off.length_squared()
+			if l2 < 0.0001:
+				push += Vector2.from_angle(i * 2.399963)
+			else:
+				var l := sqrt(l2)
+				push += off * ((1.0 - l / SEP_RADIUS) / l)
+		if override_vel:
+			# A charger mid-dash keeps its locked line: no steering, no separation.
+			vel[i] = desired
+			pos[i] = (p + desired * dt).clamp(lo, hi)
+			if _teleport != Vector2.INF:
+				pos[i] = _teleport
+				prev_pos[i] = _teleport
+				_teleport = Vector2.INF
+			continue
+		desired += push * (spd * SEP_WEIGHT)
+		var v := vel[i].lerp(desired, blend)
+		vel[i] = v
+		pos[i] = (p + v * dt).clamp(lo, hi)
+	if not _burn_acc.is_empty():
+		for o in _burn_acc:
+			var ps: PlayerStats = stats.get(o)
+			if ps:
+				ps.add_damage("fireball", _burn_acc[o])
+		_burn_acc.clear()
+
+## Caster: hold a distance band, strafe inside it, fire a slow shot on cooldown.
+func _caster_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var to := (best - p) / maxf(dist, 0.001)
+	var out := Vector2.ZERO
+	if dist < d.band_min:
+		out = -to * spd
+	elif dist > d.band_max:
+		out = to * spd
+	else:
+		var side := 1.0 if (uid[i] & 1) == 0 else -1.0
+		out = to.rotated(side * PI * 0.5) * (spd * d.strafe_mult)
+	timer[i] -= dt
+	if timer[i] <= 0.0 and dist <= d.fire_range and projectiles != null:
+		timer[i] = d.attack_cooldown
+		projectiles.spawn(p + to * (_t_radius[t] + 0.2), to * d.proj_speed, d.proj_damage,
+			d.proj_radius, d.proj_life, t)
+	return out
+
+## Charger: approach -> telegraph (stand still, direction locked) -> straight dash -> recover.
+func _charger_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float,
+		dt: float) -> Vector2:
+	var d := defs[t]
+	match state[i]:
+		ST_TELEGRAPH:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_DASH
+				timer[i] = d.charge_time
+			return Vector2.ZERO
+		ST_DASH:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_RECOVER
+				timer[i] = d.recover_time
+				return Vector2.ZERO
+			return dir[i] * d.charge_speed
+		ST_RECOVER:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+			return Vector2.ZERO
+	if dist <= d.charge_trigger_range:
+		state[i] = ST_TELEGRAPH
+		timer[i] = d.telegraph_time
+		dir[i] = (best - p) / maxf(dist, 0.001)
+		return Vector2.ZERO
+	return (best - p) * (spd / maxf(dist, 0.001))
+
+func _contact_damage(dt: float, players: Dictionary) -> void:
+	for id in players:
+		var pl: PlayerState = players[id]
+		pl.hurt_cd = maxf(0.0, pl.hurt_cd - dt)
+		if not pl.alive or pl.invulnerable or pl.hurt_cd > 0.0 or freeze_t > 0.0:
+			continue
+		var n := _hash.query_radius(pl.pos, PlayerState.RADIUS + _max_radius, pos, _near)
+		for k in n:
+			var j := _near[k]
+			if hp[j] <= 0.0:
+				continue
+			var t := type[j]
+			if _t_damage[t] <= 0.0 or state[j] == ST_BURROW or state[j] == ST_ERUPT:
+				continue
+			if pl.pos.distance_to(pos[j]) > _t_radius[t] + PlayerState.RADIUS:
+				continue
+			var dmg := _t_damage[t] * (defs[t].elite_damage_mult if elite[j] else 1.0)
+			hurt_player(pl, dmg, t, pos[j])
+			if (mods[j] & MOD_VAMPIRIC) != 0:
+				hp[j] = minf(hp_max[j], hp[j] + hp_max[j] * VAMPIRIC_HEAL)
+			break
+
+## `from` is where the blow came from (an enemy or shot position); it gives the player_hurt event its direction.
+func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.INF) -> void:
+	dmg = maxf(1.0, dmg - pl.armor) # armor tome: flat reduction, a hit always deals at least 1
+	pl.stats.damage_taken += minf(dmg, pl.hp)
+	pl.hp -= dmg
+	pl.hurt_cd = PlayerState.CONFIG.hurt_cooldown
+	pl.hurt_flash = PlayerState.HURT_FLASH_TIME
+	var away := pl.pos - from if from != Vector2.INF else Vector2.ZERO
+	player_hurt.emit(pl.id, dmg, away.normalized() if away.length_squared() > 0.0001 else Vector2.ZERO)
+	if pl.hp <= 0.0 and pl.alive:
+		if on_lethal.is_valid() and on_lethal.call(pl):
+			return
+		pl.hp = 0.0
+		pl.alive = false
+		pl.stats.killed_by_type = enemy_type
+		print("Player %d died" % pl.id)
+
+## Damages one enemy by index and triggers its hit flash.
+func damage_enemy(i: int, dmg: float, owner: int = -1, spell_id: String = "") -> void:
+	var st := state[i]
+	if st == ST_BURROW or st == ST_ERUPT:
+		return # a burrower underground can't be hit
+	if _t_unkill[type[i]] != 0:
+		flash[i] = FLASH_TIME
+		return
+	if aura_t[i] > 0.0:
+		dmg *= 1.0 - _aura_reduction   # a Warden's shield
+	var crit := false
+	var pl: PlayerState = owners.get(owner)
+	if pl != null:
+		dmg *= pl.damage_mult
+		if pl.crit_chance > 0.0 and rng_crit != null and rng_crit.randf() < pl.crit_chance:
+			dmg *= pl.crit_mult
+			crit = true
+		damaged.emit(pos[i], dmg, crit, spell_id, owner)
+		if elite[i] == 2:
+			boss_hit.emit(pos[i], dmg, crit)
+	if shield_hp[i] > 0.0:   # Shielded elite: most of the damage is absorbed until the shield pops
+		dmg *= 1.0 - SHIELD_REDUCTION
+		shield_hp[i] -= dmg
+		if shield_hp[i] <= 0.0:
+			shield_popped.emit(pos[i])
+	var dealt := minf(dmg, hp[i]) # overkill doesn't count as damage dealt
+	hp[i] -= dmg
+	flash[i] = FLASH_TIME
+	last_hit_owner[i] = owner
+	var s: PlayerStats = stats.get(owner)
+	if s:
+		s.add_damage(spell_id, dealt)
+
+## Freeze pickup: every enemy stands still (and can't hurt anyone) for `t` seconds.
+func freeze(t: float) -> void:
+	freeze_t = maxf(freeze_t, t)
+
+## Bomb pickup: kills every normal enemy within `r` of `center`, deals `elite_dmg` to elites, spares bosses.
+## Credited to `owner` as "bomb". Returns enemies hit.
+func bomb(center: Vector2, r: float, owner: int, elite_dmg: float) -> int:
+	var hits := 0
+	var r2 := r * r
+	var s: PlayerStats = stats.get(owner)
+	for j in count:
+		if hp[j] <= 0.0 or elite[j] == 2 or _t_unkill[type[j]] != 0 or center.distance_squared_to(pos[j]) > r2:
+			continue
+		var dmg := hp[j] if elite[j] == 0 else minf(elite_dmg, hp[j] + 1.0)
+		if s:
+			s.add_damage("bomb", minf(dmg, hp[j]))
+		hp[j] -= dmg + (0.001 if elite[j] == 0 else 0.0)
+		flash[j] = FLASH_TIME
+		last_hit_owner[j] = owner
+		hits += 1
+	return hits
+
+## Shoves every enemy within `r` of `center` away from it (a velocity impulse, so it plays out through the normal move).
+func knockback(center: Vector2, r: float, strength: float) -> void:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or elite[j] == 2:
+			continue
+		var off := pos[j] - center
+		var l := off.length()
+		vel[j] += (off / l if l > 0.001 else Vector2.RIGHT) * strength * (0.5 if elite[j] == 1 else 1.0)
+
+## Applies a status to one enemy index. Stun and root are shorter on elites and bosses.
+## power: burn = damage per second, slow = fraction of speed removed (ignored for stun / root).
+func apply_fx(i: int, fx: int, time: float, power: float, owner: int = -1) -> void:
+	match fx:
+		FX_BURN:
+			if burn_t[i] <= 0.0 or power >= burn_dps[i]:
+				burn_dps[i] = power
+				burn_owner[i] = owner
+			burn_t[i] = maxf(burn_t[i], time)
+		FX_SLOW:
+			var f := 1.0 - power
+			slow_f[i] = minf(slow_f[i], f) if slow_t[i] > 0.0 else f
+			slow_t[i] = maxf(slow_t[i], time)
+		FX_STUN:
+			stun_t[i] = maxf(stun_t[i], time * _fx_resist(i))
+		FX_ROOT:
+			root_t[i] = maxf(root_t[i], time * _fx_resist(i))
+
+func _fx_resist(i: int) -> float:
+	var e := elite[i]
+	return 1.0 if e == 0 else (ELITE_FX_MULT if e == 1 else BOSS_FX_MULT)
+
+## Damage + optional status on one enemy index (a bolt-style single hit, e.g. a chain jump).
+func hit_enemy(i: int, dmg: float, owner: int, spell_id: String, fx := FX_NONE, fx_time := 0.0, fx_power := 0.0) -> void:
+	damage_enemy(i, dmg, owner, spell_id)
+	if fx != FX_NONE and hp[i] > 0.0:
+		apply_fx(i, fx, fx_time, fx_power, owner)
+
+## Damages every enemy overlapping the circle and applies a status to the survivors. `hit_log` (optional)
+## collects the uids hit and skips uids already in it, so overlapping blasts of one cast don't double hit.
+## dmg <= 0 applies only the status. Returns enemies affected.
+func blast(center: Vector2, r: float, dmg: float, owner: int, spell_id: String, fx := FX_NONE,
+		fx_time := 0.0, fx_power := 0.0, hit_log = null) -> int:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var hits := 0
+	var logging := hit_log != null
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or center.distance_to(pos[j]) > r + _t_radius[type[j]]:
+			continue
+		if logging:
+			if hit_log.has(uid[j]):
+				continue
+			hit_log.append(uid[j])
+		if dmg > 0.0:
+			damage_enemy(j, dmg, owner, spell_id)
+		if fx != FX_NONE and hp[j] > 0.0:
+			apply_fx(j, fx, fx_time, fx_power, owner)
+		hits += 1
+	return hits
+
+## The point (an enemy's position) with the most enemies within `cluster_r`, among enemies within
+## `search_r` of `center`. Samples a bounded number of candidates. Points within `avoid_r` of any entry
+## of `avoid` are skipped. Returns Vector2.INF when nothing qualifies.
+func densest(center: Vector2, search_r: float, cluster_r: float, avoid: Array = [], avoid_r := 0.0) -> Vector2:
+	var n := _hash.query_radius(center, search_r, pos, _near)
+	if n == 0:
+		return Vector2.INF
+	var step := maxi(1, n / 24)
+	var best := Vector2.INF
+	var best_score := -INF
+	for s in range(0, n, step):
+		var j := _near[s]
+		if hp[j] <= 0.0:
+			continue
+		var p := pos[j]
+		var skip := false
+		for a in avoid:
+			if p.distance_to(a) < avoid_r:
+				skip = true
+				break
+		if skip:
+			continue
+		var c := _hash.query_radius(p, cluster_r, pos, _near2)
+		var score := float(c) - center.distance_to(p) * 0.05  # prefer closer on ties
+		if score > best_score:
+			best_score = score
+			best = p
+	return best
+
+## Damages every enemy touching the segment from `from` along `dir` for `length`, `half_width` wide
+## (a beam). Returns enemies hit.
+func blast_line(from: Vector2, dir: Vector2, length: float, half_width: float, dmg: float, owner: int,
+		spell_id: String) -> int:
+	var mid := from + dir * (length * 0.5)
+	var n := _hash.query_radius(mid, length * 0.5 + half_width + _max_radius, pos, _near)
+	var hits := 0
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0:
+			continue
+		var rel := pos[j] - from
+		var along := rel.dot(dir)
+		var r := _t_radius[type[j]] + half_width
+		if along < -r or along > length + r or absf(rel.cross(dir)) > r:
+			continue
+		damage_enemy(j, dmg, owner, spell_id)
+		hits += 1
+	return hits
+
+## The direction (a unit vector toward one of the enemies within `length`) whose beam of `half_width` would
+## cross the most enemies; directions within `min_sep` radians of an `avoid` angle are skipped.
+## Returns Vector2.ZERO when nothing qualifies.
+func densest_dir(center: Vector2, length: float, half_width: float, avoid: Array = [], min_sep := 0.5) -> Vector2:
+	var n := _hash.query_radius(center, length, pos, _near)
+	if n == 0:
+		return Vector2.ZERO
+	var step := maxi(1, n / 20)
+	var cand := PackedInt32Array()
+	for s in range(0, n, step):
+		cand.append(_near[s])
+	var best := Vector2.ZERO
+	var best_score := -1.0
+	for j in cand:
+		if hp[j] <= 0.0:
+			continue
+		var rel := pos[j] - center
+		var dist := rel.length()
+		if dist < 0.01:
+			continue
+		var d := rel / dist
+		var skip := false
+		for a in avoid:
+			if absf(angle_difference(a, d.angle())) < min_sep:
+				skip = true
+				break
+		if skip:
+			continue
+		var score := 0.0
+		for q in cand: # count the sampled enemies near the line (sampled, so a bound on the cost)
+			if hp[q] <= 0.0:
+				continue
+			var r2 := pos[q] - center
+			var al := r2.dot(d)
+			if al > 0.0 and al < length and absf(r2.cross(d)) < half_width + _t_radius[type[q]]:
+				score += 1.0
+		score -= dist * 0.01
+		if score > best_score:
+			best_score = score
+			best = d
+	return best
+
+## Passes queued burns from dying enemies to the nearest enemies that aren't already burning.
+func _apply_spreads() -> void:
+	var q := _spread_q
+	_spread_q = PackedFloat32Array()
+	for k in range(0, q.size(), 5):
+		var from := Vector2(q[k], q[k + 1])
+		var near := nearest_k(from, SPREAD_RADIUS, SPREAD_TARGETS, true)
+		for j in near:
+			apply_fx(j, FX_BURN, q[k + 3], q[k + 2], int(q[k + 4]))
+			burn_spread.emit(from, pos[j])
+
+## Damages every enemy whose body overlaps the circle. Returns enemies hit.
+## With cd_ticks > 0 an enemy can't be hit again until that many ticks pass
+## (used by orbiting shards). Safe between ticks: kills are only flagged here
+## and removed next tick.
+func damage_in_radius(center: Vector2, r: float, dmg: float, cd_ticks: int = 0, now: int = 0,
+		owner: int = -1, spell_id: String = "") -> int:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var hits := 0
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or (cd_ticks > 0 and hit_until[j] > now):
+			continue
+		if center.distance_to(pos[j]) > r + _t_radius[type[j]]:
+			continue
+		damage_enemy(j, dmg, owner, spell_id)
+		if cd_ticks > 0:
+			hit_until[j] = now + cd_ticks
+		hits += 1
+	return hits
+
+## Index of the nearest living enemy within `r` of `center`, or -1.
+func nearest(center: Vector2, r: float, exclude: Array = []) -> int:
+	var n := _hash.query_radius(center, r, pos, _near)
+	var best := -1
+	var bd := INF
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or (not exclude.is_empty() and exclude.has(j)):
+			continue
+		var d := center.distance_squared_to(pos[j])
+		if d < bd:
+			bd = d
+			best = j
+	return best
+
+## Indices of up to `k` nearest living enemies within `r` of `center`, nearest first.
+func nearest_k(center: Vector2, r: float, k: int, skip_burning := false) -> PackedInt32Array:
+	var n := _hash.query_radius(center, r, pos, _near)
+	var best := PackedInt32Array()
+	var bd := PackedFloat32Array()
+	for q in n:
+		var j := _near[q]
+		if hp[j] <= 0.0 or (skip_burning and burn_t[j] > 0.0):
+			continue
+		var d := center.distance_squared_to(pos[j])
+		if best.size() == k and d >= bd[k - 1]:
+			continue
+		var at := best.size()
+		while at > 0 and bd[at - 1] > d:
+			at -= 1
+		best.insert(at, j)
+		bd.insert(at, d)
+		if best.size() > k:
+			best.resize(k)
+			bd.resize(k)
+	return best
+
+## First living enemy overlapping the circle whose uid isn't `skip_a`/`skip_b`, or -1.
+func find_overlap(center: Vector2, r: float, skip_a: int, skip_b: int) -> int:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or uid[j] == skip_a or uid[j] == skip_b:
+			continue
+		if center.distance_to(pos[j]) <= r + _t_radius[type[j]]:
+			return j
+	return -1
+
+## Defend-the-crystal: total contact damage per second dealt to the crystal by lured enemies touching it.
+func lured_contact(center: Vector2, r: float) -> float:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var total := 0.0
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or lure[j] == 0:
+			continue
+		if center.distance_to(pos[j]) <= r + _t_radius[type[j]]:
+			total += _t_damage[type[j]]
+	return total
+
+## Marks every `every`-th living CHASE enemy within `r` of `center` as lured (they head for the crystal). Returns how many.
+func lure_nearby(center: Vector2, r: float, every: int) -> int:
+	var n := 0
+	var c := 0
+	for i in count:
+		if _t_behavior[type[i]] != EnemyDef.Behavior.CHASE or elite[i] != 0 or hp[i] <= 0.0 or state[i] == ST_SWARM:
+			continue
+		if pos[i].distance_squared_to(center) > r * r:
+			continue
+		c += 1
+		if c % every == 0:
+			lure[i] = 1
+			n += 1
+	return n
+
+## Removes every enemy (e.g. on victory).
+func clear() -> void:
+	count = 0
+
+func _sweep_dead() -> void:
+	var i := 0
+	while i < count:
+		if hp[i] > 0.0:
+			i += 1
+			continue
+		if hp[i] > DESPAWN_HP * 0.5: # a real kill (despawned swarm members skip all of this)
+			kills += 1
+			var ks: PlayerStats = stats.get(last_hit_owner[i])
+			if ks:
+				ks.kills += 1
+			enemy_died.emit(pos[i], type[i], elite[i] != 0)
+			_on_kill(i)
+			if burn_t[i] > 0.0 and spread_owners.has(burn_owner[i]):
+				_spread_q.append_array(PackedFloat32Array([pos[i].x, pos[i].y, burn_dps[i],
+					maxf(burn_t[i], SPREAD_MIN_TIME), float(burn_owner[i])]))
+		count -= 1
+		var last := count
+		pos[i] = pos[last]
+		prev_pos[i] = prev_pos[last]
+		vel[i] = vel[last]
+		hp[i] = hp[last]
+		type[i] = type[last]
+		elite[i] = elite[last]
+		flash[i] = flash[last]
+		flank[i] = flank[last]
+		state[i] = state[last]
+		timer[i] = timer[last]
+		dir[i] = dir[last]
+		heading[i] = heading[last]
+		uid[i] = uid[last]
+		hit_until[i] = hit_until[last]
+		last_hit_owner[i] = last_hit_owner[last]
+		burn_t[i] = burn_t[last]; burn_dps[i] = burn_dps[last]; burn_owner[i] = burn_owner[last]
+		slow_t[i] = slow_t[last]; slow_f[i] = slow_f[last]; stun_t[i] = stun_t[last]; root_t[i] = root_t[last]
+		hp_max[i] = hp_max[last]; mods[i] = mods[last]; shield_hp[i] = shield_hp[last]; aura_t[i] = aura_t[last]
+		phase[i] = phase[last]; aux[i] = aux[last]; cyc[i] = cyc[last]; mod_t[i] = mod_t[last]; lure[i] = lure[last]
+
+
+# ---- Phase 4: hazard-making behaviours, elite modifiers, the Brute King --------------------------------------------
+
+## Shared "hold a distance band, strafe inside it" movement of the ranged specials.
+func _band_move(i: int, d: EnemyDef, to: Vector2, dist: float, spd: float) -> Vector2:
+	if dist < d.band_min:
+		return -to * spd
+	if dist > d.band_max:
+		return to * spd
+	var side := 1.0 if (uid[i] & 1) == 0 else -1.0
+	return to.rotated(side * PI * 0.5) * (spd * d.strafe_mult)
+
+## Spitter: hold the band, then stand still and lob `glob_count` mortar globs at the player (one aimed, the rest
+## scattered around), each a circle telegraph that bursts and leaves a short poison puddle.
+func _spitter_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var to := (best - p) / maxf(dist, 0.001)
+	if state[i] == ST_TELEGRAPH:
+		timer[i] -= dt
+		heading[i] = to.angle()
+		if timer[i] <= 0.0:
+			if cyc[i] > 0 and hazards != null:
+				var first := cyc[i] == d.glob_count
+				var tgt := best + _cur_tv * 0.4
+				if not first and rng_haz != null:
+					tgt = best + rng_haz.unit_circle() * rng_haz.randf_range(2.2, 4.2)
+				tgt = tgt.clamp(Vector2(-_arena_half + 2.0, -_arena_half + 2.0), Vector2(_arena_half - 2.0, _arena_half - 2.0))
+				hazards.spawn_mortar(p + to * 0.4, tgt, d.glob_radius, d.glob_delay, d.glob_damage, t,
+					d.puddle_time, d.puddle_dps, d.glob_radius * 0.9)
+				cyc[i] -= 1
+				timer[i] = 0.32
+			else:
+				state[i] = ST_APPROACH
+				timer[i] = d.attack_cooldown
+		return Vector2.ZERO
+	timer[i] -= dt
+	if timer[i] <= 0.0 and dist <= d.fire_range:
+		state[i] = ST_TELEGRAPH
+		cyc[i] = d.glob_count
+		timer[i] = 0.45
+		return Vector2.ZERO
+	return _band_move(i, d, to, dist, spd)
+
+## Hexer: hold the band, then stand still and draw a red line that swings toward the player, locks, and fires.
+func _hexer_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var to := (best - p) / maxf(dist, 0.001)
+	if state[i] == ST_TELEGRAPH:
+		timer[i] -= dt
+		if timer[i] > 0.4:
+			heading[i] = to.angle()   # faces the player while the line still tracks
+		if timer[i] <= 0.0:
+			state[i] = ST_APPROACH
+			timer[i] = d.attack_cooldown
+		return Vector2.ZERO
+	timer[i] -= dt
+	if timer[i] <= 0.0 and dist <= d.fire_range and hazards != null:
+		var idx := hazards.spawn_line(p + to * 0.5, to, d.beam_length, d.beam_half_width, d.beam_delay, d.beam_damage,
+			HazardManager.Style.DANGER, t, d.beam_track_rate, 0.45)
+		if idx >= 0:
+			state[i] = ST_TELEGRAPH
+			timer[i] = hazards.delay[idx] + 0.45
+			heading[i] = to.angle()
+			return Vector2.ZERO
+		timer[i] = 0.5
+	return _band_move(i, d, to, dist, spd)
+
+## Warden: marks every other enemy within the aura as shielded for a moment (re-marked every tick while inside).
+func _warden_aura(i: int, t: int, p: Vector2) -> void:
+	var n := _hash.query_radius(p, defs[t].aura_radius, pos, _near2)
+	for k in n:
+		var j := _near2[k]
+		if j != i and type[j] != t:
+			aura_t[j] = 0.25
+
+## Burrower: walks up, dives (untargetable, fast, leaves a dirt trail), stops and marks a circle under the player,
+## resurfaces in the middle of it when the circle bursts, then is exposed for a moment.
+func _burrower_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var to := (best - p) / maxf(dist, 0.001)
+	match state[i]:
+		ST_BURROW:
+			aux[i] -= dt
+			heading[i] = to.angle()
+			if (aux[i] <= 0.0 or dist <= BURROW_CLOSE) and hazards != null:
+				var tgt := best + _cur_tv * 0.2
+				var dly := maxf(d.erupt_delay, hazards.fair_delay(d.erupt_radius))
+				hazards.spawn_circle(tgt, d.erupt_radius, dly, d.erupt_damage, HazardManager.Style.DANGER, t)
+				dir[i] = tgt
+				state[i] = ST_ERUPT
+				timer[i] = dly
+				return Vector2.ZERO
+			return to * d.burrow_speed * speed_mult
+		ST_ERUPT:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				_teleport = dir[i]
+				state[i] = ST_RECOVER
+				timer[i] = 1.0
+			return Vector2.ZERO
+		ST_RECOVER:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+				timer[i] = d.attack_cooldown
+			return Vector2.ZERO
+	timer[i] -= dt
+	if timer[i] <= 0.0 and dist <= d.burrow_trigger and dist > BURROW_CLOSE + 1.0:
+		state[i] = ST_BURROW
+		aux[i] = d.burrow_time
+	return to * spd
+
+## Totem: static; pulses a ring of slow shots on a cooldown (the ring turns a little each pulse).
+func _totem_tick(i: int, t: int, p: Vector2, dist: float, dt: float) -> void:
+	var d := defs[t]
+	timer[i] -= dt
+	state[i] = ST_TELEGRAPH if timer[i] < 0.6 else ST_APPROACH
+	if timer[i] <= 0.0:
+		if dist > 24.0 or projectiles == null:
+			timer[i] = 0.5
+			return
+		timer[i] = d.attack_cooldown
+		var n := d.ring_count
+		var off := cyc[i] * 0.31
+		cyc[i] += 1
+		for k in n:
+			var v := Vector2.from_angle(off + TAU * k / n)
+			projectiles.spawn(p + v * (d.radius + 0.2), v * d.ring_speed, d.proj_damage, d.proj_radius, d.proj_life, t)
+
+# Boss attack kinds (kept in aux while winding up)
+const BA_SLAM := 0.0
+const BA_CHARGE := 1.0
+
+## The Brute King. Phase by hp: P1 circle slams; P2 (<66%) adds charges along a red line that leave rock walls;
+## P3 (<33%) adds an enraged meteor rain while everything gets faster. Wind-ups are hazards (telegraphs).
+func _boss_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var frac := clampf(hp[i] / maxf(hp_max[i], 1.0), 0.0, 1.0)
+	var ph := 0 if frac > BOSS_PHASE_1 else (1 if frac > BOSS_PHASE_2 else 2)
+	if boss_info.get("uid", -1) != uid[i]:
+		boss_info = {"name": d.display_name, "frac": frac, "phase": phase[i], "uid": uid[i]}
+	boss_info["frac"] = frac
+	boss_info["phase"] = phase[i]
+	if ph > phase[i]:
+		phase[i] = ph
+		boss_info["phase"] = ph
+		state[i] = ST_ROAR
+		timer[i] = 1.6
+		cyc[i] = 0
+		boss_phase.emit(ph, p)
+	var to := (best - p) / maxf(dist, 0.001)
+	spd *= 1.0 + 0.2 * phase[i]
+	match state[i]:
+		ST_ROAR:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+				timer[i] = 1.2
+			return Vector2.ZERO
+		ST_TELEGRAPH:
+			timer[i] -= dt
+			if timer[i] > 0.0:
+				return Vector2.ZERO
+			if aux[i] == BA_CHARGE:
+				state[i] = ST_DASH
+				timer[i] = d.boss_charge_len / d.boss_charge_speed
+			else:
+				state[i] = ST_RECOVER
+				timer[i] = 0.9 - 0.15 * phase[i]
+			return Vector2.ZERO
+		ST_DASH:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_RECOVER
+				timer[i] = 1.1 - 0.2 * phase[i]
+				_boss_walls(i, p, d)
+				return Vector2.ZERO
+			return dir[i] * d.boss_charge_speed
+		ST_RAIN:
+			timer[i] -= dt
+			aux[i] -= dt
+			if aux[i] <= 0.0:
+				aux[i] += 0.26
+				_boss_meteor(i, t, best, d)
+			if timer[i] <= 0.0:
+				state[i] = ST_RECOVER
+				timer[i] = 1.0
+			return Vector2.ZERO
+		ST_RECOVER:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+				timer[i] = 3.0 - 0.45 * phase[i]
+			return Vector2.ZERO
+	timer[i] -= dt
+	if timer[i] <= 0.0 and hazards != null:
+		_boss_attack(i, t, p, best, dist, to, d)
+	if state[i] != ST_APPROACH:
+		return Vector2.ZERO
+	return to * spd if dist > 2.2 else Vector2.ZERO
+
+func _boss_attack(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: Vector2, d: EnemyDef) -> void:
+	var ph: int = phase[i]
+	var idx := cyc[i]
+	cyc[i] += 1
+	# 0 slam, 1 charge, 2 rain
+	var kind := 0
+	match ph:
+		1:
+			kind = 1 if idx % 2 == 0 else 0
+		2:
+			kind = [2, 0, 1][idx % 3]
+	if kind == 1 and dist < 4.5:
+		kind = 0
+	heading[i] = to.angle()
+	match kind:
+		0:
+			var tgt := best + _cur_tv * 0.3
+			var dly := maxf(d.slam_delay, hazards.fair_delay(d.slam_radius))
+			hazards.spawn_circle(tgt, d.slam_radius, dly, d.slam_damage, HazardManager.Style.BOSS, t)
+			for k in ph:   # P2: one extra circle, P3: two (a clear gap lies between them)
+				var a := (rng_haz.randf() * TAU) if rng_haz != null else float(idx + k)
+				hazards.spawn_circle(tgt + Vector2.from_angle(a) * (d.slam_radius * 2.0 + 1.5), d.slam_radius, dly + 0.4,
+					d.slam_damage, HazardManager.Style.BOSS, t)
+			aux[i] = BA_SLAM
+			state[i] = ST_TELEGRAPH
+			timer[i] = dly
+		1:
+			dir[i] = to
+			var dly := maxf(d.boss_charge_delay, d.boss_charge_half_width / hazards.player_speed + 0.5)
+			hazards.spawn_line(p, to, d.boss_charge_len, d.boss_charge_half_width, dly, 0.0, HazardManager.Style.BOSS, t, 0.0, 0.0, true)
+			aux[i] = BA_CHARGE
+			state[i] = ST_TELEGRAPH
+			timer[i] = dly
+		_:
+			state[i] = ST_RAIN
+			timer[i] = 4.2
+			aux[i] = 0.0
+
+## Three short rock walls across the path the King just charged along (blockers for `rock_life` seconds).
+func _boss_walls(i: int, p: Vector2, d: EnemyDef) -> void:
+	if hazards == null:
+		return
+	var fwd := dir[i]
+	var side := fwd.orthogonal()
+	for f in [0.2, 0.5, 0.8]:
+		var c: Vector2 = p - fwd * (d.boss_charge_len * f)
+		for k in [-1, 0, 1]:
+			var q: Vector2 = c + side * (k * 1.7)
+			if map == null or map.spawn_ok(q, 0.4):
+				hazards.spawn_rock(q, 0.95, d.rock_life)
+
+func _boss_meteor(i: int, t: int, best: Vector2, d: EnemyDef) -> void:
+	if hazards == null or rng_haz == null:
+		return
+	var aimed := rng_haz.randf() < 0.35
+	for attempt in 4:
+		var tgt := best + rng_haz.unit_circle() * (rng_haz.randf_range(0.0, 1.2) if aimed else rng_haz.randf_range(2.5, 10.0))
+		if map == null or map.spawn_ok(tgt, 0.5):
+			hazards.spawn_circle(tgt, d.meteor_radius, d.meteor_delay, d.meteor_damage, HazardManager.Style.FIRE, t,
+				HazardManager.F_SKY)
+			return
+
+## Elite modifiers that act every tick (Molten trail, Summoner adds).
+func _mod_tick(i: int, md: int, p: Vector2, dt: float) -> void:
+	if (md & MOD_MOLTEN) != 0 and hazards != null and vel[i].length_squared() > 0.05:
+		mod_t[i] -= dt
+		if mod_t[i] <= 0.0:
+			mod_t[i] = MOLTEN_STEP
+			if hazards.count < HazardManager.MAX - 60:
+				hazards.spawn_zone(p, 1.0, MOLTEN_LIFE, MOLTEN_DPS, HazardManager.Style.FIRE, type[i])
+	if (md & MOD_SUMMONER) != 0:
+		aux[i] -= dt
+		if aux[i] <= 0.0:
+			aux[i] = SUMMON_EVERY
+			if count + _spawn_q.size() < SUMMON_CAP:
+				for k in SUMMON_COUNT:
+					_spawn_q.append([0, p + Vector2.from_angle(uid[i] * 2.4 + k * PI) * 0.9, 0, 1.0])
+
+func add_mod(i: int, m: int) -> void:
+	mods[i] |= m
+	if m == MOD_SHIELDED:
+		shield_hp[i] = hp_max[i] * SHIELD_HP_FRAC
+
+## Rolls `n` distinct modifiers for an elite from a seeded stream.
+func roll_mods(i: int, rng: SimRng, n: int) -> void:
+	var pool: Array = ALL_MODS.duplicate()
+	for k in n:
+		if pool.is_empty():
+			break
+		add_mod(i, pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+
+## "Volatile Shielded" etc. for the label above an elite.
+func mod_text(i: int) -> String:
+	var parts: Array = []
+	for m in ALL_MODS:
+		if (mods[i] & m) != 0:
+			parts.append(MOD_NAMES[m])
+	return " ".join(parts)
+
+## Damages every enemy overlapping a circle with hazard damage (a bloater blast): no crits or tome multipliers, but the
+## Warden shield and Shielded elites still apply. Credits kills to `owner`.
+func hazard_blast(center: Vector2, r: float, dmg: float, owner: int) -> int:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var hits := 0
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or center.distance_to(pos[j]) > r + _t_radius[type[j]]:
+			continue
+		var st := state[j]
+		if st == ST_BURROW or st == ST_ERUPT or _t_unkill[type[j]] != 0:
+			continue
+		var amount := dmg
+		if aura_t[j] > 0.0:
+			amount *= 1.0 - _aura_reduction
+		if shield_hp[j] > 0.0:
+			amount *= 1.0 - SHIELD_REDUCTION
+			shield_hp[j] -= amount
+			if shield_hp[j] <= 0.0:
+				shield_popped.emit(pos[j])
+		var dealt := minf(amount, hp[j])
+		hp[j] -= amount
+		flash[j] = FLASH_TIME
+		if owner >= 0:
+			last_hit_owner[j] = owner
+			var ps: PlayerStats = stats.get(owner)
+			if ps:
+				ps.add_damage("bloat", dealt)
+		hits += 1
+	return hits
+
+## What a kill leaves behind: a bloater / volatile pulse that detonates, a splitter's offspring.
+func _on_kill(i: int) -> void:
+	var t := type[i]
+	var d := defs[t]
+	var p := pos[i]
+	if hazards != null:
+		if d.on_death == EnemyDef.OnDeath.EXPLODE:
+			hazards.spawn_circle(p, d.death_radius, d.death_delay, d.death_damage, HazardManager.Style.DANGER, t,
+				HazardManager.F_ORB, d.death_enemy_damage, last_hit_owner[i], 0.8)
+		if (mods[i] & MOD_VOLATILE) != 0:
+			hazards.spawn_circle(p, VOLATILE_RADIUS, VOLATILE_DELAY, VOLATILE_DAMAGE, HazardManager.Style.DANGER, t,
+				HazardManager.F_ORB, 0.0, -1, 0.8)
+	if d.on_death == EnemyDef.OnDeath.SPLIT and _split_ids[t] >= 0:
+		var base := d.max_hp * (d.elite_hp_mult if elite[i] != 0 else 1.0)
+		var growth := hp_max[i] / maxf(base, 0.001)
+		for k in d.split_count:
+			var a := uid[i] * 2.399963 + k * TAU / d.split_count
+			_spawn_q.append([_split_ids[t], p + Vector2.from_angle(a) * 0.5, 0, growth])
+	if not boss_info.is_empty() and boss_info.get("uid", -1) == uid[i]:
+		boss_info = {}
+
+func _flush_spawns() -> void:
+	var q := _spawn_q
+	_spawn_q = []
+	for e in q:
+		var j := spawn(e[0], e[1], e[2], e[3])
+		heading[j] = NO_HEADING

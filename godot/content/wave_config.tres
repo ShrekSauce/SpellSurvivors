@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="WaveConfig" load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://content/wave_config.gd" id="1"]
+[ext_resource type="Resource" path="res://content/enemies/imp.tres" id="2"]
+[ext_resource type="Resource" path="res://content/enemies/ghoul.tres" id="3"]
+[ext_resource type="Resource" path="res://content/enemies/brute.tres" id="4"]
+[ext_resource type="Resource" path="res://content/enemies/caster.tres" id="5"]
+[ext_resource type="Resource" path="res://content/enemies/charger.tres" id="6"]
+[ext_resource type="Resource" path="res://content/wave_table.tres" id="7"]
+[ext_resource type="Resource" path="res://content/enemies/bloater.tres" id="e_bloater"]
+[ext_resource type="Resource" path="res://content/enemies/spitter.tres" id="e_spitter"]
+[ext_resource type="Resource" path="res://content/enemies/hexer.tres" id="e_hexer"]
+[ext_resource type="Resource" path="res://content/enemies/splitter.tres" id="e_splitter"]
+[ext_resource type="Resource" path="res://content/enemies/splitter_small.tres" id="e_splitter_small"]
+[ext_resource type="Resource" path="res://content/enemies/warden.tres" id="e_warden"]
+[ext_resource type="Resource" path="res://content/enemies/burrower.tres" id="e_burrower"]
+[ext_resource type="Resource" path="res://content/enemies/totem.tres" id="e_totem"]
+[ext_resource type="Resource" path="res://content/enemies/brute_king.tres" id="e_brute_king"]
+[ext_resource type="Resource" path="res://content/enemies/shade.tres" id="e_shade"]
+
+[resource]
+script = ExtResource("1")
+enemy_types = Array[Resource]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("e_bloater"), ExtResource("e_spitter"), ExtResource("e_hexer"), ExtResource("e_splitter"), ExtResource("e_splitter_small"), ExtResource("e_warden"), ExtResource("e_burrower"), ExtResource("e_totem"), ExtResource("e_brute_king"), ExtResource("e_shade")])
+table = ExtResource("7")
+final_shade = ExtResource("e_shade")
+
+boss_hp_mult = 24.0

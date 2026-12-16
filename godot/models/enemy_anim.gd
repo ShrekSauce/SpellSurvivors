@@ -1,0 +1,32 @@
+class_name EnemyAnim
+extends RefCounted
+## Per-type walk-animation parameters for model_vc.gdshader (vertex-only animation).
+## material_for() returns a duplicate of `base` with the type's uniforms set; the renderer and the
+## model viewer both use it, so every enemy type's MultiMesh gets its own gait.
+
+# step_hz, waddle_amp (rad), bob_amp, squash_amp, lag_amp, lean_amp, float_mix, body_h
+const PARAMS := {
+	"ghoul":      {"step_hz": 1.1, "waddle_amp": 0.10, "bob_amp": 0.025, "squash_amp": 0.07, "lag_amp": 0.07, "lean_amp": 0.05, "body_h": 0.85},  # slow lurch
+	"imp":        {"step_hz": 3.2, "waddle_amp": 0.14, "bob_amp": 0.07,  "squash_amp": 0.10, "lag_amp": 0.05, "lean_amp": 0.03, "body_h": 0.65},  # fast skitter
+	"brute":      {"step_hz": 0.8, "waddle_amp": 0.07, "bob_amp": 0.04,  "squash_amp": 0.14, "lag_amp": 0.05, "lean_amp": 0.04, "body_h": 1.55},  # heavy stomp
+	"brute_boss": {"step_hz": 0.6, "waddle_amp": 0.05, "bob_amp": 0.05,  "squash_amp": 0.12, "lag_amp": 0.04, "lean_amp": 0.03, "body_h": 2.65},
+	"caster":     {"step_hz": 0.5, "waddle_amp": 0.04, "bob_amp": 0.10,  "squash_amp": 0.0,  "lag_amp": 0.04, "lean_amp": 0.0,  "float_mix": 1.0, "body_h": 1.05}, # hover
+	"charger":    {"step_hz": 2.2, "waddle_amp": 0.08, "bob_amp": 0.05,  "squash_amp": 0.08, "lag_amp": 0.04, "lean_amp": 0.06, "body_h": 0.8},   # trot
+	# phase 4
+	"bloater":    {"step_hz": 0.9, "waddle_amp": 0.08, "bob_amp": 0.03,  "squash_amp": 0.16, "lag_amp": 0.06, "lean_amp": 0.02, "body_h": 1.0},   # wobbling sac
+	"spitter":    {"step_hz": 1.4, "waddle_amp": 0.05, "bob_amp": 0.09,  "squash_amp": 0.18, "lag_amp": 0.03, "lean_amp": 0.05, "body_h": 0.75},  # toad hop
+	"hexer":      {"step_hz": 0.45, "waddle_amp": 0.03, "bob_amp": 0.12, "squash_amp": 0.0,  "lag_amp": 0.05, "lean_amp": 0.0,  "float_mix": 1.0, "body_h": 1.45}, # hover
+	"splitter":   {"step_hz": 1.3, "waddle_amp": 0.04, "bob_amp": 0.05,  "squash_amp": 0.20, "lag_amp": 0.05, "lean_amp": 0.02, "body_h": 0.8},   # jelly wobble
+	"splitter_small": {"step_hz": 2.4, "waddle_amp": 0.05, "bob_amp": 0.05, "squash_amp": 0.20, "lag_amp": 0.05, "lean_amp": 0.03, "body_h": 0.45},
+	"warden":     {"step_hz": 0.7, "waddle_amp": 0.04, "bob_amp": 0.03,  "squash_amp": 0.06, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 1.98},  # measured march
+	"burrower":   {"step_hz": 1.6, "waddle_amp": 0.16, "bob_amp": 0.02,  "squash_amp": 0.05, "lag_amp": 0.14, "lean_amp": 0.08, "body_h": 0.8},   # slither
+	"totem":      {},  # static
+	"brute_king": {"step_hz": 0.5, "waddle_amp": 0.04, "bob_amp": 0.05,  "squash_amp": 0.10, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 3.7},
+}
+
+static func material_for(model: String, base: ShaderMaterial) -> ShaderMaterial:
+	var m := base.duplicate() as ShaderMaterial
+	var p: Dictionary = PARAMS.get(model, {})
+	for k in p:
+		m.set_shader_parameter(k, p[k])
+	return m

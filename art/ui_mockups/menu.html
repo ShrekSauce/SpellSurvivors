@@ -1,0 +1,88 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans)}
+  .label{font-weight:600;margin:18px 0 6px;font-size:15px}
+  .label span{font-weight:400;color:var(--muted-foreground);font-size:13px;margin-left:6px}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;color:#222;font-family:"Trebuchet MS",var(--font-sans);
+    background:
+      radial-gradient(ellipse at 18% 78%,#7fc7e8 0 34px,#5aa9cf 35px 38px,transparent 39px),
+      radial-gradient(circle at 80% 22%,#4f8f5a 0 26px,transparent 27px),radial-gradient(circle at 86% 30%,#5a9c63 0 20px,transparent 21px),
+      radial-gradient(circle at 10% 20%,#4f8f5a 0 24px,transparent 25px),
+      radial-gradient(circle at 70% 80%,#c9c2d6 0 14px,transparent 15px),
+      linear-gradient(160deg,transparent 46%,#e8dcc0 46% 52%,transparent 52%),
+      linear-gradient(#a7c79e,#98bb8e)}
+  .shade{position:absolute;inset:0}
+  .logo{font:900 30px "Trebuchet MS";color:#fff;letter-spacing:1px;text-shadow:0 3px 0 #222,3px 0 0 #222,-3px 0 0 #222,0 -3px 0 #222,0 6px 0 #222}
+  .logo small{display:block;font-size:11px;letter-spacing:4px;text-shadow:0 2px 0 #222;margin-top:6px;color:#ffd23f}
+  .btn{display:block;font:900 15px "Trebuchet MS";padding:8px 0;border-radius:14px;border:3px solid #222;box-shadow:0 4px 0 #222;background:#fff;text-align:center;margin-bottom:11px;position:relative}
+  .btn.play{background:#8fd16a;font-size:18px;padding:10px 0}
+  .btn.off{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 4px 0 #7a7a7a}
+  .soon{position:absolute;right:-10px;top:-10px;background:#ffd23f;color:#3a2a00;border:2px solid #222;border-radius:999px;font:900 8px "Trebuchet MS";padding:2px 7px;transform:rotate(6deg)}
+  .btn.sel{transform:translateY(-2px) scale(1.03)}
+  .ver{position:absolute;bottom:8px;right:12px;font:11px var(--font-mono);color:#fff;opacity:.8}
+  .wiz{position:absolute;width:44px;height:60px;background:#7654d8;border-radius:22px 22px 10px 10px;border:3px solid #222}
+  .wiz:before{content:"";position:absolute;left:-14px;top:-16px;width:66px;height:22px;border-radius:50%;background:#3653ac;border:3px solid #222}
+  .wiz:after{content:"";position:absolute;left:6px;top:-52px;border-left:16px solid transparent;border-right:16px solid transparent;border-bottom:40px solid #7654d8}
+
+  /* A centered */
+  .a .shade{background:rgba(20,30,20,.25)}
+  .a .logo{position:absolute;top:10%;width:100%;text-align:center}
+  .a .menu{position:absolute;left:50%;top:38%;transform:translateX(-50%);width:28%}
+  /* B side column + hero */
+  .b .shade{background:linear-gradient(90deg,rgba(20,20,40,.55) 0 40%,transparent 70%)}
+  .b .logo{position:absolute;top:9%;left:6%}
+  .b .menu{position:absolute;left:6%;top:36%;width:26%}
+  .b .wiz{right:24%;top:46%;transform:scale(1.8)}
+  .b .plinth{position:absolute;right:17%;top:74%;width:150px;height:30px;border-radius:50%;background:#c9c2d6;border:3px solid #222}
+  /* settings */
+  .s .shade{background:rgba(0,0,0,.45)}
+  .s .panel{position:absolute;left:50%;top:9%;transform:translateX(-50%);width:56%;background:#fff;border:3px solid #222;border-radius:18px;box-shadow:0 6px 0 #222;padding:14px 18px;box-sizing:border-box}
+  .s h3{margin:0 0 10px;font:900 18px "Trebuchet MS";text-align:center}
+  .row{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:2px dashed #e6e6e6;font:700 13px "Trebuchet MS"}
+  .drop{border:2.5px solid #222;border-radius:10px;padding:3px 10px;font:800 12px "Trebuchet MS";box-shadow:0 3px 0 #222;background:#f4f4f4}
+  .tog{display:flex;border:2.5px solid #222;border-radius:999px;overflow:hidden;box-shadow:0 3px 0 #222}
+  .tog span{padding:3px 12px;font:900 11px "Trebuchet MS"}.tog .on{background:#8fd16a}
+  .slider{width:46%;height:12px;border-radius:6px;border:2.5px solid #222;background:#eee;position:relative}
+  .slider i{position:absolute;left:0;top:0;bottom:0;width:70%;background:#6ab7ff;border-radius:4px}
+  .slider b{position:absolute;left:70%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:#fff;border:3px solid #222}
+  .pct{font:900 12px "Trebuchet MS";width:34px;text-align:right}
+  .s .btns{display:flex;gap:10px;justify-content:center;margin-top:12px}.s .btns .btn{width:30%;margin:0;font-size:13px}
+</style></head><body>
+
+<div class="label">A · Centered stack <span>logo on top, buttons in the middle, the park behind</span></div>
+<div class="screen a"><div class="shade"></div>
+  <div class="logo">SPELL SURVIVORS<small>✦ WORKING TITLE ✦</small></div>
+  <div class="menu">
+    <div class="btn play sel">▶ PLAY</div>
+    <div class="btn off">MULTIPLAYER<span class="soon">COMING SOON</span></div>
+    <div class="btn">SETTINGS</div>
+    <div class="btn">QUIT</div>
+  </div>
+  <div class="ver">v0.1 · M1</div>
+</div>
+
+<div class="label">B · Side column + hero <span>menu on the left, Orbit the wizard on a pedestal at the right</span></div>
+<div class="screen b"><div class="shade"></div>
+  <div class="logo">SPELL<br>SURVIVORS</div>
+  <div class="menu">
+    <div class="btn play sel">▶ PLAY</div>
+    <div class="btn off">MULTIPLAYER<span class="soon">COMING SOON</span></div>
+    <div class="btn">SETTINGS</div>
+    <div class="btn">QUIT</div>
+  </div>
+  <div class="plinth"></div><div class="wiz"></div>
+  <div class="ver">v0.1 · M1</div>
+</div>
+
+<div class="label">Settings <span>the same panel with either menu</span></div>
+<div class="screen s"><div class="shade"></div>
+  <div class="panel"><h3>SETTINGS</h3>
+    <div class="row"><span>Window size</span><span class="drop">1600 × 900 ▾</span></div>
+    <div class="row"><span>Fullscreen</span><span class="tog"><span>NO</span><span class="on">YES</span></span></div>
+    <div class="row"><span>Master volume</span><div class="slider"><i></i><b></b></div><span class="pct">70%</span></div>
+    <div class="row" style="border:0"><span>VSync</span><span class="tog"><span class="on">ON</span><span>OFF</span></span></div>
+    <div class="btns"><span class="btn play" style="font-size:13px;padding:6px 0">APPLY</span><span class="btn">BACK</span></div>
+  </div>
+</div>
+</body></html>

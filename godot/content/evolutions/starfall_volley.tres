@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_starfall_volley.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "starfall_volley"
+display_name = "Starfall Volley"
+kind = 0
+color = Color(0.7, 0.95, 1.0, 1)
+icon_shape = "starfall_volley"
+cooldown = 0.55
+damage = 9.5
+speed = 17.0
+count = 3
+radius = 0.5
+range = 11.0
+pierce = 3
+duration = 0.9
+count_every = 2
+fx_count = 4
+fx_power = 0.7
+fx_radius = 1.8
+ability = "starfall"
+blurb = "Piercing star bolts, and stars crash down on foes around the target."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "bolt"
+evolve_tome = "projectiles"
+icon = ExtResource("2")

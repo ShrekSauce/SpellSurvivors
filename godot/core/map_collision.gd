@@ -1,0 +1,351 @@
+class_name MapCollision
+extends RefCounted
+## Sim-side collision for a MapDef: no physics bodies, just a baked mask grid (walkable / water)
+## plus a coarse static grid of blocker circles and oriented boxes. Everything is read-only after
+## construction, so one instance is shared (cached per MapDef).
+##
+## advance() is the hot path: it moves a circle by a step, slows it in water, keeps it inside the
+## boundary (sliding along walls) and pushes it out of blockers. It reports the last push normal
+## (hit_nx/hit_ny, zero when nothing was hit) so enemies can steer tangentially round obstacles.
+## Projectiles ignore all of this on purpose: spells and enemy shots fly over water, rocks and trees.
+
+const MASK_CELL := 0.5
+const BLOCK_CELL := 4.0
+const F_WALK := 1
+const F_WATER := 2
+const SLIDE_ANGLES := [0.5, 1.0, 1.45]
+
+static var _cache := {}
+
+var def: MapDef
+var walk_poly := PackedVector2Array()  # boundary inset by def.walk_inset
+var water_slow := 0.7
+var bounds := Rect2()                  # AABB of the walkable polygon
+var arena_half := 60.0                 # half extent of the square the sim's spatial hash must cover
+
+# Output of the last advance() call.
+var hit := false
+var hit_nx := 0.0
+var hit_ny := 0.0
+
+var _mask := PackedByteArray()
+var _ox := 0.0
+var _oy := 0.0
+var _mw := 0
+var _mh := 0
+var _inv := 1.0 / MASK_CELL
+
+# Blockers, 8 floats each: kind(0 circle, 1 box), cx, cy, a, b, cos, sin, pad. Circle: a = radius.
+var _bl := PackedFloat32Array()
+var _bcells: Array = []                # per block-grid cell: PackedInt32Array of blocker indices
+var _bw := 0
+var _bh := 0
+var _bx0 := 0.0
+var _by0 := 0.0
+var _empty := PackedInt32Array()
+# Dynamic blocker circles (x, y, r triples): short-lived rocks the Brute King leaves. Set by HazardManager, cleared per run.
+var _dyn := PackedFloat32Array()
+
+static func for_def(d: MapDef) -> MapCollision:
+	var k := d.get_instance_id()
+	if not _cache.has(k):
+		_cache[k] = MapCollision.new(d)
+	return _cache[k]
+
+func _init(d: MapDef) -> void:
+	def = d
+	water_slow = d.water_slow
+	var polys := Geometry2D.offset_polygon(d.boundary, -d.walk_inset, Geometry2D.JOIN_ROUND)
+	for p in polys:
+		if p.size() > walk_poly.size():
+			walk_poly = p
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in d.boundary:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var wlo := Vector2(INF, INF)
+	var whi := Vector2(-INF, -INF)
+	for p in walk_poly:
+		wlo = wlo.min(p)
+		whi = whi.max(p)
+	bounds = Rect2(wlo, whi - wlo)
+	arena_half = ceilf(maxf(maxf(absf(lo.x), absf(lo.y)), maxf(absf(hi.x), absf(hi.y)))) + 2.0
+	_build_mask(lo - Vector2(2, 2), hi + Vector2(2, 2))
+	_build_blockers(lo - Vector2(2, 2), hi + Vector2(2, 2))
+
+# --- dynamic blockers ----------------------------------------------------------------------------
+
+func set_dynamic(circles: PackedFloat32Array) -> void:
+	_dyn = circles
+
+func clear_dynamic() -> void:
+	_dyn = PackedFloat32Array()
+
+## Pushes a body of radius `r` at `p` out of the dynamic circles.
+func _push_dynamic(p: Vector2, r: float) -> Vector2:
+	var k := 0
+	while k < _dyn.size():
+		var cx := _dyn[k]
+		var cy := _dyn[k + 1]
+		var rr := _dyn[k + 2] + r
+		var dx := p.x - cx
+		var dy := p.y - cy
+		var l2 := dx * dx + dy * dy
+		if l2 < rr * rr:
+			var l := sqrt(l2)
+			var nx := dx / l if l > 0.0001 else 1.0
+			var ny := dy / l if l > 0.0001 else 0.0
+			p = Vector2(cx + nx * rr, cy + ny * rr)
+			hit = true
+			hit_nx = nx
+			hit_ny = ny
+		k += 3
+	return p
+
+# --- queries -----------------------------------------------------------------------------------
+
+func _mask_at(p: Vector2) -> int:
+	var ix := int(floorf((p.x - _ox) * _inv))
+	var iy := int(floorf((p.y - _oy) * _inv))
+	if ix < 0 or iy < 0 or ix >= _mw or iy >= _mh:
+		return 0
+	return _mask[iy * _mw + ix]
+
+func inside(p: Vector2) -> bool:
+	return (_mask_at(p) & F_WALK) != 0
+
+func in_water(p: Vector2) -> bool:
+	return (_mask_at(p) & F_WATER) != 0
+
+func speed_mult_at(p: Vector2) -> float:
+	return water_slow if (_mask_at(p) & F_WATER) != 0 else 1.0
+
+## True when a body of radius `r` at `p` is inside the walkable area and clear of every blocker.
+func spawn_ok(p: Vector2, r: float) -> bool:
+	if (_mask_at(p) & F_WALK) == 0:
+		return false
+	for dx in [-r, r]:
+		if (_mask_at(p + Vector2(dx, 0)) & F_WALK) == 0 or (_mask_at(p + Vector2(0, dx)) & F_WALK) == 0:
+			return false
+	return not _overlaps_blocker(p, r)
+
+func _overlaps_blocker(p: Vector2, r: float) -> bool:
+	for bi in _cell_list(p):
+		var o: int = bi * 8
+		var cx := _bl[o + 1]
+		var cy := _bl[o + 2]
+		if _bl[o] == 0.0:
+			var rr := _bl[o + 3] + r
+			if p.distance_squared_to(Vector2(cx, cy)) < rr * rr:
+				return true
+		else:
+			var d := p - Vector2(cx, cy)
+			var lx := d.x * _bl[o + 5] + d.y * _bl[o + 6]
+			var ly := -d.x * _bl[o + 6] + d.y * _bl[o + 5]
+			if absf(lx) < _bl[o + 3] + r and absf(ly) < _bl[o + 4] + r:
+				return true
+	return false
+
+func _cell_list(p: Vector2) -> PackedInt32Array:
+	var ix := int((p.x - _bx0) / BLOCK_CELL)
+	var iy := int((p.y - _by0) / BLOCK_CELL)
+	if ix < 0 or iy < 0 or ix >= _bw or iy >= _bh:
+		return _empty
+	return _bcells[iy * _bw + ix]
+
+# --- movement ----------------------------------------------------------------------------------
+
+## Moves a circle of radius `r` from `p` by `step` (already scaled by dt and speed).
+## Applies water slow (at the start position), boundary sliding and blocker push-out.
+func advance(p: Vector2, step: Vector2, r: float) -> Vector2:
+	hit = false
+	hit_nx = 0.0
+	hit_ny = 0.0
+	var m0 := _mask_at(p)
+	if (m0 & F_WATER) != 0:
+		step *= water_slow
+	var np := p + step
+	if (m0 & F_WALK) == 0:
+		return np # started outside (shouldn't happen): let it walk, nothing to protect
+	if (_mask_at(np) & F_WALK) == 0:
+		np = _slide(p, step)
+	var cl := _cell_list(np)
+	if not cl.is_empty():
+		for pass_i in 3:
+			var moved := false
+			for bi in cl:
+				var o: int = bi * 8
+				var cx := _bl[o + 1]
+				var cy := _bl[o + 2]
+				if _bl[o] == 0.0:
+					var rr := _bl[o + 3] + r
+					var dx := np.x - cx
+					var dy := np.y - cy
+					var l2 := dx * dx + dy * dy
+					if l2 < rr * rr:
+						var l := sqrt(l2)
+						var nx := 1.0
+						var ny := 0.0
+						if l > 0.0001:
+							nx = dx / l
+							ny = dy / l
+						np = Vector2(cx + nx * rr, cy + ny * rr)
+						hit = true
+						hit_nx = nx
+						hit_ny = ny
+						moved = true
+				else:
+					var cs := _bl[o + 5]
+					var sn := _bl[o + 6]
+					var hx := _bl[o + 3]
+					var hy := _bl[o + 4]
+					var dx := np.x - cx
+					var dy := np.y - cy
+					var lx := dx * cs + dy * sn
+					var ly := -dx * sn + dy * cs
+					var qx := clampf(lx, -hx, hx)
+					var qy := clampf(ly, -hy, hy)
+					var ex := lx - qx
+					var ey := ly - qy
+					var l2 := ex * ex + ey * ey
+					if l2 >= r * r and (ex != 0.0 or ey != 0.0):
+						continue
+					var nlx: float
+					var nly: float
+					if l2 < 0.000001:
+						# Centre inside the box: leave through the nearest face.
+						var px := hx - absf(lx)
+						var py := hy - absf(ly)
+						if px < py:
+							nlx = signf(lx) if lx != 0.0 else 1.0
+							nly = 0.0
+							lx = nlx * (hx + r)
+						else:
+							nlx = 0.0
+							nly = signf(ly) if ly != 0.0 else 1.0
+							ly = nly * (hy + r)
+					else:
+						var l := sqrt(l2)
+						nlx = ex / l
+						nly = ey / l
+						lx = qx + nlx * r
+						ly = qy + nly * r
+					np = Vector2(cx + lx * cs - ly * sn, cy + lx * sn + ly * cs)
+					hit = true
+					hit_nx = nlx * cs - nly * sn
+					hit_ny = nlx * sn + nly * cs
+					moved = true
+			if not moved:
+				break
+		if hit and (_mask_at(np) & F_WALK) == 0:
+			return p # pushed out through the boundary: stay put rather than leak
+	if not _dyn.is_empty():
+		var q := _push_dynamic(np, r)
+		if q != np and (_mask_at(q) & F_WALK) != 0:
+			np = q
+	return np
+
+## Boundary slide: rotate the blocked step away from the wall until a walkable spot is found.
+func _slide(p: Vector2, step: Vector2) -> Vector2:
+	for a in SLIDE_ANGLES:
+		var k := cos(a)
+		var q1 := p + step.rotated(a) * k
+		if (_mask_at(q1) & F_WALK) != 0:
+			return q1
+		var q2 := p + step.rotated(-a) * k
+		if (_mask_at(q2) & F_WALK) != 0:
+			return q2
+	return p
+
+# --- build -------------------------------------------------------------------------------------
+
+func _build_mask(lo: Vector2, hi: Vector2) -> void:
+	_ox = lo.x
+	_oy = lo.y
+	_mw = int(ceilf((hi.x - lo.x) * _inv))
+	_mh = int(ceilf((hi.y - lo.y) * _inv))
+	_mask.resize(_mw * _mh)
+	_mask.fill(0)
+	_fill(walk_poly, F_WALK, true)
+	for w in def.water:
+		_fill(w, F_WATER, true)
+	# Bridges are dry: clear the water bit under each deck.
+	for i in def.bridge_centers.size():
+		var c := def.bridge_centers[i]
+		var h := def.bridge_sizes[i] * 0.5
+		var ang := def.bridge_angles[i]
+		var ext := Vector2(absf(cos(ang)) * h.x + absf(sin(ang)) * h.y, absf(sin(ang)) * h.x + absf(cos(ang)) * h.y)
+		for iy in range(maxi(0, int((c.y - ext.y - _oy) * _inv)), mini(_mh, int((c.y + ext.y - _oy) * _inv) + 1)):
+			for ix in range(maxi(0, int((c.x - ext.x - _ox) * _inv)), mini(_mw, int((c.x + ext.x - _ox) * _inv) + 1)):
+				var cp := Vector2(_ox + (ix + 0.5) * MASK_CELL, _oy + (iy + 0.5) * MASK_CELL)
+				var l := (cp - c).rotated(-ang)
+				if absf(l.x) <= h.x and absf(l.y) <= h.y:
+					_mask[iy * _mw + ix] &= ~F_WATER
+
+## Scanline fill of a polygon into the mask (even-odd).
+func _fill(poly: PackedVector2Array, bit: int, set_bit: bool) -> void:
+	var n := poly.size()
+	if n < 3:
+		return
+	var ymin := INF
+	var ymax := -INF
+	for p in poly:
+		ymin = minf(ymin, p.y)
+		ymax = maxf(ymax, p.y)
+	var xs := PackedFloat32Array()
+	for iy in range(maxi(0, int((ymin - _oy) * _inv) - 1), mini(_mh, int((ymax - _oy) * _inv) + 2)):
+		var yc := _oy + (iy + 0.5) * MASK_CELL
+		xs.clear()
+		for i in n:
+			var a := poly[i]
+			var b := poly[(i + 1) % n]
+			if (a.y <= yc) != (b.y <= yc):
+				xs.append(a.x + (yc - a.y) / (b.y - a.y) * (b.x - a.x))
+		xs.sort()
+		var k := 0
+		while k + 1 < xs.size():
+			var x0 := int(ceilf((xs[k] - _ox) * _inv - 0.5))
+			var x1 := int(floorf((xs[k + 1] - _ox) * _inv - 0.5))
+			for ix in range(maxi(x0, 0), mini(x1, _mw - 1) + 1):
+				if set_bit:
+					_mask[iy * _mw + ix] |= bit
+				else:
+					_mask[iy * _mw + ix] &= ~bit
+			k += 2
+
+func _build_blockers(lo: Vector2, hi: Vector2) -> void:
+	_bx0 = lo.x
+	_by0 = lo.y
+	_bw = int(ceilf((hi.x - lo.x) / BLOCK_CELL))
+	_bh = int(ceilf((hi.y - lo.y) / BLOCK_CELL))
+	_bcells.resize(_bw * _bh)
+	for i in _bcells.size():
+		_bcells[i] = _empty
+	var count := 0
+	for i in def.circle_blockers.size():
+		var c := def.circle_blockers[i]
+		_bl.append_array([0.0, c.x, c.y, c.z, 0.0, 1.0, 0.0, 0.0])
+		_register(count, Vector2(c.x, c.y), Vector2(c.z, c.z))
+		count += 1
+	for i in def.box_centers.size():
+		var c := def.box_centers[i]
+		var h := def.box_halves[i]
+		var a := def.box_angles[i]
+		_bl.append_array([1.0, c.x, c.y, h.x, h.y, cos(a), sin(a), 0.0])
+		_register(count, c, Vector2(absf(cos(a)) * h.x + absf(sin(a)) * h.y, absf(sin(a)) * h.x + absf(cos(a)) * h.y))
+		count += 1
+
+func _register(idx: int, c: Vector2, ext: Vector2) -> void:
+	# Pad by a body radius so a query only has to look at the cell containing the body centre.
+	var pad := 1.6
+	var x0 := maxi(0, int((c.x - ext.x - pad - _bx0) / BLOCK_CELL))
+	var x1 := mini(_bw - 1, int((c.x + ext.x + pad - _bx0) / BLOCK_CELL))
+	var y0 := maxi(0, int((c.y - ext.y - pad - _by0) / BLOCK_CELL))
+	var y1 := mini(_bh - 1, int((c.y + ext.y + pad - _by0) / BLOCK_CELL))
+	for iy in range(y0, y1 + 1):
+		for ix in range(x0, x1 + 1):
+			var ci := iy * _bw + ix
+			var arr: PackedInt32Array = _bcells[ci]
+			arr.append(idx)
+			_bcells[ci] = arr

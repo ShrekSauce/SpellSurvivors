@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/heart.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "max_hp"
+display_name = "Hearty Robes"
+amount = 20.0
+desc_format = "+%d max HP, healed by the same"
+display_scale = 1.0
+color = Color(1, 0.42, 0.42, 1)
+icon_shape = "heart"
+icon = ExtResource("2")

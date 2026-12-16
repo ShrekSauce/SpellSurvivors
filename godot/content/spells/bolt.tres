@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/magic_bolt.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "bolt"
+display_name = "Magic Bolt"
+icon_shape = "bolt"
+kind = 0
+color = Color(0.5, 0.9, 1, 1)
+cooldown = 0.7
+damage = 10.0
+speed = 15.0
+count = 1
+radius = 0.35
+range = 9.0
+pierce = 1
+duration = 0.8
+count_every = 3
+pierce_every = 2
+icon = ExtResource("2")
+apex_count = 1
+apex_pierce = 1
+radius_per_level = 0.04
+late_damage_per_level = 1.5

@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_arc_bolt.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "arc_bolt"
+display_name = "Arc Bolt"
+kind = 4
+color = Color(0.75, 0.95, 1.0, 1)
+icon_shape = "arc_bolt"
+cooldown = 0.8
+damage = 242.9
+radius = 4.0
+range = 9.0
+count = 3
+count_every = 2
+falloff = 0.85
+status_time = 0.2
+fx_count = 3
+ability = "arc_volley"
+blurb = "Three lightning bolts strike three foes at once, each chaining onward."
+max_level = 5
+fusion_parents = PackedStringArray("bolt", "chain_spark")
+icon = ExtResource("2")

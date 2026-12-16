@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_rime.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "rime"
+display_name = "Rime"
+element = "FROST"
+accent_color = Color(0.5608, 0.8275, 1, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "nova"
+passive_id = "chill_lasts_longer"
+passive_text = "Chill lasts 50% longer"
+description = "Winter hermit. Chilled foes stay slowed for longer."
+spell_label = "Frost Nova"

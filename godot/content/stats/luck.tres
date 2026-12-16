@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_luck.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "luck"
+display_name = "Gambler Die"
+amount = 0.15
+desc_format = "+%d luck: rarer upgrades"
+color = Color(0.5, 1, 0.55, 1)
+icon_shape = "die"
+display_scale = 100.0
+icon = ExtResource("2")

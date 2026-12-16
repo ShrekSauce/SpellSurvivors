@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;font-family:var(--font-sans)}
+  .label{font-weight:600;margin:18px 0 6px;font-size:15px}
+  .label span{font-weight:400;color:var(--muted-foreground);font-size:13px;margin-left:6px}
+  .screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;font-family:"Trebuchet MS",var(--font-sans);
+    background:radial-gradient(circle at 80% 22%,#3f6e47 0 26px,transparent 27px),radial-gradient(ellipse at 20% 80%,#5d93ad 0 40px,transparent 41px),linear-gradient(#6f8f63,#5f7f56)}
+  .logo{font:900 26px "Trebuchet MS";color:#fff;text-shadow:0 3px 0 #202340,3px 0 0 #202340,-3px 0 0 #202340,0 -3px 0 #202340,0 6px 0 #202340;line-height:1.05}
+  .btn{display:block;font:900 14px "Trebuchet MS";padding:7px 0;border-radius:14px;border:3px solid #202340;box-shadow:0 4px 0 #202340;background:#fff;text-align:center;margin-bottom:10px;color:#202340}
+  .btn.play{background:#8fd16a;font-size:17px}
+  .btn.off{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 4px 0 #7a7a7a}
+  .img{background-size:cover;background-position:center}
+  .arrow{width:34px;height:34px;border-radius:50%;background:#fff;border:3px solid #202340;box-shadow:0 3px 0 #202340;display:grid;place-items:center;font:900 16px "Trebuchet MS";color:#202340}
+  .navy{background:#202340;color:#fff;border-radius:14px;border:2px solid #53ecff}
+  .pill{font:900 9px "Trebuchet MS";letter-spacing:1px;padding:2px 8px;border-radius:999px;background:#53ecff;color:#202340;display:inline-block}
+
+  /* A */
+  .a .shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(20,20,40,.6) 0 38%,transparent 65%)}
+  .a .logo{position:absolute;top:8%;left:5%}
+  .a .menu{position:absolute;left:5%;top:36%;width:24%}
+  .a .hero{position:absolute;right:16%;top:12%;width:34%;aspect-ratio:1;border-radius:50%;}
+  .a .plate{position:absolute;right:13%;bottom:9%;width:40%;padding:8px 12px;box-sizing:border-box;text-align:center}
+  .a .plate b{display:block;font:900 18px "Trebuchet MS"}
+  .a .plate small{font-size:10px;opacity:.85}
+  .a .l{position:absolute;right:52%;top:40%}.a .r{position:absolute;right:9%;top:40%}
+  .a .dots{position:absolute;right:30%;bottom:3%;display:flex;gap:6px}.a .dots i{width:9px;height:9px;border-radius:50%;background:#fff;opacity:.4}.a .dots i.on{opacity:1;background:#53ecff}
+
+  /* B */
+  .b .shade{position:absolute;inset:0;background:rgba(20,20,40,.55)}
+  .b .t{position:absolute;top:5%;width:100%;text-align:center}
+  .b .row{position:absolute;left:4%;right:4%;top:20%;display:flex;gap:10px}
+  .b .card{flex:1;aspect-ratio:3/4.3;border-radius:14px;background:#202340;border:3px solid #3a3f66;position:relative;overflow:hidden;color:#fff;text-align:center}
+  .b .card.sel{border-color:var(--c);box-shadow:0 0 18px var(--c);transform:translateY(-6px)}
+  .b .pic{height:62%;background-color:#2b3150}
+  .b .nm{font:900 15px "Trebuchet MS";margin-top:6px}
+  .b .el{font:900 8px "Trebuchet MS";letter-spacing:1px;color:var(--c)}
+  .b .ds{font-size:9.5px;opacity:.85;margin:4px 8px 0;line-height:1.35}
+  .b .lock{position:absolute;inset:0;background:rgba(20,20,40,.7);display:grid;place-items:center;font:900 11px "Trebuchet MS"}
+  .b .go{position:absolute;bottom:5%;left:50%;transform:translateX(-50%);width:22%}
+  .b .back{position:absolute;bottom:5%;left:5%;width:12%}
+</style></head><body>
+
+<div class="label">A · Pedestal carousel in the main menu <span>the hero on the right is the wizard you'll play; ◀ ▶ cycles through them</span></div>
+<div class="screen a"><div class="shade"></div>
+  <div class="logo">SPELL<br>SURVIVORS</div>
+  <div class="menu"><div class="btn play">▶ PLAY</div><div class="btn off">MULTIPLAYER</div><div class="btn">SETTINGS</div><div class="btn">QUIT</div></div>
+  <div class="hero img" style="background-image:url('C:/Users/andre/Desktop/SpellSurvivors/godot/shots/models_wizard_orbit.png')"></div>
+  <div class="arrow l">◀</div><div class="arrow r">▶</div>
+  <div class="plate navy"><span class="pill">ARCANE</span><b>Orbit</b><small>Starts with Magic Bolt · Passive: +1 bolt projectile</small></div>
+  <div class="dots"><i class="on"></i><i></i><i></i><i></i></div>
+</div>
+
+<div class="label">B · Separate "Choose your wizard" screen <span>PLAY opens it; 4 cards that use the real model renders</span></div>
+<div class="screen b"><div class="shade"></div>
+  <div class="t"><span class="logo" style="font-size:22px">CHOOSE YOUR WIZARD</span></div>
+  <div class="row">
+    <div class="card sel" style="--c:#53ecff"><div class="pic img" style="background-image:url('C:/Users/andre/Desktop/SpellSurvivors/godot/shots/models_wizard_orbit.png')"></div><div class="el">ARCANE</div><div class="nm">Orbit</div><div class="ds">Magic Bolt · +1 projectile</div></div>
+    <div class="card" style="--c:#ff7a4d"><div class="pic img" style="background-image:url('C:/Users/andre/Desktop/SpellSurvivors/godot/shots/models_wizard_kiln.png')"></div><div class="el">FIRE</div><div class="nm">Kiln</div><div class="ds">Fireball · burn spreads</div></div>
+    <div class="card" style="--c:#8fd3ff"><div class="pic img" style="background-image:url('C:/Users/andre/Desktop/SpellSurvivors/godot/shots/models_wizard_rime.png')"></div><div class="el">FROST</div><div class="nm">Rime</div><div class="ds">Frost Nova · chill lasts longer</div></div>
+    <div class="card" style="--c:#7ee08a"><div class="pic img" style="background-image:url('C:/Users/andre/Desktop/SpellSurvivors/godot/shots/models_wizard_clover.png')"></div><div class="el">NATURE</div><div class="nm">Clover</div><div class="ds">Thornline · regen HP</div></div>
+  </div>
+  <div class="btn back">BACK</div><div class="btn play go">START RUN</div>
+</div>
+</body></html>

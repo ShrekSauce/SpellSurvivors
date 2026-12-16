@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WizardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/wizard_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://models/wizard_dusk.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "dusk"
+display_name = "Dusk"
+element = "MOON"
+accent_color = Color(0.6824, 1, 0.8588, 1)
+model_scene = ExtResource("2")
+starting_spell_id = "moon_glaive"
+passive_id = "second_orbit"
+passive_text = "Second Orbit: 4th returns again"
+description = "Moon sage. Every fourth Moon Glaive flies out and back a second time for half damage."
+spell_label = "Moon Glaive"

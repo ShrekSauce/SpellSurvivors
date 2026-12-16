@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_radiant_lance.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "radiant_lance"
+display_name = "Radiant Lance"
+kind = 6
+color = Color(1.0, 0.75, 1.0, 1)
+icon_shape = "radiant_lance"
+cooldown = 2.4
+damage = 10.0
+count = 3
+radius = 1.1
+range = 14.0
+duration = 1.0
+hit_cooldown = 0.1
+fx_power = 1.1
+ability = "radiant_sweep"
+blurb = "Wide beams that sweep across the battlefield for a full second."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "spirit_beam"
+evolve_tome = "xp"
+icon = ExtResource("2")

@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/wisp_familiar.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "wisp_familiar"
+display_name = "Wisp Familiar"
+icon_shape = "wisp"
+kind = 8
+color = Color(0.4, 1, 0.8, 1)
+cooldown = 0.9
+damage = 8.0
+speed = 17.0
+count = 1
+radius = 0.3
+range = 9.0
+pierce = 0
+duration = 0.9
+damage_per_level = 0.25
+cooldown_per_level = 0.93
+count_every = 3
+pierce_every = 4
+apex_count = 1
+icon = ExtResource("2")
