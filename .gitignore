@@ -5,3 +5,8 @@ __pycache__/
 relay/node_modules/
 relay/.wrangler/
 scratch_bal/
+
+# agent run logs
+godot/godot/
+godot/shots/**/*.log
+godot/shots/**/logs/
