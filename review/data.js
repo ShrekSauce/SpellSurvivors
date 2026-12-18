@@ -18,24 +18,22 @@ window.BASES = [
     desc: "A piercing beam through the thickest line of enemies.", like: "Piercing laser" },
   { id: "glaive", name: "Moon Glaive", tomeNow: "Iron Hem", fit: "Twin Quill: more blades", status: "live", icon: "i_moon_glaive.png", shot: "s_spell_glaive.jpg",
     desc: "A blade that flies out and curves back to you.", like: "Boomerang" },
-  { id: "wisp", name: "Wisp Familiar", tomeNow: "Gambler Die", fit: "Quick Hands: wisps shoot faster", status: "live", icon: "i_wisp_familiar.png", shot: "s_spell_wisp.jpg",
-    desc: "Wisps follow you and shoot on their own. Decided: this spell is being removed and Traps takes its slot.", like: "Pets that shoot", leaving: true },
 
-  { id: "slap", name: "Tentacle Slap", tomeNow: "Quick Hands", fit: "Quick Hands: slaps more often", status: "new", glyph: "TS",
+  { id: "slap", name: "Tentacle Slap", status2: "built", icon: "i_tentacle_slap.png", shot: "s_spell_tentacle_slap.jpg", tomeNow: "Quick Hands", fit: "Quick Hands: slaps more often", status: "new", glyph: "TS",
     desc: "A tentacle rises next to you and slaps the nearest enemy. Each level adds another tentacle.", like: "Melee slap; more tentacles as it grows" },
-  { id: "garlic", name: "Garlic", tomeNow: "Wide Sigil", fit: "Wide Sigil: a wider ward", status: "new", glyph: "G",
+  { id: "garlic", name: "Garlic", status2: "built", icon: "i_garlic.png", shot: "s_spell_garlic.jpg", tomeNow: "Wide Sigil", fit: "Wide Sigil: a wider ward", status: "new", glyph: "G",
     desc: "A ward circle around you that constantly hurts everything inside it. Drawn as a spell: a ring of runes and floating cloves.", like: "The classic damage aura" },
-  { id: "trail", name: "Trail", tomeNow: "Lingering Ink", fit: "Lingering Ink: the trail stays longer", status: "new", glyph: "Tr",
+  { id: "trail", name: "Trail", status2: "built", icon: "i_trail.png", shot: "s_spell_trail.jpg", tomeNow: "Lingering Ink", fit: "Lingering Ink: the trail stays longer", status: "new", glyph: "Tr",
     desc: "You leave a harmful trail on the ground behind you as you walk.", like: "Singed Q" },
-  { id: "blasts", name: "Delayed Blasts", tomeNow: "Wide Sigil", fit: "Wide Sigil: bigger blasts", status: "new", glyph: "DB",
+  { id: "blasts", name: "Delayed Blasts", status2: "built", icon: "i_delayed_blasts.png", shot: "s_spell_delayed_blasts.jpg", tomeNow: "Wide Sigil", fit: "Wide Sigil: bigger blasts", status: "new", glyph: "DB",
     desc: "Marks spots under enemies; each one explodes after a short delay.", like: "Karthus Q" },
-  { id: "megabomb", name: "Mega Bomb", tomeNow: "Brute Tome", fit: "Brute Tome: one enormous hit", status: "new", glyph: "MB",
+  { id: "megabomb", name: "Mega Bomb", status2: "built", icon: "i_mega_bomb.png", shot: "s_spell_mega_bomb.jpg", tomeNow: "Brute Tome", fit: "Brute Tome: one enormous hit", status: "new", glyph: "MB",
     desc: "One huge, slow bomb thrown at the biggest crowd. Long cooldown.", like: "Ziggs R" },
-  { id: "traps", name: "Traps", fit: "Lingering Ink: traps stay armed longer", status: "new", glyph: "Tp",
-    desc: "Drops traps on the ground. They arm, then burst when an enemy steps on them. Decided: replaces Wisp Familiar.", like: "Teemo mushrooms" },
-  { id: "ricochet", name: "Ricochet", fit: "Twin Quill: more shots bouncing at once", status: "new", glyph: "Rc",
+  { id: "traps", name: "Traps", status2: "built", icon: "i_traps.png", shot: "s_spell_traps.jpg", fit: "Lingering Ink: traps stay armed longer", status: "new", glyph: "Tp",
+    desc: "Drops traps on the ground. They arm, then burst when an enemy steps on them. It has replaced Wisp Familiar.", like: "Teemo mushrooms" },
+  { id: "ricochet", name: "Ricochet", status2: "built", icon: "i_ricochet.png", shot: "s_spell_ricochet.jpg", fit: "Twin Quill: more shots bouncing at once", status: "new", glyph: "Rc",
     desc: "A shot that bounces from enemy to enemy.", like: "Bouncing projectile" },
-  { id: "timebomb", name: "Time Bomb", fit: "Brute Tome: a bigger explosion", status: "new", glyph: "TB", maybe: true,
+  { id: "timebomb", name: "Time Bomb", status2: "built", icon: "i_time_bomb.png", shot: "s_spell_time_bomb.jpg", fit: "Brute Tome: a bigger explosion", status: "new", glyph: "TB", maybe: true,
     desc: "Sticks to an enemy and explodes after a countdown.", like: "Zilean Q (you said maybe)" },
 ];
 
@@ -57,8 +55,8 @@ window.EVOS = [
     desc: "3 wide beams that sweep across the field for a full second." },
   { id: "e_eclipse_glaive", name: "Eclipse Glaive", base: "glaive", tome: "Iron Hem (armor)", tomeIcon: "i_tome_armor.png",
     desc: "Giant blades that detonate in a stunning dark burst at the turn." },
-  { id: "e_wisp_choir", name: "Wisp Choir", base: "wisp", tome: "Gambler Die (luck)", tomeIcon: "i_tome_luck.png",
-    desc: "4 wisps fire fans of 3 piercing shots; every 3rd volley they burst. Wisp Familiar is being removed, so this needs a call: cut it, or remake it for Traps." },
+  { id: "e_rune_minefield", name: "Rune Minefield", base: "traps", noshot: true,
+    desc: "Three traps in a triangle; when one bursts it chain-fires its neighbours. Built as a stand-in when Traps replaced Wisp Familiar (it took over Wisp Choir's slot), so it needs your call." },
 ];
 
 // Fusions: two base spells combine into one.
@@ -81,7 +79,7 @@ window.FUSIONS = [
   { slug: "living_conduit", name: "Living Conduit", a: "chain", b: "thorn", status: "live", desc: "The chain roots instead of stunning, then every rooted enemy near you arcs lightning to its 2 nearest neighbours." },
   { slug: "prism_pulse", name: "Prism Pulse", a: "beam", b: "nova", status: "live", desc: "A frost pulse that also fires 6 piercing beams outward; the beams rotate every cast." },
   { slug: "crescent_halo", name: "Crescent Halo", a: "glaive", b: "orbit", status: "live", desc: "Moon-blade shards orbit you, and 2 at a time are hurled out and curve home." },
-  { slug: "ember_sprites", name: "Ember Sprites", a: "wisp", b: "fireball", status: "live", desc: "The wisps lob small fireballs that burst and burn. Wisp Familiar is being removed, so this needs a call: cut it, or remake it for Traps." },
+  { slug: "cinder_mines", name: "Cinder Mines", a: "traps", b: "fireball", status: "live", noshot: true, desc: "Each trap bursts as a fireball that burns and leaves a fire pool. Built as a stand-in when Traps replaced Wisp Familiar (it took over Ember Sprites' slot), so it needs your call." },
 
   // Proposed, not built
   { slug: "winter_ward", name: "Winter Ward", a: "garlic", b: "nova", status: "new", desc: "The ward chills everything inside it and freezes it solid every few seconds." },

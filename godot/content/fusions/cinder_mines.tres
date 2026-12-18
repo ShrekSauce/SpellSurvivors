@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_cinder_mines.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "cinder_mines"
+display_name = "Cinder Mines"
+kind = 14
+color = Color(1.000, 0.541, 0.227, 1)
+icon_shape = "cinder_mines"
+cooldown = 1.6
+damage = 70.0
+count = 2
+radius = 2.2
+range = 1.0
+duration = 22.0
+pool_time = 0.6
+status_time = 3.0
+status_power = 6.0
+fx_radius = 2.0
+ability = "cinder"
+blurb = "Rune traps packed with embers: each burst is a fireball that leaves a burning pool."
+max_level = 5
+fusion_parents = PackedStringArray("traps", "fireball")
+icon = ExtResource("2")

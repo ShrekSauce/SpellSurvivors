@@ -138,6 +138,7 @@ func select(i: int) -> void:
 ## Re-reads Meta (unlocks and their progress) into every card.
 func refresh_locks() -> void:
 	for c in _cards:
+		c.refresh_skin()
 		c.set_lock({} if Meta.is_unlocked(c.def.id) else Meta.unlock_info(c.def.id))
 	_update_go()
 
@@ -201,6 +202,7 @@ class WizardCard extends Control:
 	var _hover := false
 	var _tween: Tween
 	var _sil_mat: StandardMaterial3D
+	var _skin := ""            # skin id shown on the preview model ("" = default)
 
 	func setup(p_def: WizardDef, index: int) -> void:
 		def = p_def
@@ -310,10 +312,12 @@ class WizardCard extends Control:
 		sv.add_child(rim)
 		_spin = Node3D.new()
 		sv.add_child(_spin)
-		var model := def.model_scene.instantiate() as Node3D
+		_skin = Meta.skin_of(def.id)
+		var model := SkinDefs.scene_for(def.id, _skin).instantiate() as Node3D   # wears the skin picked in the Wardrobe
 		_model = model
 		_spin.add_child(model)
 		_anim = WizardAnim.new(model)
+		SkinFx.setup(_anim, _skin)
 		var cam := Camera3D.new()
 		cam.fov = 32.0
 		sv.add_child(cam)
@@ -412,6 +416,21 @@ class WizardCard extends Control:
 		_silhouette(locked)
 		if locked and _anim:
 			_anim.showoff_every = 0.0
+
+	## The Wardrobe may have changed the skin of this wizard since the screen was built: swap the preview model.
+	func refresh_skin() -> void:
+		var skin := Meta.skin_of(def.id)
+		if skin == _skin:
+			return
+		_skin = skin
+		var was: Node3D = _model
+		_model = SkinDefs.scene_for(def.id, skin).instantiate() as Node3D
+		_spin.add_child(_model)
+		was.queue_free()
+		_anim = WizardAnim.new(_model)
+		SkinFx.setup(_anim, skin)
+		_anim.showoff_every = 7.0 if (_selected and not locked) else 0.0
+		_silhouette(locked)
 
 	func _silhouette(on: bool) -> void:
 		if on and _sil_mat == null:

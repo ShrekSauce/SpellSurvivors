@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/evo_rune_minefield.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "rune_minefield"
+display_name = "Rune Minefield"
+kind = 14
+color = Color(0.831, 1.000, 0.290, 1)
+icon_shape = "rune_minefield"
+cooldown = 1.9
+damage = 60.0
+count = 3
+radius = 2.1
+range = 1.0
+duration = 26.0
+pool_time = 0.6
+status_time = 1.0
+fx_count = 3
+fx_radius = 3.6
+fx_power = 0.6
+ability = "minefield"
+blurb = "Three linked rune traps at a time. When one bursts, it sets off every trap within reach."
+damage_per_level = 0.3
+max_level = 3
+evolves_from = "traps"
+evolve_tome = "luck"
+icon = ExtResource("2")

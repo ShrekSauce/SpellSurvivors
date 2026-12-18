@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/time_bomb.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "time_bomb"
+display_name = "Time Bomb"
+kind = 16
+color = Color(1.000, 0.231, 0.361, 1)
+icon_shape = "timebomb"
+cooldown = 2.6
+damage = 28.0
+count = 1
+radius = 2.2
+range = 9.0
+duration = 2.0
+enabled = true
+damage_per_level = 0.3
+cooldown_per_level = 0.94
+radius_per_level = 0.07
+count_every = 3
+apex_count = 1
+icon = ExtResource("2")

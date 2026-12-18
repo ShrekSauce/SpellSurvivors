@@ -99,6 +99,9 @@ class Fly extends RefCounted:
 
 ## Menu / select screens: seconds between show-off flourishes while idle (0 = never).
 var showoff_every := 0.0
+## Skin FX (scenes/skin_fx.gd): part name -> radians per second of constant spin about the part's own Y axis.
+var spins: Dictionary = {}
+var _spin_ang := {}
 var state: int = State.IDLE
 
 var _pivot: Node3D
@@ -306,6 +309,9 @@ func update(delta: float, walk: float = 0.0, speed: float = -1.0) -> void:
 		_step_dead(delta)
 	else:
 		_step_alive(delta)
+	for n in spins:
+		_spin_ang[n] = fmod(float(_spin_ang.get(n, 0.0)) + float(spins[n]) * delta, TAU)
+		_r(n, Vector3(0.0, _spin_ang[n], 0.0))
 	_apply()
 
 # ------------------------------------------------------------------------------------------------- helpers

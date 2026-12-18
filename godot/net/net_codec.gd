@@ -5,7 +5,7 @@ extends RefCounted
 ## Juice, the HUD toasts and the damage numbers work unchanged). Positions are int16 centimetres (±327 m), angles one
 ## or two bytes. Pure functions, no state: NetHost encodes, NetClient decodes.
 
-const VERSION := 5   # 4: summoning altars section after the shrines; 5: co-op lives (u8 pool + regain progress) after the altars
+const VERSION := 7   # 4: summoning altars section after the shrines; 5: co-op lives (u8 pool + regain progress) after the altars; 6: per player: momentum + burst bytes after pick_left (movement tomes); 7: newer objectives (points, order, flash, carrier... after the totems) and the endless / victory-wait flags + trailer after the lives
 const POS_SCALE := 100.0
 
 # ---------------------------------------------------------------- string tables
@@ -120,6 +120,11 @@ const EVENTS := [
 	["player_downed", "uv"], ["player_revived", "uv"], ["player_bled_out", "uv"],
 	["player_drop", "uvf"],   # run-start drop: (player, landing pos, seconds until impact)
 	["altar_started", "uvu"], ["altar_summoned", "uvu"],   # summoning altars: (index, altar pos, tier)
+	["player_blink", "uvv"], ["player_dodged", "uv"],       # Blink tome (player, from, to); Dodge tome (player, pos)
+	["objective_beat", "vSu"],   # newer objectives: (pos, "seal"|"lit"|"reset"|"pickup"|"drop"|"shard"|"flash"|"deliver", index)
+	["enemy_burst", "vuf"],   # a splitter cracking apart / a centipede's last segment / a goblin portal: (pos, EnemyManager.BURST_*, size)
+	["map_event_started", "uvf"], ["map_event_ended", "uvu"],   # map events: (MapEventManager.Kind, pos, seconds) / (kind, pos, Outcome)
+	["player_emote", "uu"],   # emotes: (player, 0 thumbs up | 1 thumbs down | 2 laughing | 3 help)
 ]
 ## Internal events (not Sim signals): a pickup appeared / changed (uid16, kind, pos, value) or disappeared (uid16).
 const EV_PICKUP_ADD := 250
@@ -185,7 +190,8 @@ static func get_event(b: StreamPeerBuffer) -> Array:
 const DETAIL_PROPS := ["wizard_id", "passive_id", "bonus_projectiles", "echo_every", "chill_mult", "regen_per_sec", "quickstep", "second_orbit_every",
 	"max_hp", "speed_mult", "magnet_radius", "cooldown_mult", "area_mult", "damage_mult", "duration_mult",
 	"proj_speed_mult", "crit_chance", "crit_mult", "luck", "curse", "xp_mult", "armor", "rerolls_left", "skips_left",
-	"banishes_left", "stat_levels", "second_wind_left", "shrines_used", "curse_stacks"]
+	"banishes_left", "stat_levels", "second_wind_left", "shrines_used", "curse_stacks",
+	"can_dash", "can_blink", "ability_cd", "dash_time", "dash_spd", "blink_range", "momentum_max", "burst_bonus", "dodge"]
 
 static func player_detail(pl: PlayerState) -> Dictionary:
 	var d := {}
@@ -301,6 +307,12 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		flags |= 8
 	if Sim.final_pressure:
 		flags |= 16
+	if Sim.victory_wait:   # frozen on the Keep going / Finish choice (clients read it as a pause and show the waiting text)
+		flags |= 8 | 32
+	if Sim.endless:
+		flags |= 64
+	if Sim.boss_won:
+		flags |= 128
 	b.put_u8(flags)
 	b.put_u16(Sim.progress.level)
 	b.put_float(Sim.progress.xp)
@@ -342,6 +354,8 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		put_q8(b, am.cooldown_left_frac(i), 255.0)
 	b.put_u8(clampi(Sim.lives, 0, 255))
 	put_q8(b, Sim.lives_timer / maxf(PlayerState.CONFIG.coop_life_regen_s, 0.001), 255.0)
+	b.put_float(Sim.endless_from)   # endless mode: when it began (flags carry endless / boss_won / the choice)
+	b.put_u8(clampi(Sim.endless_bosses, 0, 255))
 	# players
 	b.put_u8(Sim.players.size())
 	for id in Sim.players:
@@ -369,6 +383,8 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		put_q16(b, p.dash_time_left, 10000.0)
 		put_q16(b, p.dash_cd_left, 1000.0)
 		put_q8(b, pick_left.get(id, 0.0), 1.0)
+		put_q8(b, p.momentum, 255.0)
+		put_q8(b, p.burst_left, 255.0 / PlayerState.BURST_DURATION)
 	# enemies, sorted by nothing: index order (the client matches them across snapshots by uid)
 	var n := em.count
 	var live := 0
@@ -401,7 +417,7 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		if em.aura_t[i] > 0.0: bits |= EB_AURA
 		if em.flash[i] > 0.0: bits |= EB_FLASH
 		b.put_u8(bits)
-		if st == EnemyManager.ST_TELEGRAPH:
+		if st == EnemyManager.ST_TELEGRAPH or st == EnemyManager.ST_POP or st == EnemyManager.ST_PORTAL:
 			put_q8(b, em.timer[i], 50.0)
 		if em.elite[i] != 0:
 			b.put_u8(em.mods[i] & 255)
@@ -504,6 +520,21 @@ static func _put_objective(b: StreamPeerBuffer) -> void:
 	b.put_u8(om.totem_pos.size())
 	for p in om.totem_pos:
 		put_v(b, p)
+	if om.kind >= ObjectiveManager.Kind.LIGHT:   # the newer objectives (2026-12-18): points, fills, the brazier order
+		b.put_u8(om.pts.size())
+		for i in om.pts.size():
+			put_v(b, om.pts[i])
+			put_q8(b, om.pt_val[i] if i < om.pt_val.size() else 0.0, 255.0)
+		b.put_u8(om.order.size())
+		for o in om.order:
+			b.put_u8(o)
+		b.put_float(om.seq_t)
+		b.put_8(om.carrier)
+		b.put_float(om.aux)
+		b.put_float(om.lost)
+		b.put_u8(om.done_n)
+		b.put_u8(om.total_n)
+		b.put_u8(om.flash_n & 255)
 
 ## Decodes a snapshot into plain arrays (the client interpolates between two of these).
 static func decode_snapshot(data: PackedByteArray) -> Dictionary:
@@ -519,6 +550,9 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 	s.paused_lu = (flags & 4) != 0
 	s.paused = (flags & 8) != 0
 	s.final_pressure = (flags & 16) != 0
+	s.victory_wait = (flags & 32) != 0
+	s.endless = (flags & 64) != 0
+	s.boss_won = (flags & 128) != 0
 	s.level = b.get_u16()
 	s.xp = b.get_float()
 	s.xp_to_next = b.get_float()
@@ -551,6 +585,27 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 		for k in nt:
 			tp.append(get_v(b))
 		ob.totem_pos = tp
+		if ob.kind >= ObjectiveManager.Kind.LIGHT:
+			var np := b.get_u8()
+			var xp := PackedVector2Array()
+			var xv := PackedFloat32Array()
+			for k in np:
+				xp.append(get_v(b))
+				xv.append(get_q8(b, 255.0))
+			ob.pts = xp
+			ob.pt_val = xv
+			var no := b.get_u8()
+			var xo := PackedByteArray()
+			for k in no:
+				xo.append(b.get_u8())
+			ob.order = xo
+			ob.seq_t = b.get_float()
+			ob.carrier = b.get_8()
+			ob.aux = b.get_float()
+			ob.lost = b.get_float()
+			ob.done_n = b.get_u8()
+			ob.total_n = b.get_u8()
+			ob.flash_n = b.get_u8()
 	s.objective = ob
 	var nc := b.get_u8()
 	s.chests_opened_count = b.get_u16()
@@ -570,6 +625,8 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 	s.altars = altars
 	s.lives = b.get_u8()
 	s.lives_t = get_q8(b, 255.0)
+	s.endless_from = b.get_float()
+	s.endless_bosses = b.get_u8()
 	var players := {}
 	var np := b.get_u8()
 	for k in np:
@@ -590,6 +647,8 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 		r.dash_time = get_q16(b, 10000.0)
 		r.dash_cd = get_q16(b, 1000.0)
 		r.pick_left = b.get_u8()
+		r.momentum = get_q8(b, 255.0)
+		r.burst = get_q8(b, 255.0 / PlayerState.BURST_DURATION)
 		players[r.id] = r
 	s.players = players
 	# enemies
@@ -611,7 +670,8 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 		pos[i] = get_v(b)
 		hd[i] = get_a8(b)
 		bits[i] = b.get_u8()
-		if (kst >> 2) == EnemyManager.ST_TELEGRAPH:
+		var kstate := kst >> 2
+		if kstate == EnemyManager.ST_TELEGRAPH or kstate == EnemyManager.ST_POP or kstate == EnemyManager.ST_PORTAL:
 			tmr[i] = get_q8(b, 50.0)
 		if (kst & 3) != 0:
 			mods[i] = b.get_u8()

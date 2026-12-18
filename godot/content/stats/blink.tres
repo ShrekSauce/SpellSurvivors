@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_blink.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "blink"
+display_name = "Blink Pearl"
+amount = 1.0
+desc_format = "Space: blink"
+level_descs = PackedStringArray("Space: blink 4 m through foes, 7.5s cooldown", "Space: blink 4.5 m, 7s cooldown", "Space: blink 5 m, 6.5s cooldown", "Space: blink 5.5 m, 6s cooldown", "Space: blink 6 m, 5.5s cooldown")
+offer_weight = 0.5
+fixed_rarity = "rare"
+excludes = "dash"
+color = Color(0.5, 0.62, 1, 1)
+icon_shape = "blink"
+icon = ExtResource("2")

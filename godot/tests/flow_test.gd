@@ -9,6 +9,8 @@ func _counts(label: String) -> Array:
 		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))]
 	print("COUNTS %s nodes=%d orphans=%d tick=%d players=%d enemies=%d paused=%s" % [label, c[0], c[1],
 		Sim.tick, Sim.players.size(), Sim.enemies.count, Sim.paused])
+	if c[1] > 0 and "--orphans" in OS.get_cmdline_user_args():
+		print_orphan_nodes()   # dev: names the leaked nodes
 	return c
 
 func _frames(n: int) -> void:
@@ -122,6 +124,75 @@ func _kbd_levelup() -> int:
 	await _frames(6)
 	if Sim.paused_for_levelup:
 		print("FAIL Space after release did not take the card"); fails += 1
+	return fails
+
+## Space is the confirm key of the pick and chest screens AND the Dash / Blink ability key: the press that confirms or closes a
+## screen must not also fire the ability, and nothing fires while a screen is open; a fresh press afterwards does.
+func _ability_space_flow() -> int:
+	var fails := 0
+	var picker: LevelUpPicker = _find(get_tree().current_scene, "LevelUpPicker")
+	var chest: ChestPanel = _find(get_tree().current_scene, "ChestPanel")
+	var pl: PlayerState = Sim.players[0]
+	Sim.dev_give_tome(pl, "dash", 1)
+	var dashes := [0]
+	var cb := func(_id, _pos, _dir): dashes[0] += 1
+	Sim.player_dash.connect(cb)
+	await _frames(20)
+	pl.dash_cd_left = 0.0
+	# 1. level-up screen: Space takes the card and must not dash
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	if not (picker.visible and Sim.paused_for_levelup):
+		print("FAIL ability: level-up did not open"); Sim.player_dash.disconnect(cb); return 1
+	await get_tree().create_timer(0.45).timeout
+	await _tap(KEY_SPACE)
+	await _frames(12)
+	if Sim.paused_for_levelup or picker.visible:
+		print("FAIL ability: Space did not take the card"); fails += 1
+	if dashes[0] != 0 or pl.dash_cd_left > 0.0:
+		print("FAIL ability: the Space that took a card also dashed (dashes=%d)" % dashes[0]); fails += 1
+	# 2. screen closed: a fresh press dashes
+	await _tap(KEY_SPACE)
+	await _frames(6)
+	if dashes[0] != 1 or pl.dash_cd_left <= 0.0:
+		print("FAIL ability: Space with no screen open did not dash (dashes=%d)" % dashes[0]); fails += 1
+	# 3. chest screen: Space closes it (TAKE) without a dash
+	pl.dash_cd_left = 0.0
+	Sim.open_chest(0, "elite", 1)
+	await _frames(8)
+	if not chest.visible:
+		print("FAIL ability: chest did not open"); fails += 1
+	for i in 10:   # the loot reel skips on Space, then Space collects: keep pressing until the sim runs again
+		await get_tree().create_timer(0.6).timeout
+		if Sim.head_for(0).is_empty() and not Sim.paused_for_levelup:
+			break   # closed (the close lags the press by the collect animation): no further press until the checks below
+		await _tap(KEY_SPACE)
+	await _frames(8)
+	if Sim.paused_for_levelup or not Sim.head_for(0).is_empty():
+		print("FAIL ability: Space did not close the chest"); fails += 1
+	if dashes[0] != 1:
+		print("FAIL ability: the Space that closed the chest also dashed (dashes=%d)" % dashes[0]); fails += 1
+	await _tap(KEY_SPACE)
+	await _frames(6)
+	if dashes[0] != 2:
+		print("FAIL ability: Space after the chest closed did not dash (dashes=%d)" % dashes[0]); fails += 1
+	# 4. Space held through a level-up that opens (and its auto-repeat) never dashes
+	pl.dash_cd_left = 0.0
+	_kbd(KEY_SPACE)
+	await _frames(2)
+	var before: int = dashes[0]
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	for i in 3:
+		_kbd(KEY_SPACE, true, true)
+		await _frames(2)
+	_kbd(KEY_SPACE, false)
+	await _frames(2)
+	if dashes[0] != before + 1 and dashes[0] != before:
+		print("FAIL ability: unexpected dash count while Space was held (%d -> %d)" % [before, dashes[0]]); fails += 1
+	await _drain_picks()
+	Sim.player_dash.disconnect(cb)
+	print("ability flow: dashes=%d fails=%d" % [dashes[0], fails])
 	return fails
 
 ## Resolves whatever the pick queue shows (level-ups: first card, chests: close) so the sim runs again.
@@ -238,6 +309,74 @@ func _edge_cases() -> int:
 	await _drain_picks()
 	return fails
 
+## The final boss falls: the win is banked and the Keep going / Finish run prompt opens (scenes/ui/victory_prompt.gd).
+## `mode`: "keep_kbd" (D / A to move the highlight, Space to confirm), "finish_kbd" (D to FINISH RUN, Space), "keep_click" (the
+## button's pressed signal: what a mouse click or a touch tap sends).
+func _victory_prompt_flow(mode: String) -> int:
+	var fails := 0
+	var vp: VictoryPrompt = _find(get_tree().current_scene, "VictoryPrompt")
+	if vp == null:
+		print("FAIL no VictoryPrompt in the run scene"); return 1
+	if Sim.endless_policy != "ask":
+		print("FAIL a normal run should ask at the boss: ", Sim.endless_policy); fails += 1
+	var kt := -1
+	for k in Sim.enemies.defs.size():
+		if Sim.enemies.defs[k].final_boss and Sim.enemies.defs[k].boss_kind == (1 if Sim.map_id == "graveyard" else 0):
+			kt = k
+	var pl: PlayerState = Sim.players[0]
+	pl.invulnerable = true
+	var ki := Sim.enemies.spawn(kt, pl.pos + Vector2(0, -10), 2, 1.0)
+	Sim.enemies.hp[ki] = 0.0
+	_kbd(KEY_D)                      # walking right when the boss falls: the held key must not answer the prompt
+	for i in 240:
+		await get_tree().physics_frame
+		if vp.visible:
+			break
+	if not (vp.visible and Sim.victory_wait and Sim.boss_won):
+		print("FAIL the prompt did not open after the boss fell (visible=%s wait=%s)" % [vp.visible, Sim.victory_wait]); _kbd(KEY_D, false); return fails + 1
+	var t0: int = Sim.tick
+	for i in 3:
+		_kbd(KEY_D, true, true)      # OS auto-repeat of the held key
+		await _frames(2)
+	if Sim.tick != t0:
+		print("FAIL the sim ran while the prompt was up"); fails += 1
+	if _focus() != vp.keep_button:
+		print("FAIL a held D moved the prompt focus: ", _focus()); fails += 1
+	_kbd(KEY_D, false)
+	await _frames(2)
+	await _shot("victory_prompt", "flow_")
+	await get_tree().create_timer(0.7).timeout   # past the prompt's own input grace
+	match mode:
+		"keep_kbd":
+			await _tap(KEY_D)
+			if _focus() != vp.finish_button:
+				print("FAIL D did not move to FINISH RUN: ", _focus()); fails += 1
+			await _tap(KEY_A)
+			if _focus() != vp.keep_button:
+				print("FAIL A did not move back to KEEP GOING: ", _focus()); fails += 1
+			await _tap(KEY_SPACE)
+		"finish_kbd":
+			await _tap(KEY_D)
+			if _focus() != vp.finish_button:
+				print("FAIL D did not move to FINISH RUN: ", _focus()); fails += 1
+			await _tap(KEY_SPACE)
+		_:
+			vp.keep_button.pressed.emit()
+	await _frames(6)
+	if vp.visible or Sim.victory_wait:
+		print("FAIL the prompt stayed up after the answer"); fails += 1
+	if mode == "finish_kbd":
+		if Sim.run_state != Sim.RunState.VICTORY or Sim.endless:
+			print("FAIL Finish run did not end the run as a win: ", Sim.run_state); fails += 1
+	else:
+		if not Sim.endless or Sim.run_state != Sim.RunState.RUNNING:
+			print("FAIL Keep going did not continue the run: endless=%s state=%s" % [Sim.endless, Sim.run_state]); fails += 1
+		var t1: int = Sim.tick
+		await _frames(20)
+		if Sim.tick <= t1:
+			print("FAIL the clock did not run after Keep going"); fails += 1
+	return fails
+
 func _ready() -> void:
 	get_tree().current_scene = null # stay alive across change_scene_to_file
 	_run()
@@ -294,6 +433,33 @@ func _run() -> void:
 		Meta.gold = gold0
 	shop.close()
 	await _frames(3)
+	# Wardrobe: WASD + Space only (core/kbd_nav.gd): S steps to the owned Librarian skin, Space wears it, the locked Stargazer refuses.
+	Meta.skins_owned.append("orbit_librarian")
+	menu._open_wardrobe("")
+	await _frames(5)
+	var ward: WardrobePanel = menu._wardrobe
+	if not ward.visible or _focus() == null:
+		print("FAIL the Wardrobe did not open with a focused tile"); fails += 1
+	else:
+		var wz: String = GameSettings.wizard
+		await _tap(KEY_S)
+		await _tap(KEY_SPACE)
+		var worn: String = Meta.skin_of(wz)
+		print("wardrobe: wizard %s wears '%s' after S + Space" % [wz, worn])
+		if wz == "orbit" and worn != "orbit_librarian":
+			print("FAIL Space did not equip the focused owned skin"); fails += 1
+		await _tap(KEY_S)
+		await _tap(KEY_SPACE)
+		if Meta.skin_of(wz) != worn:
+			print("FAIL Space equipped a locked skin"); fails += 1
+		await _tap(KEY_D)
+		await _tap(KEY_A)
+		_kbd(KEY_ESCAPE)
+		_kbd(KEY_ESCAPE, false)
+		await _frames(3)
+		if ward.visible or not menu._ui_layer.visible:
+			print("FAIL Esc did not close the Wardrobe"); fails += 1
+	Meta.skin_equipped.clear()
 	menu._open_lobby()
 	await _frames(5)
 	var code_edit: LineEdit = menu._lobby._code_edit
@@ -383,6 +549,7 @@ func _run() -> void:
 		_counts("play%d" % round)
 		if round == 0:
 			fails += await _kbd_levelup()
+			fails += await _ability_space_flow()
 		# pause menu: Esc opens, sim frozen, Esc closes
 		var pm: PauseMenu = _find(get_tree().current_scene, "PauseMenu")
 		var ev := InputEventKey.new()
@@ -398,10 +565,14 @@ func _run() -> void:
 		await _frames(10)
 		if Sim.tick <= tp:
 			print("FAIL resume"); fails += 1
+		fails += await _victory_prompt_flow(["keep_kbd", "finish_kbd", "keep_click"][round])
 		if not await _defeat():
 			print("FAIL no end screen"); fails += 1
 			break
 		var end: EndScreen = _find(get_tree().current_scene, "EndScreen")
+		var endless_title: bool = end._title_label.text == "ENDLESS OVER"
+		if endless_title != (round != 1):
+			print("FAIL end screen title '%s' in round %d" % [end._title_label.text, round]); fails += 1
 		end.secondary_button.pressed.emit()
 		await _frames(10)
 		await get_tree().process_frame

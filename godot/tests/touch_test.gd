@@ -136,5 +136,37 @@ func _ready() -> void:
 		_check(so._pin_me, "double-tapping Tab pins the personal panel in a solo run")
 		so._pin_me = false
 
+	# 7. Dash / Blink button: only there (and only live) when the tome is owned; a tap fires the ability once
+	var ar: Rect2 = tc._ability_rect()
+	var ac := ar.get_center() + tc._canvas.global_position
+	p.dash_cd_left = 0.0
+	_touch(6, ac, true)
+	await _frames(2)
+	_touch(6, ac, false)
+	await _frames(2)
+	_check(tc._ability_player() == null and not TouchMode.ability_queued and p.dash_cd_left == 0.0 and not p.is_dashing(),
+		"no Dash / Blink tome: no ability button, a tap there does nothing")
+	Sim.dev_give_tome(p, "dash", 2)
+	await _frames(3)
+	_check(tc._ability_player() == p, "owning the tome makes the ability button appear")
+	_touch(6, ac, true)
+	await _frames(3)
+	_check(p.dash_cd_left > 4.0 and tc._joy_idx == -999, "tapping the ability button dashes (cooldown %.1f) and starts no joystick" % p.dash_cd_left)
+	_touch(6, ac, false)
+	await _frames(2)
+	p.dash_cd_left = 0.0
+	p.dash_time_left = 0.0
+	Sim.paused = true   # a screen is up: the button is inert
+	_touch(6, ac, true)
+	await _frames(3)
+	_touch(6, ac, false)
+	Sim.paused = false
+	await _frames(3)
+	_check(p.dash_cd_left == 0.0 and not TouchMode.ability_queued, "the button does nothing while the game is paused / a screen is open")
+	var shot_ability: bool = "--shots" in OS.get_cmdline_user_args()
+	if shot_ability:
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("res://shots/tomes2/touch_test_button.png")
+
 	print("TOUCH TEST ", "PASS" if fails == 0 else "FAIL")
 	get_tree().quit(1 if fails else 0)

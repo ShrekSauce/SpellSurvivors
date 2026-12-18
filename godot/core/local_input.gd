@@ -33,6 +33,37 @@ static func _axis(action: String, axis: JoyAxis, value: float) -> void:
 func _ready() -> void:
 	ensure_actions()
 
+## Space / pad A fire the Dash or Blink tome. They are also the confirm keys of the pick, chest, pause and end screens, so a
+## press only counts when it STARTS while no such screen is up: `_input` runs before the GUI, i.e. before the press that
+## closes a screen has been handled, so that press still sees the screen as open and is ignored. (Polling the key in
+## `_physics_process` instead would see the screen already closed on the next tick and fire.) Key auto-repeat never counts.
+var _ability_queued := false
+
+## True while something that confirms with Space / A is up, or the sim is not running.
+func ability_blocked() -> bool:
+	return Sim.paused or Sim.paused_for_levelup or Sim.victory_wait or Sim.run_state != Sim.RunState.RUNNING \
+		or not Sim.head_for(player_id).is_empty()
+
+## One press of the ability key / button (real input and tests both come through here).
+func ability_pressed() -> void:
+	if not ability_blocked():
+		_ability_queued = true
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
+			ability_pressed()
+	elif event is InputEventJoypadButton:
+		if event.pressed and event.button_index == JOY_BUTTON_A:
+			ability_pressed()
+
+## Consumed by the next sim tick (false while a screen is up, so nothing queued before it opened survives it).
+func take_ability() -> bool:
+	var q := _ability_queued or TouchMode.ability_queued
+	_ability_queued = false
+	TouchMode.ability_queued = false
+	return q and not ability_blocked()
+
 func _physics_process(_delta: float) -> void:
 	var raw := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if TouchMode.move != Vector2.ZERO:   # on-screen joystick (scenes/ui/touch_controls.gd); keyboard / pad win when it is idle
@@ -42,4 +73,4 @@ func _physics_process(_delta: float) -> void:
 		# Rotate by camera yaw so "up" is away from the camera on screen.
 		var yaw := camera.global_rotation.y
 		world = raw.rotated(-yaw)
-	Sim.submit_input(player_id, InputCommand.make(world))
+	Sim.submit_input(player_id, InputCommand.make(world, take_ability()))

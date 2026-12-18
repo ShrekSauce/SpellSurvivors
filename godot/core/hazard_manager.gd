@@ -261,7 +261,7 @@ func _zone_hit(i: int, players: Dictionary) -> void:
 	for id in players:
 		var pl: PlayerState = players[id]
 		if _can_hurt(pl) and pl.pos.distance_squared_to(pos[i]) <= r * r:
-			enemies.hurt_player(pl, enemies.ranged(dmg[i] * ZONE_TICK, src_type[i]), src_type[i], pos[i])
+			enemies.hurt_player(pl, enemies.ranged(dmg[i] * ZONE_TICK, src_type[i]), src_type[i], pos[i], true)
 
 func _remove(i: int) -> void:
 	count -= 1

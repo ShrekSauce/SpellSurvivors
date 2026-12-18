@@ -26,6 +26,8 @@ const COL_ORBIT := Color("BA96FF")     # glow F6EEFF, dark 7654D8
 const COL_NOVA := Color("75DFFF")      # glow E5FFFF, dark 447ACE
 const COL_XP := Color("62FFD6")        # glow F2FFEF, dark 148E87 (xp + level up)
 const COL_DASH := Color("699FFF")      # glow D9EEFF, dark 3642A6
+const COL_BLINK := Color("8EA2FF")     # blink puffs: periwinkle with a cream flash
+const COL_DODGE := Color("D8C8FF")     # dodge puff: pale lilac
 const COL_ENEMY := Color("FF5235")     # hot FFA650, dark 892D39
 const COL_FIRE := Color("FF8A2A")      # fireball: blast, pool, embers
 const COL_SHOCK := Color("FFE95A")     # chain spark arcs
@@ -283,6 +285,9 @@ func _register() -> void:
 	_reg("level_up", 4, _b_levelup)
 	_reg("dash_burst", 6, _b_dash_burst)
 	_reg("dash_land", 6, _b_dash_land)
+	_reg("blink_out", 6, _b_blink_out)
+	_reg("blink_in", 6, _b_blink_in)
+	_reg("dodge_puff", 8, _b_dodge_puff)
 	_reg("enemy_orb_burst", 24, _b_orb_burst)
 	_reg("landing_slam", 2, _b_slam)
 	_reg("fire_blast", 10, _b_fire_blast)
@@ -615,6 +620,55 @@ func _b_dash_land() -> Slot:
 	_wedges(s, 6, 0.32, 0.6, 1.0, 0.0)
 	_sparks(s, 4, 0.22, 2.0, 4.5, 80.0, Vector3(0, 1, 0), 0.4, 5.0)
 	s.on_play = _dash_play
+	return s
+
+## A scalloped toon puff of soft blobs thrown outward (the death-poof look, tinted): shared by the blink and dodge cues.
+func _toon_puff(s: Slot, n: int, life: float, tint: Color, rad: float, vmin: float, vmax: float, up := 0.25) -> void:
+	var pm := _pm()
+	pm.color_ramp = _ramp([[0.0, Color(1, 1, 1, 1)], [0.8, Color(1, 1, 1, 0.9)], [1.0, Color(1, 1, 1, 0.0)]])
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = rad
+	pm.direction = Vector3(0, up, 0)
+	pm.spread = 110.0
+	pm.initial_velocity_min = vmin
+	pm.initial_velocity_max = vmax
+	pm.damping_min = 3.5
+	pm.damping_max = 4.5
+	pm.gravity = Vector3(0, 0.5, 0)
+	pm.scale_min = 0.7
+	pm.scale_max = 1.2
+	pm.scale_curve = _curve(BLOB)
+	pm.angle_min = 0.0
+	pm.angle_max = 360.0
+	_emit(s, n, life, _puff, _m_puff, pm, tint)
+	_fixed(s)
+
+## Blink, where the wizard vanished: a cream flash, a periwinkle puff and a ring that closes in on the spot.
+func _b_blink_out() -> Slot:
+	var s := _new_slot(0.5, 1.2, 0.5, COL_BLINK)
+	_flash(s, _m_flare, 0.18, 3.2, Color(1.0, 0.95, 0.85), Vector3(0, 0.5, 0))
+	_toon_puff(s, 10, 0.4, Color(0.8, 0.86, 1.4), 0.35, 1.4, 2.8)
+	_anim(s, _ring_mat({"thick": 0.1, "grow": 0.6}), 0.34, 0.0, Vector3(1, 1, 1), false, 0.05, Color(0.65, 0.72, 1.0) * 1.3)
+	_sparks(s, 8, 0.3, 2.0, 5.0, 100.0, Vector3(0, 1, 0), 0.4, 5.0, Vector3.ZERO, Color(1.0, 0.95, 0.85))
+	s.on_play = _dash_play
+	return s
+
+## Blink, where the wizard landed: a bigger ring pushed outward, a puff and a few sparks thrown up.
+func _b_blink_in() -> Slot:
+	var s := _new_slot(0.5, 1.4, 0.5, COL_BLINK)
+	_flash(s, _m_flare, 0.16, 3.0, Color(0.9, 0.95, 1.0), Vector3(0, 0.5, 0))
+	_toon_puff(s, 12, 0.45, Color(0.85, 0.9, 1.4), 0.45, 1.8, 3.6)
+	_anim(s, _ring_mat({"thick": 0.12, "grow": 0.95}), 0.4, 0.0, Vector3(1, 1, 1), false, 0.06, Color(0.75, 0.82, 1.0) * 1.3)
+	_sparks(s, 8, 0.32, 3.0, 6.5, 70.0, Vector3(0, 1, 0), 0.4, 5.0, Vector3(0, -6, 0), Color(1.0, 0.95, 0.85))
+	s.on_play = _dash_play
+	return s
+
+## Dodge: a small pale lilac puff and a thin ring at the wizard's feet (no text).
+func _b_dodge_puff() -> Slot:
+	var s := _new_slot(0.4, 0.9, 0.4, COL_DODGE)
+	_toon_puff(s, 6, 0.32, Color(0.86, 0.8, 1.15), 0.28, 1.0, 2.2)
+	_anim(s, _ring_mat({"thick": 0.07, "grow": 0.7}), 0.28, 0.0, Vector3(0.9, 1, 1), false, 0.04, Color(0.85, 0.8, 1.0) * 1.2)
+	_sparks(s, 4, 0.24, 2.0, 4.0, 80.0, Vector3(0, 1, 0), 0.3, 5.0, Vector3.ZERO, Color(1.0, 0.97, 1.0))
 	return s
 
 func _dash_play(s: Slot, radius: float, _p: Dictionary) -> void:

@@ -2,7 +2,8 @@ class_name SpellDef
 extends Resource
 ## Data for one spell. Per-level scaling is driven by the *_per_level fields.
 
-enum Kind { BOLT, ORBIT, NOVA, FIREBALL, CHAIN, THORN, BEAM, GLAIVE, WISP }
+## Kinds are stored by number in the .tres files: only ever append. WISP is retired (Traps took its slot, 2026-12-18) but stays so old files load.
+enum Kind { BOLT, ORBIT, NOVA, FIREBALL, CHAIN, THORN, BEAM, GLAIVE, WISP, TENTACLE, GARLIC, TRAIL, BLASTS, MEGABOMB, TRAPS, RICOCHET, TIMEBOMB }
 
 ## Every spell levels 1..MAX_LEVEL; two spells at max level are the ingredients of a fusion (phase 6).
 const MAX_LEVEL := 8
@@ -14,6 +15,8 @@ const MAX_LEVEL := 8
 @export var icon: Texture2D           # real art; falls back to icon_shape
 @export var icon_shape := "bolt"       # placeholder glyph, see IconView
 @export var max_level := 8
+## False = the spell is never offered (card pool, chests): the one-switch way to take a spell out of the game (Time Bomb is a "maybe").
+@export var enabled := true
 
 @export_group("Base stats (level 1)")
 @export var cooldown := 1.0
@@ -41,6 +44,14 @@ const MAX_LEVEL := 8
 ##   NOVA:     count = pulses per cast (extra pulses follow 0.35 s apart)
 ##   BEAM:     count = beams per cast, range = beam length, radius = beam half width, duration = beam time, damage = per tick (hit_cooldown = tick interval)
 ##   GLAIVE:   count = glaives per throw, range = outward distance, speed = flight speed, radius = blade radius, pierce unused (it hits everything on both legs)
+##   TENTACLE: count = tentacles per slap (+1 per level), range = reach, radius = arc half-angle in radians, status_power = knockback, cooldown = slap interval
+##   GARLIC:   a ward ring around you: radius = ring radius, hit_cooldown = tick interval, damage = per tick, status_power = push per tick, count = runes / cloves drawn
+##   TRAIL:    leaves a patch every `range` units you walk: radius = patch radius, duration = seconds it lasts (duration_per_level adds), hit_cooldown = tick interval, damage = per tick
+##   BLASTS:   count = marks per cast, range = how far it looks for foes, radius = blast radius, duration = fuse seconds, damage = blast, cooldown = interval
+##   MEGABOMB: one huge bomb at the biggest crowd: damage / radius = blast, speed = lob speed, range = how far it looks, cooldown = long
+##   TRAPS:    count = traps per drop, radius = burst radius, range = trigger radius, duration = seconds a trap lasts, pool_time = arming time, status_time = root on burst
+##   RICOCHET: pierce = bounces (it hops to the next foe each time), range = hop reach, speed / radius / duration like a bolt
+##   TIMEBOMB: sticks to a foe: duration = fuse seconds, radius / damage = the blast, count = bombs per cast, range = how far it looks
 ##   WISP:     count = wisps, range = how far a wisp sees, speed = wisp shot speed, radius = shot radius, duration = shot lifetime, cooldown = volley interval
 
 @export_group("Fusion / evolution")
@@ -58,6 +69,9 @@ const MAX_LEVEL := 8
 @export var fx_power := 1.0
 @export var fx_radius := 0.0
 @export var blurb := ""               # one-line card text for the fused / evolved form
+@export_group("Look (projectile spells)")
+@export var proj_size := 1.0          # multiplies the drawn size of this spell's projectiles (Ricochet draws a big ball)
+@export var proj_tail := 1.0          # ... and the length of their tail
 
 func is_fusion() -> bool:
 	return not fusion_parents.is_empty()
@@ -75,6 +89,7 @@ func tier() -> String:
 @export var cooldown_per_level := 0.92 # cooldown multiplied by this per level
 @export var radius_per_level := 0.0    # +fraction of base radius per level
 @export var count_every := 0           # +1 count every N levels (0 = never)
+@export var duration_per_level := 0.0  # +fraction of base duration per level (Trail patches last longer)
 @export var pierce_every := 0          # +1 pierce every N levels (0 = never)
 @export_group("Apex (max level bonus)")
 ## Extra on top of the per-level growth, only at max_level: the reward for finishing a spell.
@@ -87,6 +102,9 @@ func damage_at(level: int) -> float:
 
 func cooldown_at(level: int) -> float:
 	return cooldown * pow(cooldown_per_level, level - 1)
+
+func duration_at(level: int) -> float:
+	return duration * (1.0 + duration_per_level * (level - 1))
 
 func radius_at(level: int) -> float:
 	return radius * (1.0 + radius_per_level * (level - 1) + (apex_radius if level >= max_level else 0.0))
@@ -123,6 +141,22 @@ func describe_new() -> String:
 			return "Hurls a moon blade that flies out and curves home, cutting through everything for %d damage each way." % roundi(damage)
 		Kind.WISP:
 			return "Summons %d wisp that drifts around you and shoots the nearest foe for %d damage." % [count, roundi(damage)]
+		Kind.TENTACLE:
+			return "A tentacle rises beside you and slaps the nearest foe for %d, shoving the crowd back. Every level adds a tentacle." % roundi(damage)
+		Kind.GARLIC:
+			return "A ward of runes and floating cloves circles you, hurting everything inside for %d every %.1fs." % [roundi(damage), hit_cooldown]
+		Kind.TRAIL:
+			return "Walk and the ground behind you burns for %.0fs: %d damage every %.1fs to anything standing in it." % [duration, roundi(damage), hit_cooldown]
+		Kind.BLASTS:
+			return "Marks %d spots under foes. After %.1fs each explodes for %d in %.1fm." % [count, duration, roundi(damage), radius]
+		Kind.MEGABOMB:
+			return "Lobs one huge, slow bomb at the biggest crowd every %.0fs: %d damage in %.1fm." % [cooldown, roundi(damage), radius]
+		Kind.TRAPS:
+			return "Drops a rune trap on the ground. It arms, then bursts for %d and roots whoever steps on it." % roundi(damage)
+		Kind.RICOCHET:
+			return "Throws a shot that bounces from foe to foe %d times, %d damage a hit." % [pierce, roundi(damage)]
+		Kind.TIMEBOMB:
+			return "Sticks a bomb to a foe. After %.1fs it blows up for %d in %.1fm." % [duration, roundi(damage), radius]
 		_:
 			return "A burst every %.1fs: %d damage within %.0fm, chilling foes for %.0fs." % [
 				cooldown, roundi(damage), radius, status_time]
@@ -138,7 +172,7 @@ func describe_upgrade(from: int, p_to := -1) -> String:
 	var dmg1 := "%d" % roundi(damage_at(to))
 	if dmg0 != dmg1:
 		parts.append("Damage %s -> %s" % [dmg0, dmg1])
-	if kind != Kind.ORBIT:
+	if kind != Kind.ORBIT and kind != Kind.GARLIC and kind != Kind.TRAIL:
 		var cd0 := "%.1fs" % cooldown_at(from)
 		var cd1 := "%.1fs" % cooldown_at(to)
 		if cd0 != cd1:
@@ -156,9 +190,16 @@ func describe_upgrade(from: int, p_to := -1) -> String:
 			Kind.NOVA: unit = "pulse"
 		parts.append("+%d %s" % [count_at(to) - count_at(from), unit])
 	if pierce_at(to) > pierce_at(from):
-		parts.append("+%d pierce" % (pierce_at(to) - pierce_at(from)))
+		parts.append("+%d %s" % [pierce_at(to) - pierce_at(from), "bounce" if kind == Kind.RICOCHET else "pierce"])
+	if kind == Kind.TRAIL and duration_at(to) - duration_at(from) > 0.04:
+		parts.append("Lasts %.1fs -> %.1fs" % [duration_at(from), duration_at(to)])
 	# (Fireball's burn scales with its damage, and thorn width is minor: both left off so a 4-level card still fits.)
-	if kind != Kind.BOLT and kind != Kind.CHAIN and kind != Kind.THORN and radius_at(to) - radius_at(from) > 0.01:
+	if kind == Kind.TENTACLE:   # radius is the arc half-angle in radians: show the full arc in degrees
+		var a0 := roundi(rad_to_deg(radius_at(from) * 2.0))
+		var a1 := roundi(rad_to_deg(radius_at(to) * 2.0))
+		if a0 != a1:
+			parts.append("Arc %d\u00b0 -> %d\u00b0" % [a0, a1])
+	elif kind != Kind.BOLT and kind != Kind.CHAIN and kind != Kind.THORN and kind != Kind.RICOCHET and radius_at(to) - radius_at(from) > 0.01:
 		var r0 := "%.1f" % radius_at(from)
 		var r1 := "%.1f" % radius_at(to)
 		if r0 != r1:

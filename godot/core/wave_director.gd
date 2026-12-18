@@ -26,6 +26,13 @@ const MODS_AFTER := 720.0      # elites roll a second modifier after 12:00
 const TOTEM_SPREAD := 4.5      # totems stand this far from the ambush pack
 
 var enabled := true
+## Endless mode (Sim._enter_endless): minutes past the final boss scale the waves (WaveConfig.endless_*), the boss comes back every
+## so often, stronger each time, and a ring or a swarm line breaks in now and then. -1 = not endless.
+var endless_t0 := -1.0
+var endless_boss_n := 0
+var _endless_boss_at := 0.0
+var _endless_event_at := 0.0
+var _endless_event_n := 0
 ## True once the run is past its target time with the boss alive (set by Sim via begin_final_pressure).
 var final_pressure := false
 var shades := 0
@@ -72,15 +79,21 @@ func tick(dt: float, players: Dictionary) -> void:
 		return
 	elapsed += dt
 	if not legacy:
-		_enemies.contact_damage_mult = 1.0 + _cfg.damage_growth_per_min * elapsed / 60.0
-		_enemies.speed_mult = _cfg.speed_mult(elapsed) * (1.0 + curse * 0.5)
+		var em := endless_min()
+		_enemies.contact_damage_mult = (1.0 + _cfg.damage_growth_per_min * elapsed / 60.0) * (1.0 + _cfg.endless_damage_per_min * em)
+		var base_sp := _cfg.speed_mult(elapsed) * (1.0 + curse * 0.5)
+		_enemies.speed_mult = base_sp if em <= 0.0 else maxf(base_sp, minf(base_sp * (1.0 + _cfg.endless_speed_per_min * em), _cfg.endless_speed_cap))
 	_enqueue_rows()
 	_fire_pending(players)
 	if final_pressure:
 		_tick_shades(dt, players)
 	_tick_encircle_warning(dt, players)
+	if endless_t0 >= 0.0:
+		_tick_endless(players)
 	var row := _table.row_at(elapsed)
 	var interval := maxf(row.interval, 0.05)
+	if endless_t0 >= 0.0:
+		interval /= 1.0 + 0.5 * _cfg.endless_spawn_per_min * endless_min()
 	if coop_n > 1:
 		interval /= _count_ratio()
 	_spawn_timer += dt
@@ -95,6 +108,8 @@ func tick(dt: float, players: Dictionary) -> void:
 func _interval_tick(row: WaveRow, players: Dictionary) -> void:
 	var room := _cfg.max_alive - _enemies.count
 	var quota := roundi(_table.minimum_at(elapsed) * (1.0 + curse) * _count_ratio())
+	if endless_t0 >= 0.0:
+		quota = maxi(quota, mini(roundi(quota * (1.0 + _cfg.endless_spawn_per_min * endless_min())), _cfg.endless_quota_cap))
 	var n_alive := _enemies.count
 	if room > 0:
 		if n_alive < quota:
@@ -112,6 +127,8 @@ func _interval_tick(row: WaveRow, players: Dictionary) -> void:
 			for t in _unlocked(row):
 				if room <= 0:
 					break
+				if not _cfg.enemy_types[t].trickle:
+					continue   # the big specials (centipede, broodmother) only arrive through the weighted fill
 				var n := mini(mini(_group_size(row), room), _cfg.enemy_types[t].group_limit)
 				if _spawn_in_ring(t, 0, players, n):
 					room -= n
@@ -466,7 +483,7 @@ func spawn_burst(n: int, center: Vector2, r_min: float, r_max: float) -> void:
 
 ## kind: 0 normal, 1 elite, 2 boss (picks the co-op HP row). Solo (coop_n 1) multiplies by exactly 1.0.
 func _hp_mult(kind := 0) -> float:
-	var base := (1.0 + _cfg.hp_growth_per_min * elapsed / 60.0) * (1.0 + curse)
+	var base := (1.0 + _cfg.hp_growth_per_min * elapsed / 60.0) * (1.0 + curse) * (1.0 + _cfg.endless_hp_per_min * endless_min())
 	if coop_n <= 1:
 		return base
 	match kind:
@@ -476,6 +493,10 @@ func _hp_mult(kind := 0) -> float:
 			return base * CoopScaling.elite_hp(coop_n)
 	# Ordinary enemies: when the quota is capped, the count we could not add comes back as HP.
 	return base * CoopScaling.hp(coop_n) * CoopScaling.spawn(coop_n) / _count_ratio()
+
+## The HP multiplier a spawn of `kind` gets right now (minute growth, curse, co-op row); map events use it for the treasure goblin.
+func scaled_hp(kind := 0) -> float:
+	return _hp_mult(kind)
 
 ## Quota / spawn-rate factor for the current minute (1.0 solo; less than the table value near the enemy cap).
 func _count_ratio() -> float:
@@ -507,23 +528,23 @@ func _ring_point(target: PlayerState) -> Vector2:
 
 ## Boss: on the map's fixed arena (MapDef.boss_arena, big maps) - it then walks toward the players like any enemy - else on
 ## the usual ring around a player.
-func _spawn_boss(type_id: int, players: Dictionary) -> bool:
+func _spawn_boss(type_id: int, players: Dictionary, hp_extra := 1.0) -> bool:
 	if map == null or map.def.boss_arena.z <= 0.0:
-		return _spawn_in_ring(type_id, 2, players)
+		return _spawn_in_ring(type_id, 2, players, 1, hp_extra)
 	var target := _random_alive(players)
 	if target == null:
 		return false
 	var a := map.def.boss_arena
-	_spawn_group(type_id, 2, Vector2(a.x, a.y), target.pos, 1, _hp_mult(2) * _cfg.boss_hp_mult)
+	_spawn_group(type_id, 2, Vector2(a.x, a.y), target.pos, 1, _hp_mult(2) * _cfg.boss_hp_mult * hp_extra)
 	return true
 
 ## Spawns a group of `group` enemies at a ring point around a random living player.
 ## kind: 0 normal, 1 elite, 2 boss.
-func _spawn_in_ring(type_id: int, kind: int, players: Dictionary, group := 1) -> bool:
+func _spawn_in_ring(type_id: int, kind: int, players: Dictionary, group := 1, hp_extra := 1.0) -> bool:
 	var target := _random_alive(players)
 	if target == null:
 		return false
-	var hp_mult := _hp_mult(kind) * (_cfg.boss_hp_mult if kind == 2 else 1.0)
+	var hp_mult := _hp_mult(kind) * (_cfg.boss_hp_mult if kind == 2 else 1.0) * hp_extra
 	var p := _ring_point(target)
 	if p == Vector2.INF:
 		return false
@@ -587,3 +608,63 @@ func _tick_shades(dt: float, players: Dictionary) -> void:
 	_enemies.spawn(tid, p, 0, 1.0, false, (target.pos - p).angle())
 	shades += 1
 	shade_spawned.emit(p)
+
+# ---- endless mode -----------------------------------------------------------------------------------------------
+
+## Minutes since the endless part began (0 outside endless).
+func endless_min() -> float:
+	return maxf(elapsed - endless_t0, 0.0) / 60.0 if endless_t0 >= 0.0 else 0.0
+
+## The final boss is dead and the run goes on: the waves start to escalate, the Shades stand down, and the boss will return.
+func begin_endless() -> void:
+	endless_t0 = elapsed
+	final_pressure = false
+	shades = 0
+	endless_boss_n = 0
+	_endless_boss_at = elapsed + _cfg.endless_boss_first
+	_endless_event_at = elapsed + _cfg.endless_event_every * 0.5
+	_endless_event_n = 0
+
+## Dev (--endless=N): pretend N minutes of endless have gone by (the boss clock and the event clock catch up too).
+func dev_jump_endless(secs: float) -> void:
+	elapsed += secs
+	endless_boss_n = maxi(0, int((secs - _cfg.endless_boss_first) / _cfg.endless_boss_every) + 1)
+	_endless_boss_at = elapsed + 12.0
+	_endless_event_at = elapsed + 8.0
+	_pending.clear()
+
+func final_boss_name() -> String:
+	for r in _table.rows:
+		if r.boss != null and r.boss.final_boss:
+			return r.boss.display_name
+	return ""
+
+func _endless_boss_id() -> int:
+	if boss_override != null:
+		return _ids.get(boss_override, -1)
+	for r in _table.rows:
+		if r.boss != null and r.boss.final_boss:
+			return _ids.get(r.boss, -1)
+	return -1
+
+func _tick_endless(players: Dictionary) -> void:
+	if not _enemies.boss_info.is_empty():
+		_endless_boss_at = maxf(_endless_boss_at, elapsed + 45.0)   # a breather after it falls
+	elif elapsed >= _endless_boss_at:
+		var bid := _endless_boss_id()
+		if bid >= 0 and _spawn_boss(bid, players, 1.0 + _cfg.endless_boss_hp_step * (endless_boss_n + 1)):
+			endless_boss_n += 1
+			_endless_boss_at = elapsed + _cfg.endless_boss_every
+			event_fired.emit(EV_BOSS)
+	if elapsed >= _endless_event_at and not hold_events and _enemies.boss_info.is_empty() and encircle_warn_left <= 0.0:
+		_endless_event_at = elapsed + _cfg.endless_event_every
+		_endless_event_n += 1
+		var em := endless_min()
+		if _endless_event_n % 2 == 1:
+			_ring_count = mini(40, _cfg.encircle_default_count + roundi(2.0 * em))
+			_start_encircle_warning()
+		else:
+			var row := WaveRow.new()
+			row.event_count = mini(60, _cfg.swarm_default_count + roundi(4.0 * em))
+			row.event_type = _cfg.enemy_types[1]
+			_pending.append({"at": elapsed, "kind": WaveRow.Event.SWARM_LINE, "row": row})

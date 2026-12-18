@@ -27,8 +27,15 @@ const PAN_MAX := 0.5              # "light" stereo pan
 const SILENT_DB := -80.0
 const MAP_TRACKS := {"park": "run_park", "graveyard": "run_graveyard", "park_big": "run_park", "graveyard_big": "run_graveyard"}
 const MUSIC_DB := {"menu_uku": 1.5, "run_park": 0.0, "run_graveyard": 0.0, "boss": -3.0}
+const SAMPLE_ALIAS := {"ui_emote": "ui_click",
+	# 2026-12-18 spells: no new samples, layers of the existing foley (pitched per call, see _on_fx_event)
+	"cast_ricochet": "cast_bolt", "cast_trail": "hit_orbit", "hit_ricochet": "hit_glaive",
+	"cast_tentacle": "cast_thorn", "fx_thud": "hit_orbit", "cast_garlic": "cast_orbit", "cast_blasts": "hit_bolt", "fx_boom": "hit_fireball",
+	"cast_megabomb": "cast_fireball", "cast_traps": "hit_thorn", "cast_timebomb": "hit_orbit",
+	"blink": "cast_orbit", "blink_pop": "hit_wisp"}   # sound ids that play another id's sample files
 ## SpellDef.Kind (in enum order) -> sound tag: cast_<tag> / hit_<tag>
-const KIND_TAGS := ["bolt", "orbit", "nova", "fireball", "chain", "thorn", "beam", "glaive", "wisp"]
+const KIND_TAGS := ["bolt", "orbit", "nova", "fireball", "chain", "thorn", "beam", "glaive", "wisp",
+	"tentacle", "garlic", "trail", "blasts", "megabomb", "traps", "ricochet", "timebomb"]
 
 var enabled := true            # false: nothing is played (bookkeeping continues)
 var clock_override_ms := -1    # tests: fake clock for the limiter
@@ -192,6 +199,7 @@ func _define() -> void:
 	_d("ui_close", 0.0, 2, 60, N, "UI", 0.02, 0.5)
 	_d("ui_toggle", 0.0, 2, 50, N, "UI", 0.02, 0.5)
 	_d("ui_select_wizard", 0.0, 2, 80, N, "UI", 0.02, 0.5)
+	_d("ui_emote", -8.0, 1, 150, L, "UI", 0.06, 1.0)   # emote bubble pop: the click sample, quiet, one voice, 150 ms apart
 	_d("ui_unlock", 0.0, 1, 300, H, "UI", 0.0, 0.0)
 	_d("lobby_join", 0.0, 2, 150, N, "UI", 0.0, 0.0)
 	_d("lobby_leave", 0.0, 2, 150, N, "UI", 0.0, 0.0)
@@ -223,6 +231,23 @@ func _define() -> void:
 	_d("cast_wisp", 0.0, 2, 120, L)
 	_d("hit_wisp", -2.0, 2, 120, L)
 	_d("cast_evo", 0.0, 1, 400, L, "SFX", 0.03, 0.5)
+	# 2026-12-18 spells. Ricochet is a bolt that clinks like the glaive; the rest are layers of existing samples played from
+	# fx events (_on_fx_event): slaps, one ward hum, one chime per mark volley, booms, trap clicks. Few voices, long gaps.
+	_d("cast_ricochet", 0.0, 2, 120, L, "SFX", 0.07)
+	_d("hit_ricochet", -1.0, 2, 90, L, "SFX", 0.08)
+	_d("cast_trail", -12.0, 1, 400, L, "SFX", 0.04)   # defined for the tag table; Trail plays nothing (it would be constant footsteps)
+	_d("cast_tentacle", -1.0, 2, 110, L, "SFX", 0.06)
+	_d("fx_thud", -1.0, 2, 110, L, "SFX", 0.06)
+	_d("cast_garlic", -9.0, 1, 650, L, "SFX", 0.04)
+	_d("cast_blasts", -6.0, 1, 250, L, "SFX", 0.03)
+	_d("fx_boom", -2.0, 2, 140, L, "SFX", 0.06)
+	_d("cast_megabomb", -2.0, 1, 300, L, "SFX", 0.03)
+	_d("cast_traps", -7.0, 2, 200, L, "SFX", 0.05)
+	_d("cast_timebomb", -5.0, 2, 150, L, "SFX", 0.05)
+	# Blink Pearl (2026-12-18): a short soft airy swish where you left plus a small bubbly pop where you land. Existing samples
+	# (orbit hum, wisp pop), quiet, one voice each, 250 ms apart. Dash and Dodge are silent.
+	_d("blink", -9.0, 1, 250, L, "SFX", 0.04)
+	_d("blink_pop", -11.0, 1, 250, L, "SFX", 0.04)
 	# --- combat: a soft bed, not a sound per hit
 	_d("enemy_hit", 0.0, 1, 170, L, "SFX", 0.1, 2.0)
 	_d("enemy_die", 0.0, 2, 130, L, "SFX", 0.12, 2.0)
@@ -260,13 +285,14 @@ func _define() -> void:
 func _load_streams() -> void:
 	for id in _defs:
 		var list: Array = []
-		var p: String = SFX_DIR + str(id) + ".ogg"
+		var base := str(SAMPLE_ALIAS.get(id, id))   # a few ids reuse another id's sample files
+		var p: String = SFX_DIR + base + ".ogg"
 		if ResourceLoader.exists(p):
 			list.append(load(p))
 		else:
 			var k := 1
-			while ResourceLoader.exists(SFX_DIR + "%s_%d.ogg" % [id, k]):
-				list.append(load(SFX_DIR + "%s_%d.ogg" % [id, k]))
+			while ResourceLoader.exists(SFX_DIR + "%s_%d.ogg" % [base, k]):
+				list.append(load(SFX_DIR + "%s_%d.ogg" % [base, k]))
 				k += 1
 		if list.is_empty():
 			push_warning("Audio: no stream for sound '%s'" % id)
@@ -452,6 +478,7 @@ func spell_sound(prefix: String, spell_id: String, pos: Vector2) -> void:
 # ---------------------------------------------------------------------------------------- event hooks
 
 func _connect_sim() -> void:
+	Sim.fx_event.connect(_on_fx_event)
 	Sim.bolt_cast.connect(func(p, _d, s, _l): spell_sound("cast_", s, p))
 	Sim.thorn_cast.connect(func(p, _d, s, _l): spell_sound("cast_", s, p))
 	Sim.fireball_cast.connect(func(p, _d, s, _l): spell_sound("cast_", s, p))
@@ -459,6 +486,7 @@ func _connect_sim() -> void:
 	Sim.beam_cast.connect(func(p, _d, _len, _w, _du, s, _l): spell_sound("cast_", s, p))
 	Sim.nova_cast.connect(func(p, _r, s, _l): spell_sound("cast_", s, p))
 	Sim.echo_cast.connect(func(p): play("cast_orbit", p))
+	Sim.player_blink.connect(_on_player_blink)   # also fires on a co-op client (host event)
 	Sim.projectile_hit.connect(func(p, s, _l): spell_sound("hit_", s, p))
 	Sim.orbit_hit.connect(func(p, s, _l): spell_sound("hit_", s, p))
 	Sim.glaive_hit.connect(func(p, s, _l): spell_sound("hit_", s, p))
@@ -496,8 +524,55 @@ func _connect_sim() -> void:
 	Sim.objective_succeeded.connect(func(_k, _p): play("obj_win"))
 	Sim.objective_failed.connect(func(_k, _p, _r): play("obj_fail"))
 	Sim.final_pressure_started.connect(func(): play("boss_warn"))
+	Sim.objective_beat.connect(_on_objective_beat)   # the new objectives (seal, brazier, orb, shard) reuse existing cues, pitched
+	# Map events reuse existing cues (no new sample): a rush opens with the coin shower; the goblin kill gets the chest fanfare,
+	# its escape the objective-failed cue; its portal a low phase hit. The goblin appearing is covered by the elite-spawn scan.
+	Sim.map_event_started.connect(func(k, _p, _d): if k == MapEventManager.Kind.GOLD_RUSH: play("coin_shower"))
+	Sim.map_event_ended.connect(func(k, p, o): if k == MapEventManager.Kind.TREASURE_GOBLIN: play("obj_win" if o == MapEventManager.Outcome.KILLED else "obj_fail", p))
+	Sim.enemy_burst.connect(func(p, k, _s): if k == EnemyManager.BURST_PORTAL: play("boss_phase", p, 0.8))
 	Sim.run_ended.connect(_on_run_ended)
 	Sim.run_restarted.connect(_on_run_restarted)
+
+## Blink Pearl: a soft swish at the start point and a small pop at the landing; other wizards' blinks are 6 dB quieter.
+func _on_player_blink(pid: int, from: Vector2, to: Vector2) -> void:
+	var db := 0.0 if pid == Sim.local_player_id else -6.0
+	play("blink", from, 1.5, db)
+	play("blink_pop", to, 1.3, db)
+
+## Sounds of the 2026-12-18 base spells (their events come through Sim.fx_event, on a client too). Other fx names are silent.
+func _on_fx_event(fx: String, pos: Vector2, _dir: Vector2, _size: float, time: float, _spell: String, _level: int) -> void:
+	match fx:
+		"tentacle":   # the slap lands `time` seconds after the tentacle rises
+			get_tree().create_timer(maxf(time, 0.01)).timeout.connect(func():
+				play("cast_tentacle", pos, 0.7)
+				play("fx_thud", pos, 0.6))
+		"garlic_tick": play("cast_garlic", pos, 0.85)
+		"mark": play("cast_blasts", pos, 1.5)
+		"mark_pop": play("fx_boom", pos, 1.1)
+		"bomb_throw": play("cast_megabomb", pos, 0.6)
+		"bomb_blast":
+			play("bomb", pos, 0.85)
+			play("fx_boom", pos, 0.6)
+		"trap_set": play("cast_traps", pos, 1.5)
+		"trap_burst":
+			play("cast_traps", pos, 0.8)
+			play("cast_timebomb", pos, 0.6)
+		"timebomb_stick": play("cast_timebomb", pos, 1.7)
+		"timebomb_pop":
+			play("fx_boom", pos, 0.9)
+			play("bomb", pos, 1.25, -6.0)
+
+## Beats of the 2026-12-18 objectives. No new samples: pitched copies of the shrine, pick-up and phase cues.
+func _on_objective_beat(pos: Vector2, what: String, idx: int) -> void:
+	match what:
+		"seal": play("shrine", pos)
+		"lit": play("spell_gained", pos, 0.9 + 0.12 * idx)   # each brazier a step higher than the last
+		"flash": play("pickup_soft", pos, 1.0 + 0.18 * idx)    # the sequence shown at the start and after a reset
+		"reset": play("boss_phase", pos, 0.7)
+		"pickup": play("spell_gained", pos, 1.3)
+		"drop": play("haz_boss", pos, 0.8)
+		"shard": play("spell_gained", pos, 1.1 + 0.05 * idx)
+		"deliver": play("obj_win", pos)
 
 func _late_connect() -> void:
 	get_tree().node_added.connect(_on_node_added)

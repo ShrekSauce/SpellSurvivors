@@ -11,6 +11,42 @@
 		"target": 1.0,
 		"tris": 428.0
 	},
+	"brood_mite": {
+		"crown_y": 0.59,
+		"forward": "-Z",
+		"height": 0.51,
+		"size": [
+			0.441,
+			0.51,
+			0.456
+		],
+		"target": 0.5,
+		"tris": 184
+	},
+	"brood_spawn": {
+		"crown_y": 0.845,
+		"forward": "-Z",
+		"height": 0.765,
+		"size": [
+			1.24,
+			0.765,
+			0.702
+		],
+		"target": 0.9,
+		"tris": 272
+	},
+	"broodmother": {
+		"crown_y": 1.319,
+		"forward": "-Z",
+		"height": 1.239,
+		"size": [
+			1.764,
+			1.239,
+			1.772
+		],
+		"target": 1.5,
+		"tris": 376
+	},
 	"brute": {
 		"crown_y": 1.63,
 		"forward": "-Z",
@@ -70,6 +106,42 @@
 		],
 		"target": 1.0,
 		"tris": 320.0
+	},
+	"centipede_body": {
+		"crown_y": 0.675,
+		"forward": "-Z",
+		"height": 0.595,
+		"size": [
+			1.435,
+			0.589,
+			0.924
+		],
+		"target": 0.5,
+		"tris": 160
+	},
+	"centipede_head": {
+		"crown_y": 0.88,
+		"forward": "-Z",
+		"height": 0.8,
+		"size": [
+			1.518,
+			0.8,
+			1.362
+		],
+		"target": 0.7,
+		"tris": 208
+	},
+	"centipede_tail": {
+		"crown_y": 0.632,
+		"forward": "-Z",
+		"height": 0.552,
+		"size": [
+			1.227,
+			0.545,
+			1.419
+		],
+		"target": 0.45,
+		"tris": 192
 	},
 	"charger": {
 		"crown_y": 0.836,
@@ -164,7 +236,7 @@
 			"Scarf",
 			"Seed"
 		],
-		"tris": 996,
+		"tris": 996.0,
 		"wizard": "clover"
 	},
 	"skin_clover_mushroom_cap": {
@@ -176,7 +248,7 @@
 			"Scarf",
 			"Seed"
 		],
-		"tris": 1000,
+		"tris": 1000.0,
 		"wizard": "clover"
 	},
 	"skin_clover_scarecrow": {
@@ -188,7 +260,7 @@
 			"Scarf",
 			"Seed"
 		],
-		"tris": 778,
+		"tris": 778.0,
 		"wizard": "clover"
 	},
 	"skin_dusk_eclipse": {
@@ -202,7 +274,7 @@
 			"HandR",
 			"Gem"
 		],
-		"tris": 936,
+		"tris": 936.0,
 		"wizard": "dusk"
 	},
 	"skin_dusk_night_owl": {
@@ -216,7 +288,7 @@
 			"HandR",
 			"Gem"
 		],
-		"tris": 880,
+		"tris": 880.0,
 		"wizard": "dusk"
 	},
 	"skin_dusk_sleepwalker": {
@@ -230,7 +302,7 @@
 			"HandR",
 			"Gem"
 		],
-		"tris": 880,
+		"tris": 880.0,
 		"wizard": "dusk"
 	},
 	"skin_kiln_birthday_candle": {
@@ -243,7 +315,7 @@
 			"ArmL",
 			"ArmR"
 		],
-		"tris": 638,
+		"tris": 638.0,
 		"wizard": "kiln"
 	},
 	"skin_kiln_blacksmith": {
@@ -256,7 +328,7 @@
 			"ArmL",
 			"ArmR"
 		],
-		"tris": 610,
+		"tris": 610.0,
 		"wizard": "kiln"
 	},
 	"skin_kiln_volcano_heart": {
@@ -269,7 +341,7 @@
 			"ArmL",
 			"ArmR"
 		],
-		"tris": 1130,
+		"tris": 1130.0,
 		"wizard": "kiln"
 	},
 	"skin_orbit_clockmaker": {
@@ -283,7 +355,7 @@
 			"Staff",
 			"Watch"
 		],
-		"tris": 1484,
+		"tris": 1484.0,
 		"wizard": "orbit"
 	},
 	"skin_orbit_librarian": {
@@ -296,7 +368,7 @@
 			"Hat",
 			"Staff"
 		],
-		"tris": 720,
+		"tris": 720.0,
 		"wizard": "orbit"
 	},
 	"skin_orbit_stargazer": {
@@ -309,7 +381,7 @@
 			"Hat",
 			"Staff"
 		],
-		"tris": 1048,
+		"tris": 1048.0,
 		"wizard": "orbit"
 	},
 	"skin_rime_glacier_king": {
@@ -321,7 +393,7 @@
 			"Spikes",
 			"Crystal"
 		],
-		"tris": 438,
+		"tris": 438.0,
 		"wizard": "rime"
 	},
 	"skin_rime_hot_cocoa": {
@@ -333,7 +405,7 @@
 			"Spikes",
 			"Crystal"
 		],
-		"tris": 618,
+		"tris": 618.0,
 		"wizard": "rime"
 	},
 	"skin_rime_snowed_in": {
@@ -346,7 +418,7 @@
 			"Crystal",
 			"Scarf"
 		],
-		"tris": 860,
+		"tris": 860.0,
 		"wizard": "rime"
 	},
 	"skin_volt_courier": {
@@ -361,7 +433,7 @@
 			"WingL",
 			"WingR"
 		],
-		"tris": 666,
+		"tris": 666.0,
 		"wizard": "volt"
 	},
 	"skin_volt_thundercloud": {
@@ -376,7 +448,7 @@
 			"WingL",
 			"WingR"
 		],
-		"tris": 1246,
+		"tris": 1246.0,
 		"wizard": "volt"
 	},
 	"skin_volt_tin_rod": {
@@ -391,7 +463,7 @@
 			"WingL",
 			"WingR"
 		],
-		"tris": 768,
+		"tris": 768.0,
 		"wizard": "volt"
 	},
 	"spitter": {
@@ -441,6 +513,18 @@
 		],
 		"target": 1.7,
 		"tris": 292.0
+	},
+	"treasure_goblin": {
+		"crown_y": 1.232,
+		"forward": "-Z",
+		"height": 1.152,
+		"size": [
+			0.9,
+			1.152,
+			1.093
+		],
+		"target": 1.0,
+		"tris": 542
 	},
 	"warden": {
 		"crown_y": 2.06,

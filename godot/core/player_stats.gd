@@ -10,6 +10,17 @@ var killed_by_type := -1      # enemy type id that landed the killing blow, -1 =
 var died_at := -1.0           # run time (s) of death, -1 = alive
 var fusions := 0              # spells this player fused this run (meta unlock: Volt)
 var evolved: Array = []       # base spell ids this player evolved this run (meta unlock: Dusk)
+## Wardrobe achievement counters (content/skin_defs.gd reads them from to_dict() when the run ends).
+var echoes := 0               # Arcane Echo triggers
+var quickstep_t := 0.0        # seconds of Quickstep active
+var chain_best := 0           # most enemies struck by one Chain Spark cast
+var glaive_best := 0          # most enemies hit by one Moon Glaive throw
+var healed := 0.0             # health actually healed (regen, food)
+var max_burning := 0          # most of this player's burning enemies at one moment (sampled once a second)
+var max_chilled := 0          # most chilled enemies at one moment (sampled once a second)
+var fire_pick_t := -1.0       # run second a fire-family spell (not the plain Fireball) was first held, -1 = never
+var min_hp_frac := 1.0        # lowest health fraction reached
+var boss_hits := 0            # times hurt while a boss was alive
 
 ## Rolling DPS (the in-run stats overlay): per source, WINDOW one-second buckets in a ring. Sim.roll_stats() advances
 ## `_sec` once a second and clears the bucket it enters, so adding a hit is two dictionary reads and one array add.
@@ -73,4 +84,7 @@ func damage_dealt() -> float:
 func to_dict() -> Dictionary:
 	return {"kills": kills, "damage_dealt": damage_dealt(), "damage_taken": damage_taken,
 		"damage_by_spell": damage_by_spell.duplicate(), "killed_by_type": killed_by_type,
-		"died_at": died_at, "fusions": fusions, "evolved": evolved.duplicate()}
+		"died_at": died_at, "fusions": fusions, "evolved": evolved.duplicate(),
+		"echoes": echoes, "quickstep_t": quickstep_t, "chain_best": chain_best, "glaive_best": glaive_best, "healed": healed,
+		"max_burning": max_burning, "max_chilled": max_chilled, "fire_pick_t": fire_pick_t, "min_hp_frac": min_hp_frac,
+		"boss_hits": boss_hits}

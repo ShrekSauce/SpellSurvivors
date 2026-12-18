@@ -53,6 +53,17 @@ const SUN_WHEEL_RATE := 0.45     # the Sun Wheel breathes once per 2 pi / (rate 
 const SHATTER_BURST := 0.5       # a Shatter Shot burst deals this share of the bolt's damage
 const CONDUIT_SOURCES := 8      # at most this many rooted foes conduct per cast
 const BUSH_TICK := 0.4           # a Seed Shot bush roots and hurts this often
+const SLAP_DELAY := 0.22         # seconds from a tentacle rising to its slap landing (the VFX animates to this)
+const SLAP_STAGGER := 0.07       # extra delay per tentacle, so a cluster slaps one after another
+const SLAP_MAX_ARC := 1.35       # radians: widest half-angle of a slap
+const TRAIL_MAX := 90            # live trail patches per spell (a safety cap; duration normally ends them first)
+const MARK_STAGGER := 0.12       # Delayed Blasts: each further mark pops this much later
+const BOMB_MIN_FLIGHT := 0.9
+const BOMB_MAX_FLIGHT := 1.7
+const TRAP_CAP := 10             # traps lying around per wizard (the oldest goes first)
+const TRAP_REARM_GAP := 1.3      # no new trap within this of one of your own (so standing still does not stack them)
+const TRAP_CHAIN_GAP := 0.14     # Rune Minefield: seconds between neighbouring bursts
+const TIME_BOMB_CAP := 14
 
 ## A fireball in flight (read by SpellRenderer: it lerps from -> to over `flight`, arcing up).
 class Lob extends RefCounted:
@@ -151,6 +162,43 @@ class Glaive extends RefCounted:
 	var pop_dmg := 0.0
 	var blast_r := 0.0     # Detonate augment: a small blast where it turns
 	var blast_dmg := 0.0
+	var seen := {}         # uids this throw has hit (both legs; Wardrobe achievement "hit 30 with one throw")
+	var logged := 0        # hit_log entries already copied into `seen`
+	var extra := 0         # enemies hit by the turn-around blasts
+
+## A rune trap: arms after `arm` seconds, then bursts when a foe steps within `trig`.
+class Trap extends RefCounted:
+	var pos := Vector2.ZERO
+	var left := 20.0
+	var arm := 0.6
+	var radius := 1.5       # burst radius
+	var trig := 0.9         # trigger radius
+	var dmg := 1.0
+	var root := 0.8
+	var burn_time := 0.0    # Cinder Mines: the burst also burns
+	var burn_dps := 0.0
+	var pool_time := 0.0
+	var go := -1.0          # >= 0: bursts when this runs out (set off by a neighbouring Rune Minefield trap)
+	var owner := 0
+	var def: SpellDef
+	var level := 1
+	var chain := 0.0        # Rune Minefield: a burst sets off every trap within this distance
+
+## A bomb stuck to a foe (follows it while it lives).
+class TimeBomb extends RefCounted:
+	var uid := -1
+	var pos := Vector2.ZERO
+	var left := 2.0
+	var radius := 2.0
+	var dmg := 1.0
+	var owner := 0
+	var def: SpellDef
+	var level := 1
+
+## Something that happens `t` seconds from now (Tentacle Slap hits, Delayed Blast pops, Mega Bomb landings).
+class Later extends RefCounted:
+	var t := 0.0
+	var fn: Callable
 
 class NovaPulse extends RefCounted:
 	var sp: SpellInstance
@@ -166,6 +214,12 @@ var glaives: Array[Glaive] = []
 var shocks: Array[Shock] = []
 var _pulses: Array[NovaPulse] = []
 
+## Rune traps lying on the ground (Traps and its fused / evolved forms) and time bombs stuck to foes. Host sim only:
+## clients draw both from fx_event ("trap_set" / "trap_burst" / "trap_gone", "timebomb_stick" / "timebomb_pop").
+var traps: Array[Trap] = []
+var time_bombs: Array[TimeBomb] = []
+var _later_q: Array[Later] = []
+
 var _enemies: EnemyManager
 var _projectiles: ProjectileManager
 var _players: Dictionary = {}   # last players passed to tick (projectile events look their owner up here)
@@ -175,6 +229,7 @@ func _init(enemies: EnemyManager, projectiles: ProjectileManager) -> void:
 	_projectiles = projectiles
 	_projectiles.shattered.connect(_on_shattered)
 	_projectiles.seeded.connect(_on_seeded)
+	_projectiles.bounced.connect(_on_bounced)
 
 ## Spells per cast / shards / jumps / spikes for this player: the spell's own growth plus the Projectiles tome.
 ## One place, so every kind reads the tome the same way.
@@ -240,6 +295,10 @@ func tick(dt: float, now: int, players: Dictionary) -> void:
 		for sp in pl.spells:
 			if sp.def.kind == SpellDef.Kind.ORBIT:
 				_orbit(sp, pl, dt, now)
+			elif sp.def.kind == SpellDef.Kind.GARLIC:
+				_garlic(sp, pl, dt)
+			elif sp.def.kind == SpellDef.Kind.TRAIL:
+				_trail(sp, pl, dt)
 			else:
 				if sp.def.kind == SpellDef.Kind.WISP:
 					sp.prev_angle = sp.angle
@@ -263,6 +322,12 @@ func tick(dt: float, now: int, players: Dictionary) -> void:
 		_tick_pulses(dt)
 	if not shocks.is_empty():
 		_tick_shocks(dt)
+	if not traps.is_empty():
+		_tick_traps(dt)
+	if not time_bombs.is_empty():
+		_tick_time_bombs(dt)
+	if not _later_q.is_empty():
+		_tick_later(dt)
 
 ## Counts down a spell's cooldown and fires it when ready. A spell that needs a target and has none
 ## keeps its cooldown at 0 (it fires the moment something is in range).
@@ -311,6 +376,7 @@ func _tick_echoes(pl: PlayerState, dt: float) -> void:
 		if e[1] <= 0.0:
 			pl.echoes.remove_at(k)
 			echo_cast.emit(pl.pos)
+			pl.stats.echoes += 1
 			_fire(e[0], pl) # free repeat: no cooldown change, doesn't count toward the next echo
 		k -= 1
 
@@ -359,6 +425,12 @@ func _fire(sp: SpellInstance, pl: PlayerState) -> bool:
 		SpellDef.Kind.BEAM: return _fire_beam(sp, pl)
 		SpellDef.Kind.GLAIVE: return _fire_glaive(sp, pl)
 		SpellDef.Kind.WISP: return _fire_wisp(sp, pl)
+		SpellDef.Kind.TENTACLE: return _fire_tentacle(sp, pl)
+		SpellDef.Kind.BLASTS: return _fire_blasts(sp, pl)
+		SpellDef.Kind.MEGABOMB: return _fire_megabomb(sp, pl)
+		SpellDef.Kind.TRAPS: return _fire_traps(sp, pl)
+		SpellDef.Kind.RICOCHET: return _fire_ricochet(sp, pl)
+		SpellDef.Kind.TIMEBOMB: return _fire_time_bomb(sp, pl)
 	return false
 
 func _fire_bolt(sp: SpellInstance, pl: PlayerState) -> bool:
@@ -395,6 +467,8 @@ func _shoot(sp: SpellInstance, pl: PlayerState, at: Vector2, vel: Vector2, dmg: 
 		if sp.augments.has("blast"):
 			bits |= ProjectileManager.F_BLAST
 			br = _blast_radius(sp, pl)
+	if sp.def.kind == SpellDef.Kind.RICOCHET:
+		bits |= ProjectileManager.F_BOUNCE
 	if sp.def.ability == "shatter":
 		bits |= ProjectileManager.F_SHATTER
 	elif sp.def.ability == "seed_shot":
@@ -756,6 +830,8 @@ func _pool_strikes(p: Pool) -> void:
 
 # ---------------------------------------------------------------- Chain Spark
 
+var _chain_hits := 0   # enemies struck by the chain cast in progress (Wardrobe achievement)
+
 func _fire_chain(sp: SpellInstance, pl: PlayerState) -> bool:
 	var d := sp.def
 	var starts := d.fx_count if d.ability == "arc_volley" else 1
@@ -763,10 +839,12 @@ func _fire_chain(sp: SpellInstance, pl: PlayerState) -> bool:
 	if firsts.is_empty():
 		return false
 	var visited: Array = []
+	_chain_hits = 0
 	for f in firsts:
 		_chain_run(sp, pl, f, visited)
 	if d.ability == "conduit":
 		_conduct(sp, pl)
+	pl.stats.chain_best = maxi(pl.stats.chain_best, _chain_hits)
 	if pl.quickstep and visited.size() >= QUICKSTEP_HITS:
 		_quickstep(pl)
 	return true
@@ -790,6 +868,7 @@ func _conduct(sp: SpellInstance, pl: PlayerState) -> void:
 			if t < 0:
 				break
 			hit.append(t)
+			_chain_hits += 1
 			_enemies.hit_enemy(t, dmg, pl.id, d.id, EnemyManager.FX_ROOT, root)
 			chain_arc.emit(from, _enemies.pos[t], d.id, sp.level)
 
@@ -820,14 +899,16 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 		_enemies.hit_enemy(cur, dmg, pl.id, d.id, EnemyManager.FX_ROOT if conduit else EnemyManager.FX_STUN, stun)
 		chain_arc.emit(from, at, d.id, sp.level)
 		visited.append(cur)
+		_chain_hits += 1
 		if d.ability == "storm_lord":
-			_enemies.blast(at, d.fx_radius * pl.area_mult, dmg * d.fx_power, pl.id, d.id, EnemyManager.FX_STUN, stun)
+			_chain_hits += _enemies.blast(at, d.fx_radius * pl.area_mult, dmg * d.fx_power, pl.id, d.id, EnemyManager.FX_STUN, stun)
 			fx_event.emit("storm_pop", at, Vector2.ZERO, d.fx_radius, 0.3, d.id, sp.level)
 			var side := _enemies.nearest(at, jump_r, visited)
 			if side >= 0:
 				_enemies.hit_enemy(side, dmg * 0.7, pl.id, d.id, EnemyManager.FX_STUN, stun)
 				chain_arc.emit(at, _enemies.pos[side], d.id, sp.level)
 				visited.append(side)
+				_chain_hits += 1
 		dmg *= d.falloff
 		from = at
 		cur = _enemies.nearest(at, jump_r, visited)
@@ -1035,8 +1116,9 @@ func _tick_glaives(dt: float) -> void:
 			if g.traveled >= g.reach:
 				g.returning = true
 				g.hit_log = [] # the way home can hit everything again
+				g.logged = 0
 				if g.pop_radius > 0.0:
-					_enemies.blast(g.pos, g.pop_radius, g.pop_dmg, g.pl.id, g.def.id, EnemyManager.FX_STUN, 0.6)
+					g.extra += _enemies.blast(g.pos, g.pop_radius, g.pop_dmg, g.pl.id, g.def.id, EnemyManager.FX_STUN, 0.6)
 					fx_event.emit("eclipse", g.pos, Vector2.ZERO, g.pop_radius, 0.5, g.def.id, g.level)
 				if g.blast_r > 0.0:
 					_enemies.blast(g.pos, g.blast_r, g.blast_dmg, g.pl.id, g.def.id)
@@ -1060,6 +1142,10 @@ func _tick_glaives(dt: float) -> void:
 		var d := g.def
 		if _enemies.blast(g.pos, g.radius, g.dmg, g.pl.id, d.id, EnemyManager.FX_NONE, 0.0, 0.0, g.hit_log) > 0:
 			glaive_hit.emit(g.pos, d.id, g.level)
+			for h in range(g.logged, g.hit_log.size()):
+				g.seen[g.hit_log[h]] = true
+			g.logged = g.hit_log.size()
+			g.pl.stats.glaive_best = maxi(g.pl.stats.glaive_best, g.seen.size() + g.extra)
 		if g.life > GLAIVE_MAX_LIFE:
 			glaives.remove_at(k)
 		k -= 1
@@ -1099,3 +1185,328 @@ func _fire_wisp(sp: SpellInstance, pl: PlayerState) -> bool:
 				_enemies.blast(wp, d.fx_radius * pl.area_mult, d.damage_at(sp.level), pl.id, d.id)
 				fx_event.emit("choir_pulse", wp, Vector2.ZERO, d.fx_radius, 0.3, d.id, sp.level)
 	return fired > 0
+
+# ---------------------------------------------------------------- 2026-12-18 base spells
+
+func _later(delay: float, fn: Callable) -> void:
+	var l := Later.new()
+	l.t = delay
+	l.fn = fn
+	_later_q.append(l)
+
+func _tick_later(dt: float) -> void:
+	var k := _later_q.size() - 1
+	while k >= 0:
+		if k < _later_q.size():
+			var l := _later_q[k]
+			l.t -= dt
+			if l.t <= 0.0:
+				_later_q.remove_at(k)
+				l.fn.call()
+		k -= 1
+
+## Drops everything pending (tests call this between cases; a new run builds a new SpellSystem anyway).
+func clear_pending() -> void:
+	traps.clear()
+	time_bombs.clear()
+	_later_q.clear()
+
+# ---- Tentacle Slap
+
+## One tentacle per level, each rising beside the wizard and slapping its own target (the nearest foes, nearest first; with
+## fewer foes than tentacles the extras fan out around the nearest one). The slap hits a wedge: damage + a strong shove.
+func _fire_tentacle(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var n := count_for(sp, pl)
+	var reach := reach_for(d.range, pl) * (Augments.BIGGER_AREA if sp.augments.has("bigger") else 1.0)
+	var half := minf(d.radius_at(sp.level), SLAP_MAX_ARC)
+	var targets := _enemies.nearest_k(pl.pos, reach + 0.8, n)
+	if targets.is_empty():
+		return false
+	var dmg := d.damage_at(sp.level)
+	for k in n:
+		var aim := (_enemies.pos[targets[k % targets.size()]] - pl.pos).angle()
+		if k >= targets.size():   # more tentacles than foes: fan out around the aim, wider with each extra one
+			var extra := k - targets.size() + 1
+			aim += half * 1.2 * ceili(extra / 2.0) * (1.0 if extra % 2 == 1 else -1.0)
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var base := pl.pos + Vector2.from_angle(aim + side * 1.35) * 0.95
+		var dir := Vector2.from_angle(aim)
+		if k < targets.size():
+			dir = (_enemies.pos[targets[k]] - base).normalized()
+		var delay := SLAP_DELAY + SLAP_STAGGER * k
+		var owner := pl.id
+		var knock := d.status_power
+		fx_event.emit("tentacle", base, dir * half, reach, delay, d.id, sp.level)
+		_later(delay, func(): _enemies.blast_arc(base, dir, reach, half, dmg, owner, d.id, knock))
+	return true
+
+# ---- Garlic
+
+## The ward: every tick everything inside the ring takes damage and a slight push outward. Not cast on a cooldown.
+func _garlic(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
+	sp.aux -= dt
+	if sp.aux > 0.0:
+		return
+	var d := sp.def
+	var interval := d.hit_cooldown * aug_cooldown(sp)
+	sp.aux = interval
+	var r := radius_for(sp, pl)
+	var hits := _enemies.blast(pl.pos, r, d.damage_at(sp.level), pl.id, d.id)
+	if hits > 0:
+		if d.status_power > 0.0:
+			_enemies.knockback(pl.pos, r, d.status_power)
+		fx_event.emit("garlic_tick", pl.pos, Vector2.ZERO, r, interval, d.id, sp.level)
+
+# ---- Trail
+
+## A patch of burning ground every `range` units walked (only while moving); every tick all patches hurt what stands on
+## them, each foe once per tick however many patches overlap it.
+func _trail(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
+	var d := sp.def
+	var life := d.duration_at(sp.level) * pl.duration_mult
+	var r := radius_for(sp, pl)
+	if pl.moving:
+		if sp.anchor == Vector2.INF:
+			sp.anchor = pl.pos
+		var gap := maxf(d.range, 0.2)
+		var guard := 0
+		while pl.pos.distance_to(sp.anchor) >= gap and guard < 4:
+			sp.anchor += (pl.pos - sp.anchor).normalized() * gap
+			guard += 1
+			if sp.items.size() >= TRAIL_MAX:
+				sp.items.pop_front()
+			sp.items.append([sp.anchor, life])   # [position, seconds left]
+			fx_event.emit("trail_seg", sp.anchor, Vector2.ZERO, r, life, d.id, sp.level)
+	else:
+		sp.anchor = Vector2.INF
+	var k := sp.items.size() - 1
+	while k >= 0:
+		sp.items[k][1] -= dt
+		if sp.items[k][1] <= 0.0:
+			sp.items.remove_at(k)
+		k -= 1
+	sp.aux -= dt
+	if sp.aux > 0.0 or sp.items.is_empty():
+		return
+	sp.aux = d.hit_cooldown * aug_cooldown(sp)
+	var dmg := d.damage_at(sp.level)
+	var log: Array = []
+	for it in sp.items:
+		_enemies.blast(it[0], r, dmg, pl.id, d.id, EnemyManager.FX_NONE, 0.0, 0.0, log)
+
+# ---- Delayed Blasts
+
+## Marks spots under the thickest groups of foes; after the fuse (staggered, so they pop one after another) each explodes.
+func _fire_blasts(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var r := radius_for(sp, pl)
+	var chosen: Array = []
+	for k in count_for(sp, pl):
+		var t := _enemies.densest(pl.pos, d.range, r, chosen, r * 1.6)
+		if t == Vector2.INF:
+			break
+		chosen.append(t)
+	if chosen.is_empty():
+		return false
+	var dmg := d.damage_at(sp.level)
+	var owner := pl.id
+	for k in chosen.size():
+		var at: Vector2 = chosen[k]
+		var delay := d.duration + MARK_STAGGER * k
+		fx_event.emit("mark", at, Vector2.ZERO, r, delay, d.id, sp.level)
+		_later(delay, func():
+			_enemies.blast(at, r, dmg, owner, d.id)
+			fx_event.emit("mark_pop", at, Vector2.ZERO, r, 0.4, d.id, sp.level))
+	return true
+
+# ---- Mega Bomb
+
+## One slow, huge bomb at the biggest crowd in range (the cluster with the most foes within the blast radius).
+func _fire_megabomb(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var r := radius_for(sp, pl)
+	var chosen: Array = []
+	for k in count_for(sp, pl):
+		var t := _enemies.densest(pl.pos, d.range, r * 0.8, chosen, r * 1.4)
+		if t == Vector2.INF:
+			break
+		chosen.append(t)
+	if chosen.is_empty():
+		return false
+	var dmg := d.damage_at(sp.level)
+	var owner := pl.id
+	for k in chosen.size():
+		var at: Vector2 = chosen[k]
+		var from := pl.pos
+		var flight := clampf(from.distance_to(at) / (d.speed * pl.proj_speed_mult), BOMB_MIN_FLIGHT, BOMB_MAX_FLIGHT) + 0.25 * k
+		fx_event.emit("bomb_throw", from, at - from, r, flight, d.id, sp.level)
+		_later(flight, func():
+			_enemies.blast(at, r, dmg, owner, d.id)
+			fx_event.emit("bomb_blast", at, Vector2.ZERO, r, 0.9, d.id, sp.level))
+	return true
+
+# ---- Traps (and Rune Minefield / Cinder Mines)
+
+func _fire_traps(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var n := count_for(sp, pl)
+	var spots: Array[Vector2] = []
+	if d.ability == "minefield":   # a triangle of traps around the wizard
+		for k in n:
+			spots.append(pl.pos + Vector2.from_angle(pl.facing + PI * 0.5 + k * TAU / n) * 1.9)
+	else:
+		var back := Vector2(sin(pl.facing), cos(pl.facing))   # opposite the facing: behind the wizard
+		for k in n:
+			spots.append(pl.pos + back * 0.7 + Vector2.from_angle(k * 2.4) * (0.0 if n == 1 else 1.1))
+	for t in traps:   # standing still: no new trap on top of an old one (the cooldown stays ready)
+		if t.owner == pl.id and t.def == d and t.pos.distance_to(spots[0]) < TRAP_REARM_GAP:
+			return false
+	for at in spots:
+		_add_trap(sp, pl, at)
+	return true
+
+func _add_trap(sp: SpellInstance, pl: PlayerState, at: Vector2) -> void:
+	var d := sp.def
+	var t := Trap.new()
+	t.pos = at
+	t.left = d.duration * pl.duration_mult
+	t.arm = d.pool_time
+	t.radius = radius_for(sp, pl)
+	t.trig = d.range
+	t.dmg = d.damage_at(sp.level)
+	t.root = d.status_time * pl.duration_mult
+	t.owner = pl.id
+	t.def = d
+	t.level = sp.level
+	if d.ability == "minefield":
+		t.chain = d.fx_radius * pl.area_mult
+	elif d.ability == "cinder":
+		t.burn_time = d.status_time * pl.duration_mult
+		t.burn_dps = d.burn_dps_at(sp.level) * pl.damage_mult
+		t.pool_time = 2.2 * pl.duration_mult
+		t.root = 0.0
+	var mine := 0
+	var oldest := -1
+	for k in traps.size():
+		if traps[k].owner == pl.id:
+			mine += 1
+			if oldest < 0:
+				oldest = k
+	if mine >= TRAP_CAP and oldest >= 0:
+		var o := traps[oldest]
+		traps.remove_at(oldest)
+		fx_event.emit("trap_gone", o.pos, Vector2.ZERO, o.radius, 0.0, o.def.id, o.level)
+	traps.append(t)
+	fx_event.emit("trap_set", at, Vector2.ZERO, t.radius, t.left, d.id, sp.level)
+
+func _tick_traps(dt: float) -> void:
+	var k := traps.size() - 1
+	while k >= 0:
+		var t := traps[k]
+		t.left -= dt
+		t.arm -= dt
+		var burst := false
+		if t.go >= 0.0:
+			t.go -= dt
+			burst = t.go <= 0.0
+		elif t.arm <= 0.0 and _enemies.nearest(t.pos, t.trig) >= 0:
+			burst = true
+		if burst:
+			traps.remove_at(k)
+			_burst_trap(t)
+		elif t.left <= 0.0:
+			traps.remove_at(k)
+			fx_event.emit("trap_gone", t.pos, Vector2.ZERO, t.radius, 0.0, t.def.id, t.level)
+		k -= 1
+
+func _burst_trap(t: Trap) -> void:
+	var d := t.def
+	if t.burn_dps > 0.0:   # Cinder Mines: a fireball's blast, burn and pool
+		_enemies.blast(t.pos, t.radius, t.dmg, t.owner, d.id, EnemyManager.FX_BURN, t.burn_time, t.burn_dps)
+		var p := Pool.new()
+		p.pos = t.pos
+		p.radius = t.radius
+		p.left = t.pool_time
+		p.burn_time = t.burn_time * 0.5
+		p.dps = t.burn_dps
+		p.owner = t.owner
+		p.src = d.id
+		p.level = t.level
+		pools.append(p)
+		fireball_land.emit(t.pos, t.radius, t.pool_time, d.id, t.level)
+	else:
+		_enemies.blast(t.pos, t.radius, t.dmg, t.owner, d.id, EnemyManager.FX_ROOT, t.root)
+	fx_event.emit("trap_burst", t.pos, Vector2.ZERO, t.radius, 0.5, d.id, t.level)
+	if t.chain > 0.0:   # Rune Minefield: neighbours go off too, one after another
+		var order := 0
+		for o in traps:
+			if o.go < 0.0 and o.owner == t.owner and o.pos.distance_to(t.pos) <= t.chain:
+				order += 1
+				o.go = TRAP_CHAIN_GAP * order
+
+# ---- Ricochet
+
+func _fire_ricochet(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var n := count_for(sp, pl)
+	var targets := _enemies.nearest_k(pl.pos, d.range, n)
+	if targets.is_empty():
+		return false
+	var first := (_enemies.pos[targets[0]] - pl.pos).normalized()
+	for k in n:
+		var dir := (_enemies.pos[targets[k % targets.size()]] - pl.pos).normalized()
+		if k >= targets.size():
+			dir = dir.rotated(0.2 * float(k - targets.size() + 1) * (1.0 if k % 2 == 0 else -1.0))
+		_shoot(sp, pl, pl.pos, dir * d.speed * bolt_speed_mult * pl.proj_speed_mult * aug_speed(sp), d.damage_at(sp.level),
+			radius_for(sp, pl), d.pierce_at(sp.level), d.duration * pl.duration_mult)
+	bolt_cast.emit(pl.pos, first, d.id, sp.level)
+	return true
+
+func _on_bounced(from: Vector2, to: Vector2, spell_id: String, level: int) -> void:
+	fx_event.emit("bounce", from, to - from, 0.5, 0.2, spell_id, level)
+
+# ---- Time Bomb
+
+func _fire_time_bomb(sp: SpellInstance, pl: PlayerState) -> bool:
+	var d := sp.def
+	var n := count_for(sp, pl)
+	if time_bombs.size() >= TIME_BOMB_CAP:
+		return false
+	var carrying := {}
+	for b in time_bombs:
+		carrying[b.uid] = true
+	var picked := 0
+	for t in _enemies.nearest_k(pl.pos, d.range, n + time_bombs.size() + 4):
+		if picked >= n:
+			break
+		var u := _enemies.uid[t]
+		if carrying.has(u):
+			continue
+		picked += 1
+		var b := TimeBomb.new()
+		b.uid = u
+		b.pos = _enemies.pos[t]
+		b.left = d.duration
+		b.radius = radius_for(sp, pl)
+		b.dmg = d.damage_at(sp.level)
+		b.owner = pl.id
+		b.def = d
+		b.level = sp.level
+		time_bombs.append(b)
+		fx_event.emit("timebomb_stick", b.pos, Vector2.ZERO, b.radius, b.left, d.id, sp.level)
+	return picked > 0
+
+func _tick_time_bombs(dt: float) -> void:
+	var k := time_bombs.size() - 1
+	while k >= 0:
+		var b := time_bombs[k]
+		var i := _enemies.uid.find(b.uid)
+		if i >= 0 and i < _enemies.count and _enemies.hp[i] > 0.0:
+			b.pos = _enemies.pos[i]
+		b.left -= dt
+		if b.left <= 0.0:
+			time_bombs.remove_at(k)
+			_enemies.blast(b.pos, b.radius, b.dmg, b.owner, b.def.id)
+			fx_event.emit("timebomb_pop", b.pos, Vector2.ZERO, b.radius, 0.5, b.def.id, b.level)
+		k -= 1

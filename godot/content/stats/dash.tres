@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_dash.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "dash"
+display_name = "Rush Rune"
+amount = 1.0
+desc_format = "Space: dash"
+level_descs = PackedStringArray("Space: dash forward, 6s cooldown", "Space: dash further, 5.5s cooldown", "Space: dash further, 5s cooldown", "Space: dash further, 4.5s cooldown", "Space: dash furthest, 4s cooldown")
+offer_weight = 0.5
+fixed_rarity = "rare"
+excludes = "blink"
+color = Color(0.35, 0.85, 1, 1)
+icon_shape = "dash"
+icon = ExtResource("2")

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_pinwheel.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "pinwheel"
+display_name = "Pinwheel"
+amount = 0.06
+desc_format = "+%d%% speed that builds while you keep moving"
+color = Color(0.55, 0.9, 0.95, 1)
+icon_shape = "pinwheel"
+icon = ExtResource("2")

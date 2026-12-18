@@ -27,7 +27,8 @@ extends Node
 ##   --fusion-odds=P chance (0..1) a level-up includes the FUSION card (default 0.6); 1 for screenshots with --loadout=bolt:8,orbit:8
 ##   --grimoire=<png> opens the pause menu's Grimoire with a few recipes discovered and saves the screenshot (--discover=a,b picks them)
 ##   --tomes=id:L,...   give player 0 these tomes at these levels (area,damage,duration,projectiles,crit,luck,curse,xp,armor,regen,
-##                   move_speed,max_hp,magnet,cooldown); --alltomes = four tomes at level 5
+##                   move_speed,max_hp,magnet,cooldown,dash,blink,alarm_bell,pinwheel,dodge); --alltomes = four tomes at level 5
+##   --cards=id,...  force the level-up hands to offer these card ids first (dev: tome / spell ids, e.g. --cards=dash,pinwheel,dodge)
 ##   --shot-on=EV    with --shot: wait for an event, then shoot ~0.3 s later: chest | secondwind | pickup | bomb | nova | levelup | slam | dash | fireball | chain | thorn | echo | spread | beam | glaive | fx | cast
 ##   --cam-dist=N    camera distance (default 22), e.g. 11 for a close-up
 ##   --lineup        frozen sim with one of every enemy (normal row, elite row, optional --boss) facing the
@@ -39,6 +40,8 @@ extends Node
 ##   --king[=P]      spawn the Brute King (boss) ahead of the player, waves off; P = 1, 2, 3 starts him in that phase, 4 nearly dead
 ##   --hazard=all    park a demo of every hazard kind (filling circles, a line, puddles, a mortar glob, a meteor, rocks) around the player
 ##   --nowaves       disable the wave director and clear the arena (invulnerable player)
+##   --event=rush|goblin  start that map event right away (gold rush / treasure goblin); --spawn=centipede:1,broodmother:1 for the new enemies
+##   --net-fx        with --net-test: the host stages the centipede, broodmother, goblin and gold rush and both sides report NETEVENTS (tools/net_fx_test.sh)
 ##   --stress-hazards  with --stress: keep ~12 hazards (circles, puddles) live around the player
 ##   --shot-on=hazard|boss_phase|rock|shield|victory also wait for those events (victory: the run ended)
 ##   --overview      high top-down debug camera showing the whole map (use with --shot)
@@ -61,8 +64,9 @@ extends Node
 ##   --vfxbench      rendered FPS probe of the VFX: idle / nova bursts / level-up / mass deaths (use with --god
 ##                   --skip-to=3:00 --spells=nova,orbit --spell-level=5); prints avg fps, worst frame, GPU ms
 ##   --gold=N        start with N gold (for the map chests)
-##   --objective=hold|totems|defend|hunt  start that team objective right away at the clearing nearest the player and
+##   --objective=hold|totems|defend|hunt|light|rifts|orb|shards|braziers  start that team objective right away at the clearing nearest the player and
 ##                   move the player next to it (--objective-stand puts the player inside the circle instead)
+##   --endless[=MIN] dev: the final boss is already down (win banked), keep going; MIN minutes of endless have gone by ("keep" policy: no prompt)
 ##   --objective-reward  queue the augment pick reward (pick 1 of 3 augment + spell pairs)
 ##   --shrine-pick   queue the charge-shrine buff pick (pick 1 of 3 permanent buffs)
 ##   --augment=spell:aug[,spell:aug]  give player 0 these augments (e.g. bolt:split,bolt:homing); ids: extra split blast
@@ -126,6 +130,7 @@ var _spawn_spec := ""
 var _king := 0
 var _hazard_demo := ""
 var _nowaves := false
+var _event_arg := ""   # --event=rush|goblin: start that map event right away (dev)
 var _stress_haz := false
 
 func _ready() -> void:
@@ -141,10 +146,15 @@ func _ready() -> void:
 	add_child(_pause)
 	_end = EndScreen.new()
 	add_child(_end)
+	add_child(VictoryPrompt.new())   # Keep going / Finish run after the final boss (scenes/ui/victory_prompt.gd)
+	Sim.endless_policy = "end" if (Net.netbot or _has_flag("--bot") or _has_flag("--endtest=") or _has_flag("--kitebot=")) else "ask"
 	var stats_overlay := StatsOverlay.new()   # hold Tab: damage per spell; double-tap: team (scenes/ui/stats_overlay.gd)
 	stats_overlay.pause_menu = _pause
 	add_child(stats_overlay)
 	add_child(TipDirector.new())   # first-run tip cards (scenes/ui/tip_director.gd; off in dev / test runs)
+	var emotes := EmoteLayer.new()   # number keys 1-4: emote bubbles over the wizards (scenes/emote_layer.gd)
+	emotes.pause_menu = _pause
+	add_child(emotes)
 	if TouchMode.enabled():   # phone / --touch: joystick and pause on screen
 		var touch := TouchControls.new()
 		touch.pause_menu = _pause
@@ -174,6 +184,7 @@ func _ready() -> void:
 	var pickups_on := false
 	var die_at := -1.0
 	var objective := ""
+	var endless_min := -1.0   # --endless[=MIN]: the boss is already down; MIN minutes of endless have gone by (dev)
 	var obj_stand := false
 	var obj_reward := false
 	var shrine_pick := false
@@ -214,6 +225,8 @@ func _ready() -> void:
 			_hazard_demo = a.substr(9)
 		elif a == "--nowaves":
 			_nowaves = true
+		elif a.begins_with("--event="):
+			_event_arg = a.substr(8)
 		elif a == "--stress-hazards":
 			_stress_haz = true
 		elif a.begins_with("--spells="):
@@ -233,6 +246,8 @@ func _ready() -> void:
 			grimoire = a.substr(11)
 		elif a.begins_with("--discover="):
 			discover = a.substr(11)
+		elif a.begins_with("--cards="):
+			Sim.force_cards = a.substr(8).split(",")
 		elif a.begins_with("--tomes="):
 			tomes = a.substr(8)
 		elif a == "--alltomes":
@@ -285,6 +300,9 @@ func _ready() -> void:
 			Sim.chests._hold_time = float(a.substr(13))
 		elif a.begins_with("--objective="):
 			objective = a.substr(12)
+		elif a == "--endless" or a.begins_with("--endless="):
+			endless_min = float(a.substr(10)) if a.length() > 10 else 0.0
+			Sim.endless_policy = "keep"
 		elif a == "--objective-stand":
 			obj_stand = true
 		elif a == "--objective-reward":
@@ -403,6 +421,8 @@ func _ready() -> void:
 		_lineup()
 	if _spawn_spec != "" or _king > 0 or _hazard_demo != "" or _nowaves:
 		_dev_scene()
+	if _event_arg != "":
+		Sim.map_events.force(MapEventManager.Kind.GOLD_RUSH if _event_arg.begins_with("rush") else MapEventManager.Kind.TREASURE_GOBLIN)
 	if _force_ring:
 		Sim.waves.force_encircle()
 	if _force_swarm:
@@ -416,6 +436,8 @@ func _ready() -> void:
 		Sim.skip_to(_skip)
 		# Roughly what a real run would have by now: about one level per 45 s.
 		Sim.grant_xp(Sim.PROGRESSION.xp_to_next(int(_skip / 45.0)) * int(_skip / 45.0))
+	if endless_min >= 0.0:
+		Sim.dev_endless(endless_min)
 	if _bot != "":
 		for i in range(1, _bot_players):
 			Sim.add_player(i, "")
@@ -439,6 +461,12 @@ func _ready() -> void:
 	elif shot != "":
 		_shot(shot)
 
+static func _has_flag(prefix: String) -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a == prefix or (prefix.ends_with("=") and a.begins_with(prefix)) or a.begins_with(prefix + "="):
+			return true
+	return false
+
 func _exit_tree() -> void:
 	if Sim.ticked.is_connected(_net_host_tick):
 		Sim.ticked.disconnect(_net_host_tick)
@@ -461,7 +489,7 @@ func _autopick_pick(player_id: int, _kind: String, _cards: Array) -> void:
 
 ## Dev (--objective=): starts the objective now and parks the player beside (or, with stand, inside) the clearing.
 func _dev_objective(kind_name: String, stand: bool) -> void:
-	var k: int = ["hold", "totems", "defend", "hunt"].find(kind_name)
+	var k: int = ["hold", "totems", "defend", "hunt", "light", "rifts", "orb", "shards", "braziers"].find(kind_name)
 	if k < 0:
 		push_warning("--objective: unknown kind %s" % kind_name)
 		return
@@ -586,6 +614,9 @@ func _type_by_name(n: String) -> int:
 	for k in Sim.enemies.defs.size():
 		if Sim.enemies.defs[k].model_name() == n.to_lower():
 			return k
+	for k in Sim.enemies.defs.size():   # --spawn=centipede finds the head (model centipede_head)
+		if Sim.enemies.defs[k].display_name.to_lower().replace(" ", "_") == n.to_lower():
+			return k
 	return -1
 
 ## Dev (--spawn / --king / --hazard / --nowaves): a quiet arena with exactly what the screenshot needs.
@@ -709,6 +740,8 @@ func _wait_event(ev: String) -> void:
 		"glaive": Sim.glaive_cast.connect(cb)
 		"slam": Sim.landing_slam.connect(cb)
 		"dash": Sim.player_dash.connect(cb)
+		"blink": Sim.player_blink.connect(cb)
+		"dodge": Sim.player_dodged.connect(cb)
 		"fx": Sim.fx_event.connect(cb)               # any fused / evolved spell effect (zones, strikes, pops)
 		"cast": Sim.fireball_cast.connect(cb)
 		"chest": Sim.chest_opened.connect(cb)
@@ -1213,8 +1246,9 @@ func _bot_run(seed_arg: int) -> void:
 			for ai in Sim.altars.count:
 				if Sim.altars.state[ai] == AltarManager.State.READY:
 					ready_altars += 1
-			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d altars_ready=%d summons=%d goal=%s" % [t, Sim.progress.level,
-				Sim.enemies.count, pl0.hp, pl0.max_hp, Sim.enemies.kills, Sim.gold, pl0.spells.size(), ready_altars, Sim.altars.total_summons, bot._goal_kind if bot._goal != Vector2.INF else "-"])
+			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d altars_ready=%d summons=%d goal=%s obj=%d/%d/%d" % [t, Sim.progress.level,
+				Sim.enemies.count, pl0.hp, pl0.max_hp, Sim.enemies.kills, Sim.gold, pl0.spells.size(), ready_altars, Sim.altars.total_summons, bot._goal_kind if bot._goal != Vector2.INF else "-",
+				Sim.objectives.state, Sim.objectives.started_count, Sim.objectives.won_count])
 		if _bot_shot_at >= 0.0 and not shot_done and t >= _bot_shot_at:
 			shot_done = true
 			bot.resolve_pauses()
@@ -1272,6 +1306,11 @@ func _bot_run(seed_arg: int) -> void:
 	print("BOTMOVE seed=%d walked=%.0fm flee_share=%.0f%% walked_per_min=%.0fm hp30=%.0f%% hp60=%.0f%% hp120=%.0f%% first_hit=%.0fs first_close=%.0fs" % [Sim.run_seed, bot.distance,
 		100.0 * bot.flee_ticks / maxf(bot.decide_ticks, 1), bot.distance / maxf(tdie / 60.0, 0.1),
 		100.0 * bot.hp_at.get(30, 0.0), 100.0 * bot.hp_at.get(60, 0.0), 100.0 * bot.hp_at.get(120, 0.0), bot.first_hit_at, bot.first_flee_at])
+	var sk: Dictionary = pl.stats.to_dict()   # skin achievement counters (content/skin_defs.gd)
+	print("BOTSKIN seed=%d wizard=%s healed=%d chain_best=%d glaive_best=%d echoes=%d max_burning=%d max_chilled=%d quickstep_t=%d fire_pick_t=%d min_hp=%.2f boss_hits=%d" % [
+		Sim.run_seed, pl.wizard_id, roundi(sk.get("healed", 0.0)), int(sk.get("chain_best", 0)), int(sk.get("glaive_best", 0)), int(sk.get("echoes", 0)),
+		int(sk.get("max_burning", 0)), int(sk.get("max_chilled", 0)), roundi(sk.get("quickstep_t", 0.0)), roundi(sk.get("fire_pick_t", -1.0)),
+		sk.get("min_hp_frac", 1.0), int(sk.get("boss_hits", 0))])
 	print("BOTBUILD seed=%d %s gold_left=%d chests_bought=%d objectives=%d" % [Sim.run_seed, bot.build_text(pl), Sim.gold,
 		Sim.chests.opened_count, Sim.objectives.won_count])
 	print("BOTDMG seed=%d top_share=%.0f%% total=%.0f shares: %s wall_s=%.0f" % [Sim.run_seed, top_share * 100.0, total,
@@ -1317,16 +1356,23 @@ func _bot_fps_window(bot: AutoBot, secs: float) -> String:
 
 var _netbot: AutoBot
 var _pick_delay := 0.0
+var _net_tome1 := ""
+var _nt_blinks := 0
+var _nt_emotes := 0          # player_emote events seen (every wizard sends one at 20 s of a --net-test run)
+var _nt_emote_sent := false
 var _head_since := {}            # sid -> msec first seen (pick delay)
 var _follow := false
 var _down_at := -1.0
 var _down_slot := 1
+var _endless_at := -1.0          # --endless-at=S (host): at S sim seconds the final boss "falls" and the prompt opens; 3 s later the host keeps going
 var _net_test := 0.0
 var _netshots := ""
 var _shots_done := {}
 var _shot_busy := false
 var _nt := {"picks": 0, "downed": 0, "revived": 0, "enemy_checks": 0, "enemy_bad": 0, "max_diff": 0, "client_hp_seen": 0}
 var _nt_next_check := 0
+var _net_fx := false     # --net-fx: the host stages a centipede, a broodmother, the goblin and a gold rush; both sides count what they see
+var _nev := {}
 
 func _net_setup() -> void:
 	var god := false
@@ -1340,12 +1386,21 @@ func _net_setup() -> void:
 			_down_at = float(parts[0])
 			if parts.size() > 1:
 				_down_slot = int(parts[1])
+		elif a.begins_with("--endless-at="):
+			_endless_at = float(a.substr(13))
 		elif a == "--netgod":
 			god = true
+		elif a.begins_with("--net-tome1="):   # host: give slot 1 this tome (id:level) once it joins (co-op ability smoke)
+			_net_tome1 = a.substr(12)
 		elif a.begins_with("--stress="):
 			_stress = int(a.substr(9))
 		elif a.begins_with("--net-test="):
 			_net_test = float(a.substr(11))
+		elif a == "--net-fx":
+			_net_fx = true
+			Sim.map_event_started.connect(func(k, _p, _d): _nev["started_%d" % k] = _nev.get("started_%d" % k, 0) + 1)
+			Sim.map_event_ended.connect(func(k, _p, o): _nev["ended_%d_%d" % [k, o]] = _nev.get("ended_%d_%d" % [k, o], 0) + 1)
+			Sim.enemy_burst.connect(func(_p, k, _s): _nev["burst_%d" % k] = _nev.get("burst_%d" % k, 0) + 1)
 		elif a.begins_with("--netshots="):
 			_netshots = a.substr(11)
 	if Net.netbot:
@@ -1356,6 +1411,8 @@ func _net_setup() -> void:
 			_arena.input_node.set_physics_process(false)
 	Sim.player_downed.connect(_nt_downed)
 	Sim.player_revived.connect(_nt_revived)
+	Sim.player_blink.connect(func(_i, _f, _t): _nt_blinks += 1)
+	Sim.player_emote.connect(func(_i, _e): _nt_emotes += 1)
 	if Net.is_host():
 		if god:
 			for id in Sim.players:
@@ -1379,6 +1436,11 @@ func _nt_revived(id: int, _p: Vector2) -> void:
 
 ## Host: the forced down (--down-at).
 func _net_host_tick() -> void:
+	if _endless_at >= 0.0 and Sim.run_time() >= _endless_at:   # (net test of the victory prompt + endless flags over the wire)
+		_endless_at = -1.0
+		Sim.endless_policy = "ask"
+		Sim.dev_force_victory_prompt()
+		get_tree().create_timer(3.0).timeout.connect(func(): Sim.choose_endless(true))   # the host answers (the sim is frozen: no more ticks)
 	if _down_at >= 0.0 and Sim.run_time() >= _down_at:
 		_down_at = -1.0
 		var pl: PlayerState = Sim.players.get(_down_slot)
@@ -1389,8 +1451,14 @@ func _net_host_tick() -> void:
 func _physics_process(_delta: float) -> void:
 	if not (Net.is_active() and Net.in_run):
 		return
+	if Sim.victory_wait:
+		_nt["vwait"] = _nt.get("vwait", 0) + 1
 	if _netbot:
 		_net_bot_step()
+	if _net_tome1 != "" and Net.is_host() and Sim.players.has(1):
+		var tp := _net_tome1.split(":")
+		_net_tome1 = ""
+		Sim.dev_give_tome(Sim.players[1], tp[0], int(tp[1]) if tp.size() > 1 else 1)
 	if _net_test > 0.0 or _netshots != "":
 		_net_checks()
 
@@ -1398,6 +1466,9 @@ func _net_bot_step() -> void:
 	var me: PlayerState = Sim.players.get(Net.my_slot)
 	if me == null:
 		return
+	if _net_test > 0.0 and not _nt_emote_sent and Sim.run_time() > 20.0:   # emote sync check (tools/net_test.sh)
+		_nt_emote_sent = true
+		Sim.send_emote(Net.my_slot, 3)
 	# answer our own pick (after --pick-delay)
 	var h := Sim.head_for(Net.my_slot)
 	if not h.is_empty():
@@ -1436,6 +1507,8 @@ func _net_checks() -> void:
 		_nt["max_diff"] = maxi(_nt["max_diff"], diff)
 		if diff > maxi(10, int(host_n * 0.15)):
 			_nt["enemy_bad"] += 1
+	if _net_fx:
+		_net_fx_step(t)
 	if _netshots != "" and Net.is_client() and not _shot_busy:
 		_net_shots(t)
 	if _net_test > 0.0 and (t >= _net_test or Sim.run_state != Sim.RunState.RUNNING):
@@ -1470,10 +1543,54 @@ func _take_net_shot(key: String, file: String, delay: float) -> void:
 	await _save(_netshots.path_join(file))
 	_shot_busy = false
 
+## --net-fx (tools/net_test.sh): the host stages the 2026-12-18 enemies and events; every side counts what reached it
+## (segments of the longest centipede seen, goblin seen, brood stages seen, events and bursts received).
+func _net_fx_step(t: float) -> void:
+	var em := Sim.enemies
+	var segs := 0
+	for i in em.count:
+		var b: int = em.defs[em.type[i]].behavior
+		if b == EnemyDef.Behavior.CENTIPEDE:
+			segs += 1   # (a client has no Chain objects: count the segment enemies it was sent)
+		elif b == EnemyDef.Behavior.GOBLIN:
+			_nev["goblin_seen"] = 1
+		elif em.defs[em.type[i]].display_name == "Brood Mite":
+			_nev["mite_seen"] = 1
+	_nev["seg_max"] = maxi(_nev.get("seg_max", 0), segs)
+	if not Net.is_host() or Sim.run_state != Sim.RunState.RUNNING:
+		return
+	var me: PlayerState = Sim.players.get(0)
+	if me == null:
+		return
+	if t > 4.0 and not _nev.has("staged"):
+		_nev["staged"] = 1
+		em.spawn(_type_by_name("centipede_head"), me.pos + Vector2(0, -9), 0, 1.0)
+		em.spawn(_type_by_name("broodmother"), me.pos + Vector2(6, -5), 0, 1.0)
+	if t > 10.0 and not _nev.has("split"):
+		_nev["split"] = 1
+		for i in em.count:
+			if em.defs[em.type[i]].display_name == "Broodmother":
+				em.damage_enemy(i, 99999.0, 0, "bolt")
+	if t > 12.0 and not _nev.has("goblin"):
+		_nev["goblin"] = 1
+		Sim.map_events.force(MapEventManager.Kind.TREASURE_GOBLIN)
+	if t > 52.0 and not _nev.has("rush"):
+		_nev["rush"] = 1
+		Sim.map_events.force(MapEventManager.Kind.GOLD_RUSH)
+
 func _net_finish() -> void:
+	if _net_fx:
+		print("NETEVENTS %s %s" % ["host" if Net.is_host() else "client", JSON.stringify(_nev)])
 	var line := "NETTEST %s slot=%d t=%.0f players=%d enemies=%d picks=%d downed=%d revived=%d" % [
 		"host" if Net.is_host() else "client", Net.my_slot, Sim.run_time(), Sim.players.size(), Sim.enemies.count,
 		_nt.picks, _nt.downed, _nt.revived]
+	line += " blinks=%d emotes=%d" % [_nt_blinks, _nt_emotes]
+	line += " vwait=%d endless=%d boss_won=%d" % [_nt.get("vwait", 0), 1 if Sim.endless else 0, 1 if Sim.boss_won else 0]
+	var skin_ids: Array = []
+	for pid in Sim.players:
+		skin_ids.append("%d:%s" % [pid, Sim.players[pid].skin_id])
+	print("NETTEST wizards %s" % str(Sim.players.keys().map(func(k): return Sim.players[k].wizard_id)))
+	print("NETTEST skins %s %s" % ["host" if Net.is_host() else "client", ",".join(skin_ids)])
 	var p1: PlayerState = Sim.players.get(1)   # meta upgrades of slot 1 (tools/net_test.sh gives the client --meta-loadout)
 	if p1:
 		line += " p1_maxhp=%d p1_armor=%d" % [roundi(p1.max_hp), roundi(p1.armor)]

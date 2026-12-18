@@ -60,10 +60,14 @@ static func describe(id: String) -> String:
 		"rapid": return "-%d%% cooldown" % roundi((1.0 - RAPID_COOLDOWN) * 100.0)
 	return ""
 
+## Spells that are always on instead of cast on a cooldown: the Orbit ring, the Garlic ward, the Trail.
+static func continuous(def: SpellDef) -> bool:
+	return def.kind == SpellDef.Kind.ORBIT or def.kind == SpellDef.Kind.GARLIC or def.kind == SpellDef.Kind.TRAIL
+
 ## True if the spell fires ordinary projectiles (SpellSystem._fire_bolt / _fire_wisp / shard_fire).
 static func shoots(def: SpellDef) -> bool:
 	match def.kind:
-		SpellDef.Kind.BOLT:
+		SpellDef.Kind.BOLT, SpellDef.Kind.RICOCHET:
 			return true
 		SpellDef.Kind.WISP:
 			return def.ability != "ember_lob"   # Ember Sprites lob fireballs instead
@@ -74,10 +78,12 @@ static func shoots(def: SpellDef) -> bool:
 ## Whether augment `id` does anything on spell `def` (offers only ever contain applicable ones).
 static func applies(def: SpellDef, id: String) -> bool:
 	match id:
-		"extra", "rapid", "bigger":
+		"rapid", "bigger":
 			return true
+		"extra":   # +1 projectile / tentacle / mark / trap ...: spells without a count (the rings) gain nothing from it
+			return def.kind != SpellDef.Kind.GARLIC and def.kind != SpellDef.Kind.TRAIL   # (Orbit gains a shard)
 		"echo":
-			return def.kind != SpellDef.Kind.ORBIT
+			return not continuous(def)
 		"split", "homing":
 			return shoots(def)
 		"pierce":

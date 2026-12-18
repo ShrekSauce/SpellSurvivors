@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="StatCardDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/stat_card_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tome_alarm_bell.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "alarm_bell"
+display_name = "Alarm Bell"
+amount = 0.08
+desc_format = "+%d%% move speed for 2s after a hit"
+color = Color(1, 0.8, 0.3, 1)
+icon_shape = "bell"
+icon = ExtResource("2")

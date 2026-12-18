@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/tentacle_slap.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "tentacle_slap"
+display_name = "Tentacle Slap"
+kind = 9
+color = Color(0.541, 0.361, 0.941, 1)
+icon_shape = "tentacle"
+cooldown = 1.5
+damage = 22
+count = 1
+range = 3.4
+radius = 0.45
+status_power = 13.0
+damage_per_level = 0.2
+cooldown_per_level = 0.94
+radius_per_level = 0.13
+count_every = 1
+apex_radius = 0.15
+icon = ExtResource("2")

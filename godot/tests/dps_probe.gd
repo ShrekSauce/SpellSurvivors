@@ -25,7 +25,12 @@ func _dmg(ids: Array, levels: Array) -> float:
 	for k in 24:
 		var a := k * 2.4
 		Sim.enemies.spawn(0, p.pos + Vector2(0, -6.5) + Vector2.from_angle(a) * (1.0 + (k % 6) * 0.7), 0, 100000.0)
+	var walks := false   # Trail and Traps need a walking wizard: a loop of 3 s out, 3 s back (the others are measured standing, as before)
+	for sp in p.spells:
+		walks = walks or sp.def.kind == SpellDef.Kind.TRAIL or sp.def.kind == SpellDef.Kind.TRAPS
 	for i in int(SECS * 60):
+		if walks:
+			Sim.submit_input(0, InputCommand.make(Vector2.from_angle(float(i / 180) * PI)))
 		Sim._physics_process(0.0)
 	var total := 0.0
 	for k in p.stats.damage_by_spell:
@@ -39,6 +44,15 @@ func _ready() -> void:
 		if a.begins_with("--only="):
 			only = a.substr(7)
 	var base_cache := {}
+	if "--bases" in OS.get_cmdline_user_args():   # every base spell in the card pool: level 1 and level 8 damage over SECS
+		for d in Sim.PROGRESSION.spell_pool:
+			if only != "" and not only.split(",").has(d.id):
+				continue
+			var a: float = await _dmg([d.id], [1])
+			var b: float = await _dmg([d.id], [8])
+			print("BASE   %-16s L1 %6.0f (%.1f/s)  L8 %7.0f (%.1f/s)" % [d.id, a, a / SECS, b, b / SECS])
+		get_tree().quit()
+		return
 	for f in Sim.PROGRESSION.fusion_pool:
 		if only != "" and not only.split(",").has(f.id):
 			continue

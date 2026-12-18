@@ -48,6 +48,10 @@ signal xp_collected(pos: Vector2, amount: int, big: bool)
 signal player_leveled(player_id: int, pos: Vector2)
 signal player_dash(player_id: int, pos: Vector2, dir: Vector2)
 signal player_dash_end(player_id: int, pos: Vector2)
+## Blink tome: the wizard jumped from `from` to `to` (the puffs play at both ends).
+signal player_blink(player_id: int, from: Vector2, to: Vector2)
+## Dodge tome: a hit was avoided entirely.
+signal player_dodged(player_id: int, pos: Vector2)
 signal enemy_proj_hit(pos: Vector2)
 signal spell_gained(player_id: int, pos: Vector2, spell_id: String)
 # ---- Loot (phase 3) and second wind (phase 7)
@@ -97,8 +101,15 @@ signal objective_engaged(kind: int, pos: Vector2)
 signal objective_succeeded(kind: int, pos: Vector2)
 signal objective_failed(kind: int, pos: Vector2, reason: String)
 signal crystal_hurt(pos: Vector2, hp_frac: float)
+## A small moment of a newer objective (ObjectiveManager.beat): "seal" | "lit" | "reset" | "pickup" | "drop" | "shard" | "flash" | "deliver".
+signal objective_beat(pos: Vector2, what: String, idx: int)
 ## A pick (shrine buff or augment) is waiting; the sim is paused until pick_card(). kind: "shrine" | "augment".
 signal pick_offered(player_id: int, kind: String, cards: Array)
+## A map event (MapEventManager.Kind) began / ended; outcome: MapEventManager.Outcome (done / goblin killed / goblin escaped).
+signal map_event_started(kind: int, pos: Vector2, duration: float)
+signal map_event_ended(kind: int, pos: Vector2, outcome: int)
+## A presentation burst (EnemyManager.BURST_*): a splitter cracking apart, a centipede's last segment, a goblin portal opening.
+signal enemy_burst(pos: Vector2, kind: int, size: float)
 ## A pick was taken (the card that was chosen).
 signal pick_taken(player_id: int, kind: String, card: Dictionary)
 signal augment_added(player_id: int, spell_id: String, augment_id: String)
@@ -123,6 +134,9 @@ signal player_removed(player_id: int)
 signal final_pressure_started
 ## The claimed-ground strike was telegraphed under a wizard who stood still (presentation only: the first-run tip listens).
 signal claim_telegraph(player_id: int, pos: Vector2)
+## A player sent an emote (0 thumbs up, 1 thumbs down, 2 laughing, 3 "Help!"); every peer shows it over that wizard.
+## Replicated as the last entry of NetCodec.EVENTS. Presentation only (scenes/emote_layer.gd).
+signal player_emote(player_id: int, emote: int)
 
 const MAP_PATHS := {
 	"park": "res://content/maps/park.tres",
@@ -150,6 +164,8 @@ var rng_combat: SimRng   # crit rolls
 var rng_loot: SimRng     # gold / pickup / chest rolls (own stream so loot never shifts drops or cards)
 var rng_haz: SimRng      # hazard targeting (spitter scatter, meteor spots)
 var rng_obj: SimRng      # shrine buff rolls, objective schedule / clearings, augment offers
+var rng_events: SimRng   # map event schedule and placement (gold rush, treasure goblin)
+var rng_dodge: SimRng    # Dodge tome rolls (own stream: owning the tome never shifts crits or loot)
 ## Dev stats: chests opened this run by source ("elite" | "map" | "champion").
 var chests_by_source: Dictionary = {}
 ## Co-op lives: the team shares `lives` (PlayerConfig.coop_lives at the start); host-authoritative, synced in snapshots.
@@ -159,6 +175,7 @@ var _defeat_pending := false     # a wizard died with no life left: the run ends
 var altars: AltarManager         # summoning altars: the only source of elite fights (no automatic elites)
 var shrines: ShrineManager       # charge and curse shrines standing on the map
 var objectives: ObjectiveManager # team objectives on the event clearings
+var map_events: MapEventManager  # short timed twists: gold rush, treasure goblin
 var hazards: HazardManager
 var final_pressure := false   # past the target time with the final boss alive
 var gold := 0            # team gold this run: bought chests spend it (meta currency comes later)
@@ -192,12 +209,41 @@ var arena_half := 60.0
 ## what the host replicates; restart() re-adds players from it.
 var player_joins: Dictionary = {}
 
+## Emotes: at most one per player per EMOTE_COOLDOWN sim seconds (the host / solo sim decides; a client forwards its
+## press to the host, so the limit cannot be dodged by editing a client). player id -> first tick it may send again.
+const EMOTE_COUNT := 4
+const EMOTE_COOLDOWN := 1.0
+var _emote_next: Dictionary = {}
+
 var _commands: Dictionary = {} # id -> latest InputCommand
 var _victory_pending := false  # the final boss died this tick: end the run when the tick finishes
 var boss_name := ""            # display name of the final boss that died (meta unlock: "Brute King")
+# ---- Endless mode (2026-12-18): after the final boss the run can go on until the team falls. The win is banked at the kill.
+## What the final boss's death does: "end" = the run ends as a victory (tests, bots, balance runs), "ask" = the sim freezes on the
+## Keep going / Finish choice (interactive play, set by main.gd), "keep" = straight into endless (dev flag --endless).
+var endless_policy := "end"
+var endless := false           # the run went on past the boss
+var endless_from := 0.0        # run time (s) the endless part began
+var endless_bosses := 0        # bosses felled in endless (the first one does not count)
+var boss_won := false          # the final boss has fallen: the run counts as a win whatever happens next
+var boss_won_at := 0.0         # run time (s) it fell
+var victory_wait := false      # frozen on the choice; host / solo answer with choose_endless()
+var _victory_delay := 0.0      # a beat of play after the boss falls before the choice appears
+var _abandoned := false        # the player left a run whose win was already banked (bank_endless_win)
+signal victory_choice
+signal endless_started
 ## Run-start drop: the arena shows the opening crowd and a growing landing marker, then each wizard falls from the sky and
 ## slams down, killing every ordinary enemy within LANDING_RADIUS. The sim runs the enemies during the drop but not the
 ## run clock (`tick` stays 0 until the first landing), so the run timer starts at impact. `--no-drop` skips it.
+## Movement and dodge tomes (2026-12-18). Ability tables are indexed by tome level - 1 (levels 1..5).
+const DASH_COOLDOWN := [6.0, 5.5, 5.0, 4.5, 4.0]   # Dash tome: seconds between dashes
+const DASH_TIME := [0.28, 0.31, 0.34, 0.37, 0.40]  # ... how long a dash lasts (at TOME_DASH_SPEED: about 3.1 to 4.4 u)
+const TOME_DASH_SPEED := 11.0
+const BLINK_COOLDOWN := [7.5, 7.0, 6.5, 6.0, 5.5]  # Blink tome: seconds between blinks
+const BLINK_RANGE := [4.0, 4.5, 5.0, 5.5, 6.0]     # ... how far it jumps
+const BLINK_MIN := 0.4          # a blink that would move less than this (walled in) does nothing and costs no cooldown
+const MOMENTUM_BUILD_S := 3.0   # Pinwheel: seconds of walking to reach full momentum
+const MOMENTUM_DECAY_PER_S := 3.0  # ... and how fast it drains when you stand still (gone in a third of a second)
 const DROP_WAIT := 1.15        # seconds of marker + crowd before the fall starts
 const DROP_FALL := 0.4         # seconds the wizard is falling (the presentation draws it; the sim only counts)
 const DROP_STAGGER := 0.15     # co-op: each further wizard lands this much later
@@ -239,6 +285,7 @@ func _ready() -> void:
 func start_run(p_seed: int) -> void:
 	run_seed = p_seed
 	tick = 0
+	_emote_next.clear()
 	_stats_sec = 0
 	players.clear()
 	_commands.clear()
@@ -260,9 +307,19 @@ func start_run(p_seed: int) -> void:
 	rng_loot = SimRng.stream(p_seed, "loot")
 	rng_haz = SimRng.stream(p_seed, "hazards")
 	rng_obj = SimRng.stream(p_seed, "objectives")
+	rng_events = SimRng.stream(p_seed, "events")
+	rng_dodge = SimRng.stream(p_seed, "dodge")
 	final_pressure = false
 	_victory_pending = false
 	boss_name = ""
+	endless = false
+	endless_from = 0.0
+	endless_bosses = 0
+	boss_won = false
+	boss_won_at = 0.0
+	victory_wait = false
+	_victory_delay = 0.0
+	_abandoned = false
 	gold = 0
 	gold_earned = 0
 	player_speed = 7.0 if legacy_tuning else PlayerState.CONFIG.move_speed
@@ -272,6 +329,8 @@ func start_run(p_seed: int) -> void:
 	enemies = EnemyManager.new(DEFAULT_WAVES.enemy_types, arena_half, legacy_tuning)
 	enemies.map = map
 	enemies.rng_crit = rng_combat
+	enemies.rng_dodge = rng_dodge
+	enemies.player_dodged.connect(player_dodged.emit)
 	enemies.damaged.connect(enemy_damaged.emit)
 	enemies.player_hurt.connect(player_hurt.emit)
 	enemies.boss_hit.connect(boss_hit.emit)
@@ -319,6 +378,13 @@ func start_run(p_seed: int) -> void:
 	objectives.succeeded.connect(_on_objective_succeeded)
 	objectives.failed.connect(objective_failed.emit)
 	objectives.crystal_hurt.connect(crystal_hurt.emit)
+	objectives.beat.connect(objective_beat.emit)
+	map_events = MapEventManager.new(rng_events, enemies, waves)
+	map_events.started.connect(map_event_started.emit)
+	map_events.ended.connect(map_event_ended.emit)
+	enemies.burst.connect(enemy_burst.emit)
+	enemies.coin_shed.connect(_on_coin_shed)
+	enemies.chain_cleared.connect(_on_chain_cleared)
 	projectiles.blasted.connect(aug_blast.emit)
 	spells.aug_blast.connect(aug_blast.emit)
 	spells.bolt_cast.connect(bolt_cast.emit)
@@ -356,7 +422,7 @@ func restart(p_seed: int = -1) -> void:
 	var joins := player_joins.duplicate(true)
 	start_run(randi() if p_seed < 0 else p_seed)
 	for id in joins:
-		add_player(id, joins[id].get("wizard", ""), Vector2.INF, joins[id].get("meta", {}))
+		add_player(id, joins[id].get("wizard", ""), Vector2.INF, joins[id].get("meta", {}), joins[id].get("skin", ""))
 	run_restarted.emit()
 
 ## Dev helper: jump the run clock to `secs` and fill the arena to that time's density.
@@ -380,16 +446,92 @@ func _check_run_end() -> void:
 		elif p.stats.died_at < 0.0:
 			p.stats.died_at = run_time()
 	if _victory_pending:
-		_end_run(RunState.VICTORY)
+		if endless_policy == "end":
+			_end_run(RunState.VICTORY)
+		else:
+			_victory_delay -= tick_dt
+			if _victory_delay <= 0.0:
+				_victory_pending = false
+				if endless_policy == "keep":
+					_enter_endless()
+				else:
+					victory_wait = true
+					victory_choice.emit()
 	elif _defeat_pending or (not any_alive and not players.is_empty()):
 		_end_run(RunState.DEFEAT)
-	elif run_time() >= DEFAULT_WAVES.run_length:
+	elif run_time() >= DEFAULT_WAVES.run_length and not endless and not boss_won:
 		if not DEFAULT_WAVES.has_final_boss():
 			_end_run(RunState.VICTORY)   # no boss scheduled: surviving to the target time wins
 		elif not final_pressure:
 			final_pressure = true
 			waves.begin_final_pressure()
 			final_pressure_started.emit()
+
+const VICTORY_BEAT := 1.6   # seconds of play between the boss's death and the Keep going / Finish choice
+
+## The host's (or the solo player's) answer to the victory prompt: true = keep going (endless), false = finish as a win.
+func choose_endless(keep: bool) -> void:
+	if not victory_wait or net_client:
+		return
+	victory_wait = false
+	if keep:
+		_enter_endless()
+	else:
+		_end_run(RunState.VICTORY)
+
+func _enter_endless() -> void:
+	endless = true
+	endless_from = run_time()
+	if final_pressure:   # the Shades only hunt while the King lives
+		final_pressure = false
+		enemies.despawn_unkillable()
+	waves.begin_endless()
+	objectives.endless = true
+	endless_started.emit()
+
+## Leaving to the menu while an endless run is going (or in the beat before the choice): banks the win now (the run never ends otherwise).
+func bank_endless_win() -> void:
+	if boss_won and run_state == RunState.RUNNING and not net_client:
+		victory_wait = false
+		_victory_pending = false
+		_abandoned = true
+		run_state = RunState.DEFEAT   # no end screen, no stinger: the menu follows at once
+		run_result = {"time": run_time(), "killer_type": -1, "boss_killed": true, "boss_name": boss_name}
+		if not Meta.suppressed:
+			Meta.record_run(run_summary(), local_player_id, players.get(local_player_id))
+
+## Dev (--endless=N): the boss is already dead (win banked) and `minutes` of endless have gone by.
+func dev_endless(minutes: float) -> void:
+	boss_won = true
+	boss_won_at = run_time()
+	boss_name = waves.final_boss_name()
+	_enter_endless()
+	dev_endless_jump(minutes)
+
+## Dev / net test: act as if the final boss had just fallen and the Keep going / Finish choice is open (nothing ticks until it is answered).
+func dev_force_victory_prompt() -> void:
+	boss_won = true
+	boss_won_at = run_time()
+	boss_name = waves.final_boss_name()
+	victory_wait = true
+	victory_choice.emit()
+
+## Dev: `minutes` more of endless have gone by (the clock, the escalation, the boss schedule and the crowd all catch up).
+func dev_endless_jump(minutes: float) -> void:
+	if minutes <= 0.0:
+		return
+	var secs := minutes * 60.0
+	tick += int(secs / tick_dt)
+	waves.dev_jump_endless(secs)
+	var center := map.def.spawn
+	for id in players:
+		center = players[id].pos
+		break
+	waves.spawn_burst(mini(DEFAULT_WAVES.target_alive(run_time()), 180) - enemies.count, center, 8.0, 28.0)
+
+## Minutes past the boss (0 outside endless).
+func endless_minutes() -> float:
+	return maxf(run_time() - endless_from, 0.0) / 60.0 if endless else 0.0
 
 func _end_run(state: int) -> void:
 	run_state = state
@@ -400,8 +542,8 @@ func _end_run(state: int) -> void:
 		if st.killed_by_type >= 0 and st.died_at >= latest:
 			latest = st.died_at
 			killer = st.killed_by_type
-	run_result = {"time": run_time() if state == RunState.VICTORY else maxf(latest, 0.0),
-		"killer_type": killer, "boss_killed": _victory_pending, "boss_name": boss_name if _victory_pending else ""}
+	run_result = {"time": run_time() if state == RunState.VICTORY or _abandoned else maxf(latest, 0.0),
+		"killer_type": killer, "boss_killed": boss_won, "boss_name": boss_name if boss_won else ""}
 	if state == RunState.VICTORY:
 		enemies.clear()
 		projectiles.count = 0
@@ -433,12 +575,14 @@ func run_summary() -> Dictionary:
 			by_spell[k] = by_spell.get(k, 0.0) + st.damage_by_spell[k]
 		per_player[id] = st.to_dict()
 	var gt: float = run_result.get("time", run_time())
-	var won := run_state == RunState.VICTORY
+	var won := run_state == RunState.VICTORY or boss_won   # the win is banked when the final boss falls, even if endless ends in a death
 	var gold_parts: Dictionary = PROGRESSION.gold_parts(kills, progress.level, gt, won)
 	var curse_mult := 1.0 + curse_level()
 	for k in gold_parts:
 		gold_parts[k] = int(gold_parts[k] * curse_mult)   # shown rows scale with Curse like the total
-	return {"state": run_state, "time": gt,
+	return {"state": RunState.VICTORY if won else run_state, "time": gt,
+		"endless": endless, "endless_time": maxf(gt - endless_from, 0.0) if endless else 0.0, "endless_bosses": endless_bosses,
+		"boss_time": boss_won_at, "best_endless": Meta.best_endless,
 		"killer_type": run_result.get("killer_type", -1), "boss_killed": run_result.get("boss_killed", false), "boss_name": run_result.get("boss_name", ""), "kills": kills,
 		"level": progress.level, "damage_dealt": dealt, "damage_taken": taken,
 		"gold": int(PROGRESSION.gold_for(kills, progress.level, gt, won) * (1.0 + curse_level())),
@@ -448,13 +592,14 @@ func run_summary() -> Dictionary:
 
 ## `wizard_id` is the WizardDef id from the player's join data (unknown / empty = the default wizard).
 ## `spawn` defaults to the map's player spawn (up to four players fan out within 2 units of it).
-func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF, meta: Dictionary = {}) -> PlayerState:
+func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF, meta: Dictionary = {}, skin := "") -> PlayerState:
 	var wiz := WizardDef.by_id(wizard_id if wizard_id != "" else WizardDef.DEFAULT_ID)
 	if spawn == Vector2.INF:
 		spawn = map.def.spawn + Vector2.from_angle(id * TAU / 4.0) * (2.0 if id > 0 else 0.0)
 	var p := PlayerState.new()
 	p.id = id
 	p.wizard_id = wiz.id
+	p.skin_id = SkinDefs.clean(wiz.id, skin)   # cosmetic: unknown / foreign ids are the default skin
 	p.pos = spawn
 	p.prev_pos = spawn
 	p.passive_id = wiz.passive_id
@@ -465,7 +610,7 @@ func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF, m
 	p.spells.append(SpellInstance.new(start))
 	_apply_passive(p)
 	meta = MetaDefs.sanitize(meta)
-	player_joins[id] = {"wizard": wiz.id, "meta": meta}
+	player_joins[id] = {"wizard": wiz.id, "meta": meta, "skin": p.skin_id}
 	if tick == 0 and not legacy_tuning:
 		run_players = clampi(maxi(run_players, players.size() + 1), 1, CoopScaling.MAX_PLAYERS)
 		waves.coop_n = run_players
@@ -524,6 +669,19 @@ func _apply_passive(p: PlayerState) -> void:
 		"hp_regen":           # Clover: 1% of max HP per second (1 HP/s at 100 max HP), see _step_player
 			p.regen_per_sec = 0.01
 
+## Sends emote `emote` (0..EMOTE_COUNT-1) for `player_id`. False when the id is unknown, the player is unknown or the
+## per-player cooldown has not passed. A network client forwards the press to the host and shows it from the host's event.
+func send_emote(player_id: int, emote: int) -> bool:
+	if net_client:
+		return _forward("send_emote", [player_id, emote])
+	if emote < 0 or emote >= EMOTE_COUNT or not players.has(player_id):
+		return false
+	if tick < int(_emote_next.get(player_id, 0)):
+		return false
+	_emote_next[player_id] = tick + int(round(EMOTE_COOLDOWN / tick_dt))
+	player_emote.emit(player_id, emote)
+	return true
+
 func submit_input(id: int, cmd: InputCommand) -> void:
 	if input_sink.is_valid():
 		input_sink.call(id, cmd)
@@ -538,13 +696,37 @@ func roll_stats() -> void:
 	_stats_sec = sec
 	for id in players:
 		(players[id] as PlayerState).stats.roll(sec)
+	_sample_skin_stats(sec)
+
+## Once a second: the Wardrobe achievement counters that need a look at the whole field (enemies burning / chilled at
+## the same moment, a fire spell in the loadout). Only the wizards whose skins use them pay for the scan.
+func _sample_skin_stats(sec: int) -> void:
+	for id in players:
+		var pl: PlayerState = players[id]
+		match pl.wizard_id:
+			"kiln":
+				var n := 0
+				for i in enemies.count:
+					if enemies.burn_t[i] > 0.0 and enemies.burn_owner[i] == id and enemies.hp[i] > 0.0:
+						n += 1
+				pl.stats.max_burning = maxi(pl.stats.max_burning, n)
+				if pl.stats.fire_pick_t < 0.0:
+					for sp in pl.spells:
+						if sp.def.id != "fireball" and SkinDefs.is_fire_spell(sp.def):
+							pl.stats.fire_pick_t = float(sec)
+			"rime":
+				var n := 0
+				for i in enemies.count:
+					if enemies.slow_t[i] > 0.0 and enemies.hp[i] > 0.0:
+						n += 1
+				pl.stats.max_chilled = maxi(pl.stats.max_chilled, n)
 
 ## Render interpolation fraction; frozen at 1 while the sim is paused.
 func interp_fraction() -> float:
-	return 1.0 if paused or paused_for_levelup or run_state != RunState.RUNNING else Engine.get_physics_interpolation_fraction()
+	return 1.0 if paused or paused_for_levelup or victory_wait or run_state != RunState.RUNNING else Engine.get_physics_interpolation_fraction()
 
 func _physics_process(_delta: float) -> void:
-	if net_client or paused or paused_for_levelup or run_state != RunState.RUNNING:
+	if net_client or paused or paused_for_levelup or victory_wait or run_state != RunState.RUNNING:
 		return
 	var t0 := Time.get_ticks_usec()
 	if _drop_phase(t0):
@@ -565,6 +747,7 @@ func _physics_process(_delta: float) -> void:
 	shrines.tick(tick_dt, players)
 	altars.tick(tick_dt, players, waves, enemies, hazards)
 	objectives.tick(tick_dt, players, run_time())
+	map_events.tick(tick_dt, players, run_time(), objectives.active())
 	if players.size() > 1:
 		_tick_lives()
 	_check_run_end()
@@ -677,38 +860,60 @@ func _step_player(p: PlayerState, cmd: InputCommand) -> void:
 	if p.wind_invuln > 0.0:   # second wind: no damage source gets through (contact and shots check hurt_cd)
 		p.hurt_cd = maxf(p.hurt_cd, p.wind_invuln)
 		p.wind_invuln = maxf(0.0, p.wind_invuln - dt)
+	p.stats.min_hp_frac = minf(p.stats.min_hp_frac, p.hp / p.max_hp)   # Wardrobe: Hot Cocoa
 	if p.regen_per_sec > 0.0 and p.hp < p.max_hp:
-		p.hp = minf(p.max_hp, p.hp + p.max_hp * p.regen_per_sec * dt)
+		var healed := minf(p.max_hp - p.hp, p.max_hp * p.regen_per_sec * dt)
+		p.hp += healed
+		p.stats.healed += healed
 	if p.quickstep_left > 0.0:
+		p.stats.quickstep_t += dt
 		p.quickstep_left -= dt
 		if p.quickstep_left <= 0.0:
 			p.quickstep_left = 0.0
 			p.speed_mult -= SpellSystem.QUICKSTEP_BONUS
 	move_player(p, cmd, true)
 
-## Movement and dash of one player for one tick (no damage, regen or casting). Shared by the sim and a network
-## client's prediction of its own wizard (`emit` false: the host's events play the dash VFX).
+## Movement and the Space ability of one player for one tick (no damage, regen or casting). Shared by the sim and a network
+## client's prediction of its own wizard (`emit` false: the host's events play the dash / blink VFX).
 func move_player(p: PlayerState, cmd: InputCommand, emit: bool) -> void:
 	var dt := tick_dt
 	p.dash_cd_left = maxf(0.0, p.dash_cd_left - dt)
 	var move := cmd.move if cmd else Vector2.ZERO
 	p.moving = move.length_squared() > 0.001
+	p.burst_left = maxf(0.0, p.burst_left - dt)
+	if p.momentum_max > 0.0:   # Pinwheel: builds while moving, gone within a third of a second of stopping
+		p.momentum = minf(1.0, p.momentum + dt / MOMENTUM_BUILD_S) if p.moving \
+			else maxf(0.0, p.momentum - dt * MOMENTUM_DECAY_PER_S)
 
-	if cmd and cmd.dash and p.can_dash and p.dash_cd_left <= 0.0 and not p.is_dashing():
-		# Dash along input, else along current facing (yaw 0 faces -Z).
-		p.dash_dir = move.normalized() if p.moving else Vector2(-sin(p.facing), -cos(p.facing))
-		p.dash_time_left = PlayerState.CONFIG.dash_time
-		p.dash_cd_left = PlayerState.CONFIG.dash_cooldown
-		if emit:
-			player_dash.emit(p.id, p.pos, p.dash_dir)
+	var blinked := false
+	if cmd and cmd.dash and p.has_ability() and p.dash_cd_left <= 0.0 and not p.is_dashing():
+		# Along input, else along current facing (yaw 0 faces -Z).
+		var dir := move.normalized() if p.moving else Vector2(-sin(p.facing), -cos(p.facing))
+		if p.can_blink:
+			var to := map.blink_target(p.pos, dir, p.blink_range, PlayerState.RADIUS)
+			if p.pos.distance_to(to) >= BLINK_MIN:   # walled in: nothing happens and no cooldown is spent
+				var from := p.pos
+				p.pos = to
+				p.prev_pos = to          # no render smear across the jump
+				p.facing = atan2(-dir.x, -dir.y)
+				p.dash_cd_left = p.ability_cd
+				blinked = true   # the jump is the whole move of this tick
+				if emit:
+					player_blink.emit(p.id, from, to)
+		else:
+			p.dash_dir = dir
+			p.dash_time_left = p.dash_time if p.dash_time > 0.0 else PlayerState.CONFIG.dash_time
+			p.dash_cd_left = p.ability_cd if p.ability_cd > 0.0 else PlayerState.CONFIG.dash_cooldown
+			if emit:
+				player_dash.emit(p.id, p.pos, p.dash_dir)
 
 	if p.is_dashing():
 		p.dash_time_left -= dt
-		p.pos = map.advance(p.pos, p.dash_dir * dash_speed * dt, PlayerState.RADIUS)
+		p.pos = map.advance(p.pos, p.dash_dir * (p.dash_spd if p.dash_spd > 0.0 else dash_speed) * dt, PlayerState.RADIUS)
 		if p.dash_time_left <= 0.0 and emit:
 			player_dash_end.emit(p.id, p.pos)
-	elif p.moving:
-		p.pos = map.advance(p.pos, move * player_speed * p.speed_mult * dt, PlayerState.RADIUS)
+	elif p.moving and not blinked:
+		p.pos = map.advance(p.pos, move * player_speed * p.move_mult() * objectives.speed_factor(p.id) * dt, PlayerState.RADIUS)
 		p.facing = atan2(-move.x, -move.y)
 	p.vel = (p.pos - p.prev_pos) / dt
 	var wcfg := DEFAULT_WAVES
@@ -718,8 +923,18 @@ func _on_enemy_died(p: Vector2, type_id: int, is_elite: bool) -> void:
 	enemy_died.emit(p, type_id, is_elite)
 	objectives.note_kill()
 	var d := enemies.defs[type_id]
-	if d.final_boss:
+	if d.behavior == EnemyDef.Behavior.GOBLIN:
+		map_events.notify_died(type_id, p)   # the event ends; its own loot below (no elite chest, no ordinary drops)
+		_drop_goblin(p, d)
+		return
+	if d.final_boss and endless:
+		endless_bosses += 1   # a returning boss: no victory, its chest and gems drop as usual
+		boss_defeated.emit(p)
+	elif d.final_boss:
 		_victory_pending = true
+		_victory_delay = VICTORY_BEAT
+		boss_won = true
+		boss_won_at = run_time()
 		boss_name = d.display_name
 		boss_defeated.emit(p)
 	var n := d.elite_gem_count if is_elite else 1
@@ -741,18 +956,41 @@ func _drop_loot(p: Vector2, is_elite: bool, champion := false) -> void:
 		pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
 		return
 	if is_elite:
-		for i in pc.elite_gold_coins:
+		for i in pc.elite_gold_coins * (MapEventManager.RUSH_ELITE_MULT if map_events.rush_active() else 1):
 			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 1.4), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
 		pickups.spawn(p, 0, rng_loot, PickupManager.KIND_CHEST)
 		if rng_loot.randf() < pc.elite_pickup_chance:
 			pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
 		return
-	if rng_loot.randf() < pc.gold_drop_chance:
+	if rng_loot.randf() < (MapEventManager.RUSH_COIN_CHANCE if map_events.rush_active() else pc.gold_drop_chance):   # a gold rush: nearly every kill pays
 		var big := rng_loot.randf() < pc.gold_big_chance
 		pickups.spawn(p + rng_loot.unit_circle() * 0.3, 3 if big else 1, rng_loot, PickupManager.KIND_GOLD)
 	var drop_chance: float = pc.pickup_drop_chance * (pc.early_pickup_mult if run_time() < pc.early_pickup_minutes * 60.0 else 1.0)
 	if rng_loot.randf() < drop_chance:
 		pickups.spawn(p, 0, rng_loot, _roll_pickup_kind())
+
+## The treasure goblin's reward: a big chest (pickup value GOBLIN_CHEST_VALUE: drawn large and golden, GOBLIN_CHEST_ITEMS items),
+## a pile of gold and a burst of gems. Nothing else drops from it.
+const GOBLIN_CHEST_VALUE := 2
+const GOBLIN_CHEST_ITEMS := 3
+const GOBLIN_PILE := 14
+func _drop_goblin(p: Vector2, d: EnemyDef) -> void:
+	for i in 6:
+		pickups.spawn(p + rng_drops.unit_circle() * rng_drops.randf_range(0.2, 1.2), d.xp_value, rng_drops)
+	var v := 3 + int(run_time() / 240.0)
+	for i in GOBLIN_PILE:
+		pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.4, 2.4), v, rng_loot, PickupManager.KIND_GOLD)
+	pickups.spawn(p, GOBLIN_CHEST_VALUE, rng_loot, PickupManager.KIND_CHEST)
+
+## A hit goblin sheds a coin (EnemyManager.coin_shed, rate limited): worth a little more later in the run.
+func _on_coin_shed(p: Vector2, _uid: int) -> void:
+	var v := 1 + int(run_time() / 360.0)
+	pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 1.1), v, rng_loot, PickupManager.KIND_GOLD)
+
+## The last segment of a centipede died: bonus gems around it.
+func _on_chain_cleared(p: Vector2, _owner: int, bonus: int) -> void:
+	for i in bonus:
+		pickups.spawn(p + rng_drops.unit_circle() * rng_drops.randf_range(0.2, 1.0), 2, rng_drops)
 
 func _roll_pickup_kind() -> int:
 	var w := PROGRESSION.pickup_weights
@@ -779,7 +1017,9 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 			gold_collected.emit(pos, g)
 		PickupManager.KIND_FOOD:
 			if pl:
+				var before := pl.hp
 				pl.hp = minf(pl.max_hp, pl.hp + pl.max_hp * PROGRESSION.food_heal)
+				pl.stats.healed += pl.hp - before
 			pickup_collected.emit("food", pos, player_id)
 		PickupManager.KIND_MAGNET:
 			pickups.vacuum()
@@ -794,7 +1034,9 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 			pickup_collected.emit("freeze", pos, player_id)
 			freeze_started.emit(PROGRESSION.freeze_time)
 		PickupManager.KIND_CHEST:
-			if amount > 0:
+			if amount == GOBLIN_CHEST_VALUE:
+				open_chest(player_id, "goblin", GOBLIN_CHEST_ITEMS)
+			elif amount > 0:
 				open_chest(player_id, "champion", CHAMPION_CHEST_ITEMS)
 			else:
 				open_chest(player_id, "elite")
@@ -931,7 +1173,11 @@ func spell_def(id: String) -> SpellDef:
 		for pool in [PROGRESSION.spell_pool, PROGRESSION.fusion_pool, PROGRESSION.evolution_pool]:
 			for d in pool:
 				_spell_index[d.id] = d
-	return _spell_index.get(id)
+	return _spell_index.get(id if not LEGACY_SPELL_IDS.has(id) else LEGACY_SPELL_IDS[id])
+
+## Ids of retired spells and what replaced them (Traps took Wisp Familiar's slot on 2026-12-18; its evolution and fusion were
+## remade as Rune Minefield and Cinder Mines). Old saves, dev flags and the Grimoire keep working through this map.
+const LEGACY_SPELL_IDS := {"wisp_familiar": "traps", "wisp_choir": "rune_minefield", "ember_sprites": "cinder_mines"}
 
 ## The fusion whose parents are exactly these two base spells (either order), or null.
 func fusion_for(a: String, b: String) -> SpellDef:
@@ -1027,6 +1273,8 @@ func ingredient_visuals(card: Dictionary) -> Array:
 
 ## Dev: card index -> forced rarity id (e.g. ["rare", "epic"]; the last entry repeats). Empty = real rolls.
 var force_rarity := PackedStringArray()
+## Dev (--cards=a,b): level-up hands draw from these card ids only (when any of them is on offer).
+var force_cards := PackedStringArray()
 
 ## Rarity tier for the `idx`-th card of an offer, rolled from the card RNG (luck grows with run time and the Luck tome).
 func _roll_rarity(idx: int, pl: PlayerState) -> int:
@@ -1045,9 +1293,13 @@ func _apply_rarity(card: Dictionary, pl: PlayerState, idx: int) -> void:
 	var r := _roll_rarity(idx, pl)
 	card["rarity"] = PROGRESSION.rarity_ids[r]
 	if card["type"] == "stat":
+		var sdef := stat_def(card["id"])
 		var mult := PROGRESSION.rarity_stat_mult[r]
+		if sdef.fixed_rarity != "":   # ability tomes: always their own rarity, never scaled
+			mult = 1.0
+			card["rarity"] = sdef.fixed_rarity
 		card["mult"] = mult
-		card["desc"] = stat_def(card["id"]).describe(mult, card["level"])
+		card["desc"] = sdef.describe(mult, card["level"])
 	else:
 		var def := spell_def(card["id"])
 		var owned := pl.find_spell(card["id"])
@@ -1063,7 +1315,7 @@ func card_pool(pl: PlayerState) -> Array:
 	var spell_room := pl.spells.size() < PROGRESSION.spell_slots
 	var tome_room := pl.tome_ids().size() < PROGRESSION.tome_slots
 	for def in PROGRESSION.spell_pool:
-		if pl.banished.has(def.id):
+		if pl.banished.has(def.id) or not def.enabled:
 			continue
 		var owned := pl.find_spell(def.id)
 		if owned == null:
@@ -1085,26 +1337,55 @@ func card_pool(pl: PlayerState) -> Array:
 		if pl.banished.has(def.id):
 			continue
 		var taken: int = pl.stat_levels.get(def.id, 0)
+		if def.excludes != "" and pl.stat_levels.get(def.excludes, 0) > 0:
+			continue   # Dash <-> Blink: holding one means the other is never offered
 		if taken < def.max_level and (taken > 0 or tome_room):
-			pool.append({"type": "stat", "id": def.id, "name": def.display_name,
-				"desc": def.describe(1.0, taken + 1), "level": taken + 1, "max_level": def.max_level})
+			var card := {"type": "stat", "id": def.id, "name": def.display_name,
+				"desc": def.describe(1.0, taken + 1), "level": taken + 1, "max_level": def.max_level}
+			if def.offer_weight != 1.0 and taken == 0:
+				card["w"] = def.offer_weight   # only the first pick is a rare offer; levelling an owned tome is normal
+			pool.append(card)
 	return pool
 
 ## Draws `cards_offered` distinct cards for a player using the card RNG. Cards whose id is in `avoid`
 ## are only used when the pool has too few others (a reroll should show something new).
 func make_cards(pl: PlayerState, avoid: Array = []) -> Array:
 	var pool := card_pool(pl)
+	if not force_cards.is_empty():
+		var forced := pool.filter(func(c): return force_cards.has(c["id"]))
+		if not forced.is_empty():
+			pool = forced
 	if not avoid.is_empty():
 		var fresh := pool.filter(func(c): return not avoid.has(c["id"]))
 		if fresh.size() >= PROGRESSION.cards_offered:
 			pool = fresh
 	var cards: Array = []
 	while cards.size() < PROGRESSION.cards_offered and not pool.is_empty():
-		cards.append(pool.pop_at(rng_cards.randi_range(0, pool.size() - 1)))
+		cards.append(pool.pop_at(_draw_index(pool)))
 	for i in cards.size():
 		_apply_rarity(cards[i], pl, i)
 	_insert_special_cards(cards, pl, avoid)
 	return cards
+
+## Index of the next card to draw from `pool`. Cards carrying a weight "w" < 1 (rare offers) are proportionally less likely;
+## with no such card this is the plain uniform draw (the same single RNG call as before).
+func _draw_index(pool: Array) -> int:
+	var weighted := false
+	for c in pool:
+		if c.has("w"):
+			weighted = true
+			break
+	if not weighted:
+		return rng_cards.randi_range(0, pool.size() - 1)
+	var total := 0.0
+	for c in pool:
+		total += float(c.get("w", 1.0))
+	var roll := rng_cards.randf() * total
+	for i in pool.size():
+		roll -= float(pool[i].get("w", 1.0))
+		if roll < 0.0:
+			return i
+	return pool.size() - 1
 
 ## Dev: forces the fusion odds (null = ProgressionConfig.fusion_odds).
 var fusion_odds_override := -1.0
@@ -1195,7 +1476,7 @@ func banish(player_id: int, card_index: int) -> bool:
 	if pool.is_empty():
 		cards.remove_at(card_index)
 	else:
-		var c: Dictionary = pool[rng_cards.randi_range(0, pool.size() - 1)]
+		var c: Dictionary = pool[_draw_index(pool)]
 		_apply_rarity(c, pl, card_index)
 		cards[card_index] = c
 	if cards.is_empty():
@@ -1232,6 +1513,24 @@ func _apply_stat(pl: PlayerState, def: StatCardDef, mult := 1.0, track := true) 
 		"xp": pl.xp_mult += amount
 		"armor": pl.armor += amount
 		"regen": pl.regen_per_sec += amount
+		"dash", "blink":   # Space ability; only one of the two can be held (a second one is ignored)
+			var other := "blink" if def.id == "dash" else "dash"
+			if pl.stat_levels.get(other, 0) > 0:
+				pl.stat_levels[def.id] = 0
+				return
+			var lv := clampi(pl.stat_levels[def.id], 1, 5) - 1
+			if def.id == "dash":
+				pl.can_dash = true
+				pl.ability_cd = DASH_COOLDOWN[lv]
+				pl.dash_time = DASH_TIME[lv]
+				pl.dash_spd = TOME_DASH_SPEED
+			else:
+				pl.can_blink = true
+				pl.ability_cd = BLINK_COOLDOWN[lv]
+				pl.blink_range = BLINK_RANGE[lv]
+		"pinwheel": pl.momentum_max += amount
+		"alarm_bell": pl.burst_bonus += amount
+		"dodge": pl.dodge += amount
 	if def.id == "curse":
 		waves.curse = curse_level()
 

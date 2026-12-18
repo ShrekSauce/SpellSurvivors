@@ -13,6 +13,7 @@ const CYAN := Color("#53ecff")
 const STICK_R := 96.0          # base ring radius (viewport units)
 const DEAD := 0.18             # fraction of the radius with no output
 const PAUSE_SIZE := 52.0
+const ABILITY_SIZE := 92.0     # the Dash / Blink button (only drawn while the tome is held)
 const MOUSE_IDX := -100        # `--touch` on desktop: the real mouse acts as one finger
 
 var pause_menu: PauseMenu      # set by main.gd, only used to know when the pause menu is open
@@ -24,6 +25,7 @@ var _joy_pos := Vector2.ZERO
 var _pause_idx := -999
 var _stats_idx := -999
 var _stats_chip := false
+var _ability_idx := -999
 var _was_blocked := false
 
 func _ready() -> void:
@@ -44,7 +46,7 @@ func _exit_tree() -> void:
 	_release_all()
 
 func _blocked() -> bool:
-	return Sim.paused or Sim.paused_for_levelup or Sim.run_state != Sim.RunState.RUNNING \
+	return Sim.paused or Sim.paused_for_levelup or Sim.victory_wait or Sim.run_state != Sim.RunState.RUNNING \
 		or (pause_menu != null and pause_menu.visible)
 
 func _view() -> Rect2:
@@ -54,7 +56,17 @@ func _pause_rect() -> Rect2:
 	var v := _view()
 	return Rect2(v.end.x - PAUSE_SIZE - 16.0, v.position.y + 104.0, PAUSE_SIZE, PAUSE_SIZE)
 
+## The local wizard when it holds the Dash or Blink tome, else null.
+func _ability_player() -> PlayerState:
+	var p: PlayerState = Sim.players.get(Sim.local_player_id)
+	return p if p != null and p.has_ability() else null
+
+func _ability_rect() -> Rect2:
+	var v := _view()
+	return Rect2(v.end.x - ABILITY_SIZE - 44.0, v.end.y - ABILITY_SIZE - 64.0, ABILITY_SIZE, ABILITY_SIZE)
+
 func _release_all() -> void:
+	_ability_idx = -999
 	_joy_idx = -999
 	_pause_idx = -999
 	_stats_idx = -999
@@ -106,7 +118,10 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if down:
-		if _pause_rect().grow(10.0).has_point(pos) and _pause_idx == -999:
+		if _ability_idx == -999 and _ability_player() != null and _ability_rect().grow(14.0).has_point(pos):
+			_ability_idx = idx
+			TouchMode.ability_queued = true
+		elif _pause_rect().grow(10.0).has_point(pos) and _pause_idx == -999:
 			_pause_idx = idx
 		elif stats != null and _stats_idx == -999 and (stats.chip_rect().grow(10.0).has_point(pos) or StatsOverlay.TAP_RECT.has_point(pos)):
 			_stats_idx = idx
@@ -123,6 +138,8 @@ func _input(event: InputEvent) -> void:
 		if idx == _joy_idx:
 			_joy_idx = -999
 			TouchMode.move = Vector2.ZERO
+		elif idx == _ability_idx:
+			_ability_idx = -999
 		elif idx == _stats_idx:
 			_stats_idx = -999
 			if _stats_chip:
@@ -159,6 +176,7 @@ func _draw_controls() -> void:
 		c.draw_circle(_joy_origin, STICK_R * DEAD, Color(1, 1, 1, 0.10))
 		c.draw_circle(knob, 44.0, Color(NAVY, 0.75))
 		c.draw_arc(knob, 44.0, 0.0, TAU, 40, Color(CYAN, 0.95), 4.0, true)
+	_draw_ability(c)
 	# pause
 	var pr := _pause_rect()
 	var sb := StyleBoxFlat.new()
@@ -169,3 +187,34 @@ func _draw_controls() -> void:
 	c.draw_style_box(sb, pr)
 	for k in 2:
 		c.draw_rect(Rect2(pr.position + Vector2(15.0 + k * 14.0, 13.0), Vector2(8, 26)), Color(1, 1, 1, 0.85), true)
+
+## The Dash / Blink button: the tome's icon on a round navy disc, a dark pie that drains with the cooldown and the seconds left.
+func _draw_ability(c: Control) -> void:
+	var p := _ability_player()
+	if p == null:
+		return
+	var r := _ability_rect()
+	var ctr := r.get_center()
+	var rad := ABILITY_SIZE * 0.5
+	var ready := p.dash_cd_left <= 0.0
+	var held := _ability_idx != -999
+	c.draw_circle(ctr, rad, Color(NAVY, 0.72 if not held else 0.9))
+	var def := Sim.stat_def("blink" if p.can_blink else "dash")
+	if def != null and def.icon != null:
+		var ir := Rect2(ctr - Vector2(rad, rad) * 0.7, Vector2(rad, rad) * 1.4)
+		c.draw_texture_rect(def.icon, ir, false, Color(1, 1, 1, 1.0 if ready else 0.55))
+	if not ready and p.ability_cd > 0.0:
+		var frac := clampf(p.dash_cd_left / p.ability_cd, 0.0, 1.0)
+		var pts := PackedVector2Array([ctr])
+		var n := 28
+		for k in n + 1:
+			var a := -PI * 0.5 + TAU * frac * (float(k) / n)
+			pts.append(ctr + Vector2(cos(a), sin(a)) * (rad - 3.0))
+		if pts.size() > 2:
+			c.draw_colored_polygon(pts, Color(0, 0, 0, 0.5))
+		var f := ThemeDB.fallback_font
+		var txt := "%.1f" % p.dash_cd_left
+		var w := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+		c.draw_string_outline(f, ctr + Vector2(-w * 0.5, 9.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, NAVY)
+		c.draw_string(f, ctr + Vector2(-w * 0.5, 9.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color.WHITE)
+	c.draw_arc(ctr, rad, 0.0, TAU, 40, Color(GOLD if ready else Color(1, 1, 1, 0.5), 1.0), 4.0, true)

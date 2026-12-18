@@ -20,7 +20,7 @@ F frost_garden nova+thornline --shot-on=fx --time=0.8
 F storm_comet fireball+chain_spark --shot-on=fx --time=1.0
 F prism_pulse spirit_beam+nova --shot-on=nova --time=0.25
 F crescent_halo moon_glaive+orbit --shot-on=glaive --time=0.5
-F ember_sprites wisp_familiar+fireball --shot-on=fireball --time=0.1
+F cinder_mines traps+fireball --shot-on=fx --time=0.4
 F shatter_shot bolt+nova --shot-on=fx --time=0.1
 F seed_shot bolt+thornline --shot-on=fx --time=0.5
 F sun_wheel orbit+fireball --time=4
@@ -34,5 +34,5 @@ E storm_lord chain_spark --shot-on=fx --time=0.05
 E worldroot thornline --shot-on=thorn --time=0.4
 E radiant_lance spirit_beam --shot-on=beam --time=0.3
 E eclipse_glaive moon_glaive --shot-on=glaive --time=0.9
-E wisp_choir wisp_familiar --shot-on=fx --time=0.05
+E rune_minefield traps --shot-on=fx --time=0.3
 echo ALLDONE

@@ -183,7 +183,7 @@ func on_input(slot: int, data: PackedByteArray) -> void:
 	_inputs[slot] = q
 
 func _sim_running() -> bool:
-	return not Sim.paused and not Sim.paused_for_levelup and Sim.run_state == Sim.RunState.RUNNING
+	return not Sim.paused and not Sim.paused_for_levelup and not Sim.victory_wait and Sim.run_state == Sim.RunState.RUNNING
 
 ## One queued command per remote player goes into Sim for the next tick.
 func _consume_inputs() -> void:
@@ -221,6 +221,7 @@ func on_action(slot: int, method: String, args: Array) -> void:
 		"banish": Sim.banish(slot, int(args[1]))
 		"close_chest": Sim.close_chest(slot)
 		"pick_card": Sim.pick_card(slot, int(args[1]))
+		"send_emote": Sim.send_emote(slot, int(args[1]))
 
 # ---------------------------------------------------------------- disconnects
 

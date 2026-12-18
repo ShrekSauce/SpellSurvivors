@@ -91,6 +91,7 @@ func _ready() -> void:
 	_hp_ring.position.y = 0.08
 	_root.add_child(_hp_ring)
 	_totem_mat = null
+	add_child(ObjectiveProps.new())   # the five newer objectives draw their own props (scenes/loot/objective_props.gd)
 
 func _totem_ring(i: int) -> MeshInstance3D:
 	while _totem_rings.size() <= i:
@@ -103,7 +104,10 @@ func _totem_ring(i: int) -> MeshInstance3D:
 
 func _process(_delta: float) -> void:
 	var om := Sim.objectives
-	if om == null or om.state == ObjectiveManager.State.NONE or om.kind == ObjectiveManager.Kind.HUNT:
+	# the newer objectives only use the gold marker + beacon while waiting for somebody to come (the light draws its own circle)
+	var newer := om != null and om.kind >= ObjectiveManager.Kind.LIGHT
+	if om == null or om.state == ObjectiveManager.State.NONE or om.kind == ObjectiveManager.Kind.HUNT \
+			or (newer and (om.state != ObjectiveManager.State.WAITING or om.kind == ObjectiveManager.Kind.LIGHT)):
 		_root.visible = false
 		for r in _totem_rings:
 			r.visible = false
@@ -114,7 +118,7 @@ func _process(_delta: float) -> void:
 	_root.visible = true
 	_root.position = Vector3(om.center.x, 0, om.center.y)
 	var area_r := om.radius
-	if k == ObjectiveManager.Kind.TOTEMS or k == ObjectiveManager.Kind.DEFEND:
+	if k == ObjectiveManager.Kind.TOTEMS or k == ObjectiveManager.Kind.DEFEND or newer:
 		area_r = ObjectiveManager.AREA_RADIUS
 	var pulse := 1.0 + 0.02 * sin(t * 3.0)
 	(_area.mesh as QuadMesh).size = Vector2.ONE * area_r * 2.0 * pulse

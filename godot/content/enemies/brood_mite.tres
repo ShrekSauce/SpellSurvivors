@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Brood Mite"
+max_hp = 12.0
+speed = 2.0
+radius = 0.32
+contact_damage = 4.0
+xp_value = 1
+color = Color(0.85, 0.5, 0.45, 1)
+scale = 0.6
+turn_rate = 240.0
+in_ring = false
+can_be_elite = false
+trickle = false

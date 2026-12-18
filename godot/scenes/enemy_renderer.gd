@@ -214,7 +214,22 @@ func _process(_delta: float) -> void:
 		if kind == 1 and (em.mods[i] & EnemyManager.MOD_CHAMPION) != 0:
 			s *= 1.4   # altar champion
 		var glow := 0.0
+		var yo := 0.0
 		var bh := _behavior[t]
+		var st := state[i]
+		if st == EnemyManager.ST_POP:
+			# A split offspring flung outward: a little hop and a white flash as it leaves the cracked parent.
+			var u := 1.0 - clampf(em.timer[i] / EnemyManager.POP_TIME, 0.0, 1.0)
+			yo = sin(u * PI) * 0.6 * s
+			glow = maxf(glow, (1.0 - u) * 0.55)
+		elif st == EnemyManager.ST_PORTAL:
+			# The treasure goblin stepping into its portal: spinning and shrinking away.
+			var u := clampf(em.timer[i] / EnemyManager.PORTAL_TIME, 0.0, 1.0)
+			s *= maxf(u, 0.02)
+			var pa := clock * 16.0
+			sn = sin(pa)
+			cs = cos(pa)
+			glow = maxf(glow, 0.25 * (1.0 - u))
 		if bh == EnemyDef.Behavior.BURROWER and (state[i] == EnemyManager.ST_BURROW or state[i] == EnemyManager.ST_ERUPT):
 			s = 0.0001   # underground: only the dirt shows
 			ug.append(p)
@@ -233,7 +248,7 @@ func _process(_delta: float) -> void:
 			glow = maxf(glow, minf(fl / EnemyManager.FLASH_TIME * 1.5, 1.0) * 0.8) # peak 0.8 keeps the silhouette readable in a crowd
 		var b := l.buf
 		b[o] = cs * s;  b[o + 1] = 0.0; b[o + 2] = sn * s; b[o + 3] = p.x
-		b[o + 4] = 0.0; b[o + 5] = s;   b[o + 6] = 0.0;    b[o + 7] = 0.0
+		b[o + 4] = 0.0; b[o + 5] = s;   b[o + 6] = 0.0;    b[o + 7] = yo
 		b[o + 8] = -sn * s; b[o + 9] = 0.0; b[o + 10] = cs * s; b[o + 11] = p.y
 		var tint := _tints[t]
 		if frozen:

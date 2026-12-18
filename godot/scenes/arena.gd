@@ -19,6 +19,7 @@ func _ready() -> void:
 	add_child(EnemyRenderer.new())
 	add_child(VfxDirector.new())
 	add_child(SpellRenderer.new())
+	add_child(SpellFx.new())   # 2026-12-18 base spells: ground runes, tentacles, bombs, traps, the Garlic ward
 	add_child(EnemyProjectileRenderer.new())
 	add_child(HazardRenderer.new())
 	add_child(ShieldRenderer.new())
@@ -27,6 +28,7 @@ func _ready() -> void:
 	add_child(ChestRenderer.new())
 	add_child(ShrineRenderer.new())
 	add_child(AltarRenderer.new())
+	add_child(EventFx.new())
 	add_child(ObjectiveRenderer.new())
 	add_child(DamageNumbers.new())
 	var juice := Juice.new()
@@ -92,7 +94,8 @@ func _spawn_local_player() -> void:
 	if Net.is_active() and Net.in_run:
 		_spawn_coop()
 		return
-	Sim.add_player(0, Meta.resolve_wizard(GameSettings.wizard), Vector2.INF, Meta.loadout()) # the join data a client would send the host
+	var wiz := Meta.resolve_wizard(GameSettings.wizard)
+	Sim.add_player(0, wiz, Vector2.INF, Meta.loadout(), Meta.skin_of(wiz)) # the join data a client would send the host
 	var view := PlayerView.new()
 	view.player_id = 0
 	add_child(view)
@@ -116,7 +119,7 @@ func _spawn_coop() -> void:
 	var entries: Array = Net.roster.duplicate()
 	entries.sort_custom(func(a, b): return a.slot < b.slot)
 	for e in entries:
-		Sim.add_player(e.slot, e.wizard, Vector2.INF, e.get("meta", {}))
+		Sim.add_player(e.slot, e.wizard, Vector2.INF, e.get("meta", {}), e.get("skin", ""))
 		var view := PlayerView.new()
 		view.player_id = e.slot
 		add_child(view)

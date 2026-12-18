@@ -155,7 +155,7 @@ BASES.forEach(b => { b.kind = "base"; b.rid = "n_" + b.id; });
 const ITEMS = [...BASES.filter(b => b.status === "new").map(b => ({ id: b.rid, name: b.name, kind: "new spell" })), ...EVOS, ...FUSIONS];
 const NAME = Object.fromEntries(ITEMS.map(i => [i.id, i.name]));
 BASES.forEach(b => { NAME["ideas_" + b.id] = "Ideas for " + b.name; NAME["tome_" + b.id] = "Tome for " + b.name; });
-const ok = id => id === "tomes" || !!BY[id];
+const ok = id => !!BY[id];
 
 let state = {};      // id -> {verdict, note}
 let cur = BASES[0].id, onlyOpen = false;
@@ -226,8 +226,6 @@ function paintChrome() {
 }
 function drawRail() {
   const rail = document.getElementById("rail"); rail.textContent = "";
-  rail.append(h("h2", null, "Lists"), h("button", { class: "tab", "data-id": "tomes", onclick: () => go("tomes") },
-    h("span", { class: "ico glyph", "aria-hidden": "true" }, "T"), h("span", { class: "n" }, "Tome for each spell"), h("span", { class: "c" })));
   for (const [label, st] of [["In the game", "live"], ["New spells", "new"]]) {
     rail.append(h("h2", null, label));
     BASES.filter(b => b.status === st).forEach(b => rail.append(
@@ -252,13 +250,13 @@ function card(it) {
   const v = get(it.id).verdict, c = h("article", { class: "card" + (v ? " v-" + v : ""), "data-id": it.id });
   let pic, recipe, pill;
   if (it.kind === "evo") {
-    pic = shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name, null);
-    recipe = h("div", { class: "recipe" }, "Evolution: ", link(it.base), " at max level. No tome needed.");
+    pic = it.noshot ? h("div", { class: "pic" }, h("div", { class: "pair" }, icon(BY[it.base])), h("div", { class: "cap" }, "No screenshot yet")) : shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name, null);
+    recipe = h("div", { class: "recipe" }, "Evolution: ", link(it.base), " at max level.");
     pill = h("span", { class: "pill" }, "In game · evolution");
   } else {
     const A = BY[it.a], B = BY[it.b];
-    pic = it.status === "live" ? shotOr("s_fuse_" + it.slug + ".jpg", it.name, null)
-      : h("div", { class: "pic" }, h("div", { class: "pair" }, icon(A), h("span", null, "+"), icon(B)), h("div", { class: "cap" }, "Not built yet, so no screenshot"));
+    pic = it.status === "live" && !it.noshot ? shotOr("s_fuse_" + it.slug + ".jpg", it.name, null)
+      : h("div", { class: "pic" }, h("div", { class: "pair" }, icon(A), h("span", null, "+"), icon(B)), h("div", { class: "cap" }, it.noshot ? "No screenshot yet" : "Not built yet, so no screenshot"));
     recipe = h("div", { class: "recipe" }, "Fusion: ", link(it.a), " + ", link(it.b));
     pill = it.status === "live" ? h("span", { class: "pill" }, "In game · fusion") : h("span", { class: "pill new" }, "Proposed fusion");
   }
@@ -300,16 +298,15 @@ function drawTomes() {
   paintChrome();
 }
 function drawMain() {
-  if (cur === "tomes") return drawTomes();
   const b = BY[cur], main = document.getElementById("main"); main.textContent = "";
   const head = h("section", { class: "base" }, icon(b), h("div", null,
-    h("div", { class: "head" }, h("h2", null, b.name), b.status === "new" ? h("span", { class: "pill new" }, b.maybe ? "New spell · maybe" : "New spell") : h("span", { class: "pill" }, b.leaving ? "In game · being removed" : "In game")),
-    h("p", null, b.desc), h("p", { class: "like" }, "Plays like: " + b.like), h("p", { class: "like" }, "Tome that suits it best (suggested): " + b.fit)));
+    h("div", { class: "head" }, h("h2", null, b.name), b.status === "new" ? h("span", { class: "pill new" }, b.maybe ? "New spell · built · maybe" : "New spell · built") : h("span", { class: "pill" }, b.leaving ? "In game · being removed" : "In game")),
+    h("p", null, b.desc), h("p", { class: "like" }, "Plays like: " + b.like)));
   main.append(head);
   if (b.shot) main.append(h("article", { class: "card", style: "grid-template-columns:minmax(0,1fr);max-width:560px" }, shotOr(b.shot, b.name)));
   if (b.status === "new") {
     const c = h("article", { class: "card" + (get(b.rid).verdict ? " v-" + get(b.rid).verdict : ""), style: "grid-template-columns:minmax(0,1fr)" });
-    c.append(h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, "Add " + b.name + " to the game?")), verdictRow(b.rid, c), noteBox(b.rid, "Suggestion: how should it behave, look or be named?")));
+    c.append(h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, "Keep " + b.name + " in the game?")), verdictRow(b.rid, c), noteBox(b.rid, "Suggestion: how should it behave, look or be named?")));
     main.append(c);
   }
   const items = itemsFor(cur), shown = items.filter(i => !onlyOpen || !get(i.id).verdict);
@@ -339,8 +336,7 @@ addEventListener("hashchange", () => { const id = location.hash.slice(1); if (ok
 function rows() {
   const lab = { yes: "Makes sense", change: "Change it", no: "Cut it", "": "Not reviewed" };
   const all = [...ITEMS.map(i => ({ id: i.id, kind: i.kind })), ...BASES.map(b => ({ id: "ideas_" + b.id, kind: "ideas" }))];
-  const tomes = BASES.map(b => ({ Item: NAME["tome_" + b.id], Kind: "tome", Verdict: tomeOf(b) || "Blank", Suggestion: get("tome_" + b.id).note || "" }));
-  return tomes.concat(all.filter(r => r.kind !== "ideas" || get(r.id).note).map(r => ({ Item: NAME[r.id], Kind: r.kind, Verdict: r.kind === "ideas" ? "" : lab[get(r.id).verdict], Suggestion: get(r.id).note || "" })));
+  return [].concat(all.filter(r => r.kind !== "ideas" || get(r.id).note).map(r => ({ Item: NAME[r.id], Kind: r.kind, Verdict: r.kind === "ideas" ? "" : lab[get(r.id).verdict], Suggestion: get(r.id).note || "" })));
 }
 function resultText() {
   return "SPELL REVIEW RESULTS\n" + rows().map(r => `- ${r.Item} [${r.Kind}]${r.Verdict ? ": " + r.Verdict : ""}${r.Suggestion ? " | " + r.Suggestion.replace(/\s*\n\s*/g, " / ") : ""}`).join("\n");

@@ -8,10 +8,10 @@ T=${1:-90}; PORT=${2:-24690}
 LOG=${NET_TEST_LOGS:-$(mktemp -d)}
 mkdir -p "$LOG"
 timeout $((T + 60)) "$G" --headless --path . -- --host --port=$PORT --autostart=2 --netbot --netgod \
-  --down-at=40:1 --net-test=$T --netstats --name=Sam > "$LOG/host.log" 2>&1 &
+  --down-at=40:1 --endless-at=60 --net-test=$T --netstats --name=Sam --unlock-skins --skin=orbit_librarian > "$LOG/host.log" 2>&1 &
 HPID=$!
 sleep 2
-timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --netbot --net-test=$T --netstats --name=Sam --meta-loadout=hp:5,armor:4,revive:3 \
+timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --netbot --net-test=$T --netstats --name=Sam --meta-loadout=hp:5,armor:4,revive:3 --unlock-skins --skin=orbit_stargazer \
   > "$LOG/client.log" 2>&1
 wait $HPID
 
@@ -33,6 +33,9 @@ check "client meta loadout applied on the host (max HP >= 150, armor >= 4)" '[ "
 check "client meta loadout seen on the client" '[ "${C:+1}" ] && [ "$(val "$C" p1_maxhp)" -ge 150 ] && [ "$(val "$C" p1_armor)" -ge 4 ]'
 check "names: duplicate \"Sam\" is made unique and reaches the client" 'grep -q "NET roster names: Sam, Sam (2)" "$LOG/client.log" && grep -q "NET roster names: Sam, Sam (2)" "$LOG/host.log"'
 check "stats table reached the client (>= $((T / 2 * 8 / 10)) messages, own rows, whole team, damage > 0)" '[ "${C:+1}" ] && [ "$(val "$C" stats_rx)" -ge $((T / 2 * 8 / 10)) ] && [ "$(val "$C" stats_rows)" -ge 1 ] && [ "$(val "$C" stats_team)" -eq 2 ] && [ "$(val "$C" stats_dealt)" -gt 0 ]'
+check "skins: each wizard's skin reaches the other peer (host Librarian, client Stargazer, both Orbit)" 'grep -q "^NETTEST skins host 0:orbit_librarian,1:orbit_stargazer" "$LOG/host.log" && grep -q "^NETTEST skins client 0:orbit_librarian,1:orbit_stargazer" "$LOG/client.log"'
+check "emotes: both players' emotes were seen by both peers" '[ "${H:+1}" ] && [ "${C:+1}" ] && [ "$(val "$H" emotes)" -eq 2 ] && [ "$(val "$C" emotes)" -eq 2 ]'
+check "victory prompt + endless over the wire: both peers saw the frozen prompt, then endless (and the banked win)" '[ "${H:+1}" ] && [ "${C:+1}" ] && [ "$(val "$H" vwait)" -ge 1 ] && [ "$(val "$C" vwait)" -ge 1 ] && [ "$(val "$H" endless)" -eq 1 ] && [ "$(val "$C" endless)" -eq 1 ] && [ "$(val "$C" boss_won)" -eq 1 ]'
 check "no script errors"                    '! grep -qE "SCRIPT ERROR|^ERROR" "$LOG/host.log" "$LOG/client.log"'
 grep -hE "SCRIPT ERROR|^ERROR" -A1 "$LOG/host.log" "$LOG/client.log" | head -20
 echo "logs: $LOG"

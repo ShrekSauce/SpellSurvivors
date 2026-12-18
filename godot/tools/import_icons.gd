@@ -19,7 +19,15 @@ const MAP := {  # icon file -> content .tres
 	"hourglass": "res://content/stats/cooldown.tres",
 	"spirit_beam": "res://content/spells/spirit_beam.tres",
 	"moon_glaive": "res://content/spells/moon_glaive.tres",
-	"wisp_familiar": "res://content/spells/wisp_familiar.tres",
+	"wisp_familiar": "res://content/spells/wisp_familiar.tres",   # retired (Traps took the slot): old art kept on disk
+	"tentacle_slap": "res://content/spells/tentacle_slap.tres",
+	"garlic": "res://content/spells/garlic.tres",
+	"trail": "res://content/spells/trail.tres",
+	"delayed_blasts": "res://content/spells/delayed_blasts.tres",
+	"mega_bomb": "res://content/spells/mega_bomb.tres",
+	"traps": "res://content/spells/traps.tres",
+	"ricochet": "res://content/spells/ricochet.tres",
+	"time_bomb": "res://content/spells/time_bomb.tres",
 	"tome_area": "res://content/stats/area.tres",
 	"tome_damage": "res://content/stats/damage.tres",
 	"tome_duration": "res://content/stats/duration.tres",
@@ -56,7 +64,9 @@ const MAP := {  # icon file -> content .tres
 	"evo_worldroot": "res://content/evolutions/worldroot.tres",
 	"evo_radiant_lance": "res://content/evolutions/radiant_lance.tres",
 	"evo_eclipse_glaive": "res://content/evolutions/eclipse_glaive.tres",
-	"evo_wisp_choir": "res://content/evolutions/wisp_choir.tres",
+	"evo_wisp_choir": "res://content/evolutions/wisp_choir.tres",   # retired
+	"evo_rune_minefield": "res://content/evolutions/rune_minefield.tres",   # PLACEHOLDER art (three Traps icons), provisional
+	"fusion_cinder_mines": "res://content/fusions/cinder_mines.tres",       # PLACEHOLDER art (Traps over Fireball), provisional
 }
 const KEY_DIST := 0.28 # colour distance from magenta treated as background
 

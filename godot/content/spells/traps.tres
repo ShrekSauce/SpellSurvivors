@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/traps.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "traps"
+display_name = "Traps"
+kind = 14
+color = Color(0.722, 0.878, 0.165, 1)
+icon_shape = "traps"
+cooldown = 1.4
+damage = 70.0
+count = 1
+radius = 2.0
+range = 0.9
+duration = 22.0
+pool_time = 0.6
+status_time = 0.8
+damage_per_level = 0.6
+cooldown_per_level = 0.94
+radius_per_level = 0.06
+count_every = 3
+apex_count = 1
+icon = ExtResource("2")

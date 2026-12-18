@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="WaveConfig" load_steps=19 format=3]
+[gd_resource type="Resource" script_class="WaveConfig" load_steps=26 format=3]
 
 [ext_resource type="Script" path="res://content/wave_config.gd" id="1"]
 [ext_resource type="Resource" path="res://content/enemies/imp.tres" id="2"]
@@ -18,10 +18,17 @@
 [ext_resource type="Resource" path="res://content/enemies/brute_king.tres" id="e_brute_king"]
 [ext_resource type="Resource" path="res://content/enemies/shade.tres" id="e_shade"]
 [ext_resource type="Resource" path="res://content/enemies/hollow_sexton.tres" id="e_sexton"]
+[ext_resource type="Resource" path="res://content/enemies/broodmother.tres" id="e_brood"]
+[ext_resource type="Resource" path="res://content/enemies/brood_spawn.tres" id="e_brood_spawn"]
+[ext_resource type="Resource" path="res://content/enemies/brood_mite.tres" id="e_brood_mite"]
+[ext_resource type="Resource" path="res://content/enemies/centipede.tres" id="e_centipede"]
+[ext_resource type="Resource" path="res://content/enemies/centipede_body.tres" id="e_centipede_body"]
+[ext_resource type="Resource" path="res://content/enemies/centipede_tail.tres" id="e_centipede_tail"]
+[ext_resource type="Resource" path="res://content/enemies/treasure_goblin.tres" id="e_goblin"]
 
 [resource]
 script = ExtResource("1")
-enemy_types = Array[Resource]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("e_bloater"), ExtResource("e_spitter"), ExtResource("e_hexer"), ExtResource("e_splitter"), ExtResource("e_splitter_small"), ExtResource("e_warden"), ExtResource("e_burrower"), ExtResource("e_totem"), ExtResource("e_brute_king"), ExtResource("e_shade"), ExtResource("e_sexton")])
+enemy_types = Array[Resource]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("e_bloater"), ExtResource("e_spitter"), ExtResource("e_hexer"), ExtResource("e_splitter"), ExtResource("e_splitter_small"), ExtResource("e_warden"), ExtResource("e_burrower"), ExtResource("e_totem"), ExtResource("e_brute_king"), ExtResource("e_shade"), ExtResource("e_sexton"), ExtResource("e_brood"), ExtResource("e_brood_spawn"), ExtResource("e_brood_mite"), ExtResource("e_centipede"), ExtResource("e_centipede_body"), ExtResource("e_centipede_tail"), ExtResource("e_goblin")])
 table = ExtResource("7")
 final_shade = ExtResource("e_shade")
 

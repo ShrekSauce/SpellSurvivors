@@ -90,3 +90,16 @@ func has_final_boss() -> bool:
 		if r.boss != null and r.boss.final_boss:
 			return true
 	return false
+
+@export_group("Endless (after the final boss falls and the team keeps going)")
+## Per minute past the boss. Applied on top of the usual per-minute growth above.
+@export var endless_hp_per_min := 0.18         # enemy hp +18% per endless minute
+@export var endless_damage_per_min := 0.05     # contact damage +5% per endless minute
+@export var endless_speed_per_min := 0.015     # enemy speed +1.5% per endless minute ...
+@export var endless_speed_cap := 1.55          # ... up to this total multiplier
+@export var endless_spawn_per_min := 0.10      # alive quota and refill rate +10% per endless minute ...
+@export var endless_quota_cap := 560           # ... up to this many alive
+@export var endless_boss_first := 150.0        # the boss returns this long after it first fell ...
+@export var endless_boss_every := 180.0        # ... and then this often (a breather of at least 45 s after each falls)
+@export var endless_boss_hp_step := 0.6        # each return has this much more hp than the last (x1.6, x2.2, x2.8 ...)
+@export var endless_event_every := 75.0        # an encircle ring and a swarm line alternate this often

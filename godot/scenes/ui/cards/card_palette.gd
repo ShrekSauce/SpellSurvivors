@@ -15,7 +15,15 @@ const ELEMENTS := {
 	"thornline": {"c1": "#9bec7a", "c2": "#3f8a3a", "edge": "#7ce05a"},     # leaf green
 	"spirit_beam": {"c1": "#f6b0ff", "c2": "#9a3fc4", "edge": "#f08cff"},    # magenta
 	"moon_glaive": {"c1": "#f0f6ff", "c2": "#6f86c8", "edge": "#dbe8ff"},    # moon silver
-	"wisp_familiar": {"c1": "#8fffd8", "c2": "#22937a", "edge": "#66ffcc"},  # teal
+	"wisp_familiar": {"c1": "#8fffd8", "c2": "#22937a", "edge": "#66ffcc"},  # teal (retired)
+	"tentacle_slap": {"c1": "#7ae8d6", "c2": "#1a8f80", "edge": "#2fc4b0"},   # sea teal
+	"garlic": {"c1": "#fbf6dc", "c2": "#a8b46a", "edge": "#f3ecc6"},          # ivory and pale green
+	"trail": {"c1": "#ffe08a", "c2": "#c48a1a", "edge": "#ffc83a"},           # amber gold
+	"delayed_blasts": {"c1": "#b4bcff", "c2": "#3a45c4", "edge": "#6e7bff"},  # indigo
+	"mega_bomb": {"c1": "#ffc27a", "c2": "#c4601c", "edge": "#ff9a2a"},       # hot amber
+	"traps": {"c1": "#dcff7a", "c2": "#6f9a12", "edge": "#b8e02a"},           # chartreuse
+	"ricochet": {"c1": "#ffb0d2", "c2": "#c4306e", "edge": "#ff6fae"},        # pink
+	"time_bomb": {"c1": "#ff9aa8", "c2": "#a01834", "edge": "#ff3b5c"},       # crimson
 	"stat": {"c1": "#ffc27a", "c2": "#c46a2c", "edge": "#ffc27a"},   # warm orange/gold
 }
 

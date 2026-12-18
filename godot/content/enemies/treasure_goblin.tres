@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Treasure Goblin"
+max_hp = 240.0
+speed = 2.0
+radius = 0.45
+contact_damage = 0.0
+xp_value = 4
+color = Color(1, 0.8, 0.2, 1)
+scale = 1.0
+behavior = 10
+turn_rate = 300.0
+group_limit = 1
+in_ring = false
+can_be_elite = false
+trickle = false
+elite_hp_mult = 1.0
+escape_time = 35.0
+sprint_mult = 1.35
+coin_value = 1

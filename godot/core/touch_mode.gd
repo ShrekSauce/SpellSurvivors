@@ -7,6 +7,8 @@ static var _checked := false
 static var _on := false
 ## Joystick output in screen space (up = -y), length <= 1, dead zone already removed.
 static var move := Vector2.ZERO
+## Set by the on-screen ability button (Dash / Blink tome); LocalInput consumes it on the next tick.
+static var ability_queued := false
 
 static func enabled() -> bool:
 	if not _checked:

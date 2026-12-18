@@ -9,6 +9,7 @@ const HURT_FLASH_TIME := 0.3
 
 var id: int = 0
 var wizard_id: String = "orbit"      # WizardDef id (comes from the join data)
+var skin_id: String = ""             # cosmetic skin (SkinDefs id, "" = default); join data, never read by the sim rules
 var passive_id: String = ""          # WizardDef.passive_id, applied in Sim.add_player
 var bonus_projectiles: int = 0       # passive "extra_projectile": +N bolts per volley
 var echo_every: int = 0              # passive "arcane_echo": every Nth cast repeats once for free (0 = off)
@@ -33,8 +34,23 @@ var can_dash: bool = false
 var drop_left: float = 0.0
 var drop_sent: bool = false
 var dash_time_left: float = 0.0
-var dash_cd_left: float = 0.0
+var dash_cd_left: float = 0.0          # cooldown left of the Space ability (Dash or Blink tome; it is a plain dash when `can_dash`)
 var dash_dir: Vector2 = Vector2.ZERO
+## Space ability (Dash / Blink tomes, Sim._apply_stat): only one of the two is ever held. Synced in the player detail.
+var can_blink: bool = false
+var ability_cd: float = 0.0            # full cooldown of the ability (s)
+var dash_time: float = 0.0             # tome dash: seconds the dash lasts (0 = PlayerConfig.dash_time)
+var dash_spd: float = 0.0              # tome dash: speed (0 = Sim.dash_speed)
+var blink_range: float = 0.0           # tome blink: how far it jumps
+## Movement tomes. `momentum` (0..1, Pinwheel) builds while moving; `burst_left` (Alarm Bell) runs after a hit.
+var momentum_max: float = 0.0          # Pinwheel: speed bonus at full momentum (fraction; 0 = tome not held)
+var burst_bonus: float = 0.0           # Alarm Bell: speed bonus for `burst_dur` seconds after a hit (0 = not held)
+const BURST_DURATION := 2.0           # Alarm Bell: seconds of speed after a hit
+var momentum: float = 0.0
+var burst_left: float = 0.0
+## Dodge tome (and any later source): chance to avoid a hit entirely. Always read through `dodge_chance()` (hard cap).
+const DODGE_CAP := 0.35
+var dodge: float = 0.0
 var moving: bool = false
 var claim_anchor: Vector2 = Vector2.INF   # Sim._tick_claims (host only): where this wizard has been standing
 var claim_t: float = 0.0                  # ... and for how long
@@ -79,6 +95,34 @@ var invulnerable: bool = false     # dev flag (stress tests)
 
 func is_dashing() -> bool:
 	return dash_time_left > 0.0
+
+## Copies everything `Sim.move_player` reads (a client's prediction body is a fresh PlayerState).
+func copy_move_traits_from(o: PlayerState) -> void:
+	speed_mult = o.speed_mult
+	can_dash = o.can_dash
+	can_blink = o.can_blink
+	ability_cd = o.ability_cd
+	dash_time = o.dash_time
+	dash_spd = o.dash_spd
+	blink_range = o.blink_range
+	momentum_max = o.momentum_max
+	burst_bonus = o.burst_bonus
+
+## Chance to avoid a hit, capped at DODGE_CAP from all sources together.
+func dodge_chance() -> float:
+	return minf(dodge, DODGE_CAP)
+
+func has_ability() -> bool:
+	return can_dash or can_blink
+
+## Current extra move speed (fraction of the base speed) from the movement tomes.
+func move_boost() -> float:
+	return momentum * momentum_max + (burst_bonus if burst_left > 0.0 else 0.0)
+
+## Walking-speed multiplier: Swift Boots / Quickstep / shrines / meta (`speed_mult`) plus the tome boosts, capped at
+## `CONFIG.max_move_speed_bonus` (+60%) over the base speed. Dash and Blink are not walking speed; slows apply after this.
+func move_mult() -> float:
+	return minf(speed_mult + move_boost(), 1.0 + CONFIG.max_move_speed_bonus)
 
 func find_spell(spell_id: String) -> SpellInstance:
 	for s in spells:

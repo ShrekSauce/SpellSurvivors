@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/delayed_blasts.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "delayed_blasts"
+display_name = "Delayed Blasts"
+kind = 12
+color = Color(0.5, 0.22, 0.95, 1)
+icon_shape = "blasts"
+cooldown = 2.4
+damage = 28.0
+count = 3
+radius = 1.5
+range = 10.0
+duration = 0.9
+damage_per_level = 0.45
+cooldown_per_level = 0.94
+radius_per_level = 0.09
+count_every = 3
+apex_count = 1
+apex_radius = 0.15
+icon = ExtResource("2")

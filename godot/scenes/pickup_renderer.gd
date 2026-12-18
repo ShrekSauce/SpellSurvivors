@@ -144,6 +144,8 @@ func _process(delta: float) -> void:
 			if val[i] > 0:
 				sc *= 1.6   # an altar champion's big chest
 				col = Color(1.0, 0.85, 1.25)
+				if val[i] == Sim.GOBLIN_CHEST_VALUE:
+					col = Color(3.2, 2.5, 0.9)   # the treasure goblin's chest: warm gold, not the altar champion's violet
 		else:
 			a = sin(t * 0.7 + i * 1.3) * 0.45   # rock instead of spinning: the models stay readable from the camera
 			c = cos(a)

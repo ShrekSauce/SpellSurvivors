@@ -52,6 +52,14 @@ func _color_of(spell_id: String) -> Color:
 		_colors[spell_id] = d.color if d else Vfx.COL_BOLT
 	return _colors[spell_id]
 
+## Drawn size / tail multipliers of a spell's projectiles (SpellDef.proj_size / proj_tail: Ricochet draws a big ball, short tail).
+var _looks := {}
+func _look_of(spell_id: String) -> Vector2:
+	if not _looks.has(spell_id):
+		var d := Sim.spell_def(spell_id)
+		_looks[spell_id] = Vector2(d.proj_size, d.proj_tail) if d else Vector2.ONE
+	return _looks[spell_id]
+
 func _draw_projectiles(f: float) -> void:
 	var pm := Sim.projectiles
 	var n := pm.count
@@ -69,8 +77,9 @@ func _draw_projectiles(f: float) -> void:
 	for i in n:
 		var p := prev[i].lerp(pos[i], f)
 		var lv := Vfx.bolt_level(lvl[i])
+		var look := _look_of(src[i])
 		Vfx.write_bolt(_buf, i, Vector3(p.x, SHARD_HEIGHT, p.y), vel[i], _color_of(src[i]),
-			lv["size"], lv["intensity"], fposmod(i * 0.37, 1.0), lv["tail_mul"])
+			lv["size"] * look.x, lv["intensity"], fposmod(i * 0.37, 1.0), lv["tail_mul"] * look.y)
 	# Lobbed fireballs ride the same bolt MultiMesh: arc over the ground, tail along the flight direction.
 	for k in lobs.size():
 		var l: SpellSystem.Lob = lobs[k]

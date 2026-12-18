@@ -43,6 +43,8 @@ Standing still is punished by the map itself, not by an enemy: a wizard who stay
 | **Burrower** | Ambush | Goes underground (a dirt-trail telegraph), then erupts under you in a circle. |
 | **Wallweaver** | Control | Summons a 6-unit wall of thorns or stone that lasts 4 s, cutting off kiting lanes. |
 | **Totem** | Static | Spawned by elites. Pulses rings of projectiles until it's destroyed. |
+| **Broodmother** *(built 2026-12-18)* | Horde / mid-game | A big pink brood of four lobes. Dies into 2 brood spawn (medium), each of which dies into 2 brood mites (small, quick). Every stage pops outward with a crack-apart burst, so the split is readable. Kill the mites with area spells. |
+| **Centipede** *(built 2026-12-18)* | Mid / late | 8 to 12 segments behind a weaving head. Each segment has its own HP. Kill a tail or body segment and the rest snap together into one shorter centipede; kill the head and the next segment becomes the head. It speeds up as it shrinks. Gems for each segment, a bonus when the last one dies. |
 
 ## Elite modifiers (Diablo/PoE-style "affixes")
 Any enemy can roll 1 modifier, or 2 late in a run or on events, with the modifier name shown above it:
@@ -88,6 +90,19 @@ Attack order (repeats): **P1** graves, spade, toll. **P2** graves, raise dead, s
 **Fairness.** Every circle uses `HazardManager.fair_delay` (never shorter than the walk out of it plus a margin), every line is at least its half width / player speed + 0.2 s, and kit_test checks all of them while the boss fights. Damage: circles 20 to 24, lines 26, dirge circles 15 (the player has 130 HP).
 
 **Co-op.** Everything is a sim hazard or a deferred spawn, so it is host-owned and rides the existing `hazard_fired`, `boss_phase` and enemy snapshots. The aim point is the nearest player.
+
+## Centipede rules (built 2026-12-18)
+- One `Chain` per centipede in the enemy manager (uids head first). Each segment is an ordinary SoA enemy (own HP, own hit circle, `cyc` = chain id, `aux` = rank), so every spell, chain, nova and mod already works on it. Only the head steers; the followers are pulled to within `seg_spacing` of the one ahead (a rope), so a gap closes at `snap_speed` u/s (a visible snap, not a teleport) and there can never be two centipedes.
+- Types by position: rank 0 uses the head type, the last the tail type, the rest the body type; killing a segment re-types the new ends.
+- Status: a chill slows by the chain average; the head holds still when it or at least half the segments are rooted or stunned (a rooted tail alone does not stop it, so it cannot be locked down by one hit).
+- Knockback on a body segment moves the head at 35 percent, once per chain per blast, so area knockback cannot tear it apart or fling the whole line.
+- Speed: x(1 + 0.6 * fraction lost). Reward: the segment's own gem, plus `finish_gems` (6) when the last dies.
+- Net: segments are plain enemies in the snapshot; no chain state is sent. A client draws what it is sent.
+
+## Map events (built 2026-12-18)
+Two short twists, host-decided (`MapEventManager`) and replicated through `map_event_started` / `map_event_ended`, announced with the RunBanner. Roughly 4 per run (first at 2:20 to 3:20, then every 3.5 to 5 minutes, none after 17:00, none while an objective or a boss is up, none with waves disabled).
+- **Gold rush** (20 s): 65 percent of kills drop a coin (normally 10 percent) and elites drop twice the coin. A golden edge glow and glints show it.
+- **Treasure goblin**: a tough goblin (HP 240 x minute growth x the elite co-op row) appears 7 to 9.5 units from a wizard, runs from all wizards (nearer ones weigh more, so two wizards on opposite sides can pin it), weaves round props, sprints for 0.9 s when someone gets within 3.4 units, and deals no damage. Each hit sheds a coin. After 35 s it steps into a portal and is gone (a taunt banner). Killed: a big golden chest (3 items) and 14 coins. A gold arrow at the screen edge shows where it is and how many seconds it has left.
 
 ## Events tie-in (map events)
 Events can spawn special enemy packs: a guarded chest gets an elite with 2 modifiers, a cursed totem gets Totems plus a Warden, and a boss ring gets a mini-boss with phases.

@@ -20,10 +20,7 @@ var _loadout_sig := ""
 var _glows: Array = []      # [Panel, hint] recipe glow rings around loadout slots, pulsed in _process
 var _banner: RunBanner      # the single in-run text slot (fusions, objectives, boss, Shades...)
 var _boss_seen := false
-const OBJ_TITLES := ["Hold the circle", "Smash the totems", "Guard the crystal", "Timed hunt"]
-const OBJ_HINTS := ["Stand inside it until it fills", "Break them all before time runs out", "Keep it standing until the timer ends", "Cut down the marked horde in time"]
-const OBJ_WON := ["Circle held", "Totems smashed", "Crystal saved", "Hunt complete"]
-const OBJ_LOST := {"time": "Out of time", "ignored": "The marker faded", "crystal": "The crystal shattered"}
+# objective banner texts live in ObjectiveManager.TEXT (per kind, the light is themed per map)
 const BOSS_ARRIVAL := {"Brute King": "The Brute King wakes", "Hollow Sexton": "The Hollow Sexton rings his bell"}
 const SLOT_BIG := 48.0
 const SLOT_SMALL := 38.0
@@ -127,6 +124,9 @@ func _ready() -> void:
 	_tome_row.add_theme_constant_override("separation", 6)
 	_tome_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_tome_row)
+	var ability_chip := AbilityChip.new()   # Dash / Blink cooldown, right of the tome row; hides itself unless the tome is held
+	ability_chip.position = Vector2(20 + Sim.PROGRESSION.tome_slots * (SLOT_SMALL + 6.0) + 4.0, 68 + SLOT_BIG + 8)
+	_root.add_child(ability_chip)
 
 	_banner = RunBanner.new()
 	_root.add_child(_banner)
@@ -134,16 +134,35 @@ func _ready() -> void:
 	Sim.spell_fused.connect(func(pid, _pos, id, _parents): if pid == local_player: _banner.show_text("Fused: " + Sim.spell_def(id).display_name, "A spell slot is free again", GOLD, "fuse", 2))
 	Sim.spell_evolved.connect(func(pid, _pos, id, _from): if pid == local_player: _banner.show_text("Evolved: " + Sim.spell_def(id).display_name, "", PRISM, "evolve", 2))
 	Sim.second_wind.connect(func(pid, _pos): if pid == local_player: _banner.show_text("Second wind", "Back on your feet", Color("#8ff3ff"), "core", 2))
-	Sim.objective_started.connect(func(k, _pos): _banner.show_text(OBJ_TITLES[k], OBJ_HINTS[k], OBJ_GOLD, "flag", 1, 2.0))
-	Sim.objective_succeeded.connect(func(k, _pos): _banner.show_text(OBJ_WON[k], "Claim your reward", OBJ_TEAL, "check", 1))
-	Sim.objective_failed.connect(func(k, _pos, reason): if reason != "cancelled": _banner.show_text(OBJ_LOST.get(reason, "Objective lost"), "", Color("#c9c9d9"), "cross", 1))
+	Sim.objective_started.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_title(k, Sim.objectives.grave()), ObjectiveManager.banner_hint(k, Sim.objectives.grave()), OBJ_GOLD, "flag", 1, 2.0))
+	Sim.objective_succeeded.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_won(k, Sim.objectives.grave()), "Claim your reward", OBJ_TEAL, "check", 1))
+	Sim.objective_failed.connect(func(k, _pos, reason): if reason != "cancelled": _banner.show_text(ObjectiveManager.banner_lost(k, reason, Sim.objectives.grave()), "", Color("#c9c9d9"), "cross", 1))
 	Sim.curse_shrine_taken.connect(func(_i, _pos, pid, reward): if pid == local_player: _banner.show_text("The curse takes hold", "Tougher foes, richer loot. You found " + ("a chest" if reward == "chest" else "gold"), Color("#c58bff"), "curse", 1))
+	Sim.map_event_started.connect(_on_map_event_started)
+	Sim.map_event_ended.connect(_on_map_event_ended)
+	Sim.endless_started.connect(func(): _banner.show_text("Endless", "Waves grow every minute; the run ends when you fall", Color("#c58bff"), "crown", 2, 2.6))
 	Sim.final_pressure_started.connect(func(): _banner.show_text("The Shades are hunting you", "Fell the King, or run", Color("#ff5aa8"), "eye", 3, 2.2))
 
 	_dev = _label("DevLabel")
 	_dev.position = Vector2(20, 68 + SLOT_BIG + SLOT_SMALL + 24)
 	_dev.visible = false
 	_root.add_child(_dev)
+
+const GOBLIN_TAUNTS := ["Too slow, wizards", "Catch me next time", "Nice try, pointy hats", "Better luck next run"]
+
+func _on_map_event_started(k: int, _pos: Vector2, _dur: float) -> void:
+	if k == MapEventManager.Kind.GOLD_RUSH:
+		_banner.show_text("Gold rush", "Everything you fell sheds extra coin", GOLD, "core", 1, 2.2)
+	else:
+		_banner.show_text("A treasure goblin", "Run it down before it escapes", GOLD, "crown", 1, 2.2)
+
+func _on_map_event_ended(k: int, pos: Vector2, outcome: int) -> void:
+	if k != MapEventManager.Kind.TREASURE_GOBLIN:
+		return
+	if outcome == MapEventManager.Outcome.KILLED:
+		_banner.show_text("The goblin falls", "A chest and a pile of gold", GOLD, "check", 1)
+	else:
+		_banner.show_text("The goblin escapes", "\"" + GOBLIN_TAUNTS[int(absf(pos.x + pos.y * 7.0)) % GOBLIN_TAUNTS.size()] + "\"", Color("#c9c9d9"), "cross", 1)
 
 func _build_boss_bar() -> void:
 	_boss_panel = PanelContainer.new()
@@ -372,6 +391,9 @@ func _process(_delta: float) -> void:
 	_level.text = "Lv %d" % pr.level
 	var secs := int(Sim.tick * Sim.tick_dt)
 	_timer.text = "%02d:%02d" % [secs / 60, secs % 60]
+	if Sim.endless:   # past the boss: the clock keeps counting and the extra time is shown beside it
+		var es := maxi(secs - int(Sim.endless_from), 0)
+		_timer.text += "   +%d:%02d endless" % [es / 60, es % 60]
 	var p: PlayerState = Sim.players.get(local_player)
 	if Sim.gold != _gold_shown:
 		_gold_shown = Sim.gold
@@ -404,7 +426,7 @@ func _process(_delta: float) -> void:
 			_boss_pips.queue_redraw()
 	if show_boss and not _boss_seen:
 		var bn := String(bi.get("name", ""))
-		_banner.show_text(BOSS_ARRIVAL.get(bn, "%s arrives" % bn), "", Color("#ff6a3d"), "bell" if bn == "Hollow Sexton" else "crown", 3, 2.2)
+		_banner.show_text("%s returns" % bn if Sim.endless else BOSS_ARRIVAL.get(bn, "%s arrives" % bn), "stronger than before" if Sim.endless else "", Color("#ff6a3d"), "bell" if bn == "Hollow Sexton" else "crown", 3, 2.2)
 	_boss_seen = show_boss
 	var slot_y := 50.0   # under the timer, or under the boss bar / objective panel when one is up
 	if _boss_panel.visible:
@@ -501,40 +523,50 @@ func _update_objective() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null or p == null:
 		return
-	var world := Vector3(om.center.x, 1.0, om.center.y)
 	var vp := get_viewport().get_visible_rect().size
-	var behind := cam.is_position_behind(world)
-	var sp := cam.unproject_position(world)
-	var margin := 64.0
-	var on_screen := not behind and sp.x > 8.0 and sp.x < vp.x - 8.0 and sp.y > 8.0 and sp.y < vp.y - 8.0
-	_obj_arrow.visible = not on_screen
-	_obj_arrow_dist.visible = not on_screen
-	if on_screen:
-		return
-	var c := vp * 0.5
-	var d := sp - c
-	if behind:
-		d = -d
-	if d.length() < 1.0:
-		d = Vector2.UP
-	var top := 170.0   # keep the arrow clear of the banner
-	var ky := ((vp.y * 0.5 - margin) if d.y > 0.0 else (vp.y * 0.5 - top)) / maxf(absf(d.y), 0.001)
-	var k := minf((vp.x * 0.5 - margin) / maxf(absf(d.x), 0.001), ky)
-	_obj_arrow_pos = c + d * k
-	_obj_arrow_ang = d.angle()
+	_obj_arrows.clear()
+	for t in om.pointer_targets(p.pos, local_player):   # one arrow per thing that is off screen (the shards, the rifts...)
+		var tp: Vector2 = t[0]
+		var world := Vector3(tp.x, 1.0, tp.y)
+		var behind := cam.is_position_behind(world)
+		var sp := cam.unproject_position(world)
+		var margin := 64.0
+		if not behind and sp.x > 8.0 and sp.x < vp.x - 8.0 and sp.y > 8.0 and sp.y < vp.y - 8.0:
+			continue
+		var c := vp * 0.5
+		var d := sp - c
+		if behind:
+			d = -d
+		if d.length() < 1.0:
+			d = Vector2.UP
+		var top := 170.0   # keep the arrow clear of the banner
+		var ky := ((vp.y * 0.5 - margin) if d.y > 0.0 else (vp.y * 0.5 - top)) / maxf(absf(d.y), 0.001)
+		var k := minf((vp.x * 0.5 - margin) / maxf(absf(d.x), 0.001), ky)
+		_obj_arrows.append({"pos": c + d * k, "ang": d.angle(), "text": "%d m" % int(p.pos.distance_to(tp)),
+			"col": OBJ_ARROW_COLORS.get(t[1], OBJ_GOLD), "big": t[1] == "main" or t[1] == "pedestal" or t[1] == "orb"})
+	_obj_arrow.visible = not _obj_arrows.is_empty()
+	_obj_arrow_dist.visible = false
 	_obj_arrow.queue_redraw()
-	_obj_arrow_dist.text = "%d m" % int(p.pos.distance_to(om.center))
-	_obj_arrow_dist.position = _obj_arrow_pos - Vector2(20, -22) - d.normalized() * 8.0
+
+const OBJ_ARROW_COLORS := {"main": Color("#ffd23f"), "rift": Color("#c58bff"), "orb": Color("#f2b8ff"), "pedestal": Color("#4de0c0"), "shard": Color("#5ff0ff")}
+var _obj_arrows: Array = []   # off-screen pointers this frame: {pos, ang, text, col, big}
 
 func _draw_obj_arrow() -> void:
-	var a := _obj_arrow_ang
-	var f := Vector2.from_angle(a)
-	var r := f.orthogonal()
-	var tip := _obj_arrow_pos + f * 26.0
-	var pts := PackedVector2Array([tip, _obj_arrow_pos - f * 14.0 + r * 20.0, _obj_arrow_pos - f * 6.0, _obj_arrow_pos - f * 14.0 - r * 20.0])
-	var shadow := PackedVector2Array()
-	for q in pts:
-		shadow.append(q + Vector2(0, 3))
-	_obj_arrow.draw_colored_polygon(shadow, Color(0, 0, 0, 0.35))
-	_obj_arrow.draw_colored_polygon(pts, OBJ_GOLD)
-	_obj_arrow.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color("#202340"), 3.0)
+	var font := _obj_arrow.get_theme_font("font", "Label")
+	for ar in _obj_arrows:
+		var pos: Vector2 = ar.pos
+		var f := Vector2.from_angle(ar.ang)
+		var r := f.orthogonal()
+		var sc := 1.0 if ar.big else 0.72
+		var tip := pos + f * 26.0 * sc
+		var pts := PackedVector2Array([tip, pos - f * 14.0 * sc + r * 20.0 * sc, pos - f * 6.0 * sc, pos - f * 14.0 * sc - r * 20.0 * sc])
+		var shadow := PackedVector2Array()
+		for q in pts:
+			shadow.append(q + Vector2(0, 3))
+		_obj_arrow.draw_colored_polygon(shadow, Color(0, 0, 0, 0.35))
+		_obj_arrow.draw_colored_polygon(pts, ar.col)
+		_obj_arrow.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color("#202340"), 3.0)
+		var tw := font.get_string_size(ar.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var tpos: Vector2 = pos - f * (14.0 * sc + 14.0) + Vector2(-tw * 0.5, 6.0)
+		_obj_arrow.draw_string_outline(font, tpos, ar.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color("#202340"))
+		_obj_arrow.draw_string(font, tpos, ar.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, ar.col)

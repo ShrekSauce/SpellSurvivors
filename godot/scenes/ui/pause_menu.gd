@@ -75,7 +75,7 @@ func _ready() -> void:
 	_grimoire.closed.connect(_on_grimoire_closed)
 
 func can_open() -> bool:
-	return not visible and not Sim.paused and not Sim.paused_for_levelup \
+	return not visible and not Sim.paused and not Sim.paused_for_levelup and not Sim.victory_wait \
 		and Sim.run_state == Sim.RunState.RUNNING
 
 func open() -> void:
@@ -133,6 +133,7 @@ func _on_settings_closed() -> void:
 	_settings_btn.grab()
 
 func _to_menu() -> void:
+	Sim.bank_endless_win()   # an endless run keeps its banked win when you leave
 	if Net.is_active():
 		Net.last_message = ""
 		Net.leave(false)   # co-op: leaving the run leaves the session (the host leaving ends it for everyone)

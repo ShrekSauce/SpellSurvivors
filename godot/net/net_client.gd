@@ -116,7 +116,7 @@ func on_detail(id: int, d: Dictionary) -> void:
 	if pl:
 		NetCodec.apply_detail(pl, d)
 		if id == local_id:
-			_pred.speed_mult = pl.speed_mult
+			_pred.copy_move_traits_from(pl)
 
 ## Host numbers for the stats overlay (hold Tab); shown as received, never recomputed here.
 func on_stats(data: PackedByteArray) -> void:
@@ -170,7 +170,8 @@ func on_run_end(state: int, summary: Dictionary) -> void:
 func _on_local_input(id: int, cmd: InputCommand) -> void:
 	if id == local_id:
 		var keep_dash := _cmd.dash
-		_cmd = InputCommand.make(Vector2.ZERO if Sim.drop_locked(id) else cmd.move, cmd.dash or keep_dash)
+		var locked := Sim.drop_locked(id)   # the host ignores input until the wizard has landed: so must the prediction (a blink would jump and spend its cooldown)
+		_cmd = InputCommand.make(Vector2.ZERO if locked else cmd.move, (cmd.dash or keep_dash) and not locked)
 
 func _forward(method: String, args: Array) -> void:
 	Net.c_action.rpc_id(1, method, args)
@@ -234,7 +235,10 @@ func _send_inputs() -> void:
 func _seed_pred(r: Dictionary) -> void:
 	_pred = PlayerState.new()
 	var pl: PlayerState = Sim.players.get(local_id)
-	_pred.speed_mult = pl.speed_mult if pl else 1.0
+	if pl:
+		_pred.copy_move_traits_from(pl)
+	_pred.momentum = r.momentum
+	_pred.burst_left = r.burst
 	_pred.pos = r.pos
 	_pred.prev_pos = r.pos
 	_pred.facing = r.facing
@@ -259,7 +263,9 @@ func _reconcile(s: Dictionary) -> void:
 	while not _hist.is_empty() and _hist[0][0] <= ack:
 		_hist.pop_front()
 	var p := PlayerState.new()
-	p.speed_mult = _pred.speed_mult
+	p.copy_move_traits_from(_pred)
+	p.momentum = r.momentum
+	p.burst_left = r.burst
 	p.pos = r.pos
 	p.prev_pos = r.pos
 	p.facing = r.facing
@@ -319,6 +325,15 @@ func _apply_now(s: Dictionary) -> void:
 		am.state[i] = s.altars[i][1]
 		am.near_id[i] = s.altars[i][2]
 		am.timer[i] = s.altars[i][3] * AltarManager.COOLDOWN[am.tier[i]] if am.state[i] == AltarManager.State.DORMANT else 0.0
+	Sim.victory_wait = s.victory_wait
+	Sim.boss_won = s.boss_won
+	Sim.endless_from = s.endless_from
+	Sim.endless_bosses = s.endless_bosses
+	if s.endless and not Sim.endless:
+		Sim.endless = true
+		Sim.objectives.endless = true
+		Sim.endless_started.emit()
+	Sim.endless = s.endless
 	Sim.lives = s.lives
 	Sim.lives_timer = s.lives_t * PlayerState.CONFIG.coop_life_regen_s
 	var om := Sim.objectives
@@ -337,6 +352,17 @@ func _apply_now(s: Dictionary) -> void:
 		om.totems_total = ob.totems_total
 		om.inside = ob.inside
 		om.totem_pos = ob.totem_pos
+		if ob.kind >= ObjectiveManager.Kind.LIGHT:
+			om.pts = ob.pts
+			om.pt_val = ob.pt_val
+			om.order = ob.order
+			om.seq_t = ob.seq_t
+			om.carrier = ob.carrier
+			om.aux = ob.aux
+			om.lost = ob.lost
+			om.done_n = ob.done_n
+			om.total_n = ob.total_n
+			om.flash_n = ob.flash_n
 		if om._totem_uids.size() != ob.totems_left:
 			om._totem_uids.clear()
 			for k in ob.totems_left:

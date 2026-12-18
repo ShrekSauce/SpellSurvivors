@@ -13,6 +13,8 @@ signal damaged(pos: Vector2, amount: float, crit: bool, spell_id: String, owner:
 
 ## A player took a hit: damage dealt, and the direction the blow travelled (attacker -> player, unit; ZERO if unknown).
 signal player_hurt(player_id: int, amount: float, from_dir: Vector2)
+signal player_dodged(player_id: int, pos: Vector2)   # Dodge tome: a hit was avoided (Sim re-emits it)
+var rng_dodge: SimRng                                # set by Sim
 ## A boss took a hit from a player's spell (position, final damage, crit): presentation shakes / hit-stops on it.
 signal boss_hit(pos: Vector2, amount: float, crit: bool)
 
@@ -20,6 +22,14 @@ signal boss_hit(pos: Vector2, amount: float, crit: bool)
 signal shield_popped(pos: Vector2)
 ## The boss entered a new phase (0 based) at this position.
 signal boss_phase(phase: int, pos: Vector2)
+## A presentation burst (BURST_* kind, size = a scale hint): a splitter cracking apart, a centipede's last segment, a goblin portal.
+signal burst(pos: Vector2, kind: int, size: float)
+## The last segment of a centipede died: bonus gems (owner = the player credited with the kill).
+signal chain_cleared(pos: Vector2, owner: int, bonus_gems: int)
+## The treasure goblin was hit (rate limited): it sheds a coin here.
+signal coin_shed(pos: Vector2, uid: int)
+## The treasure goblin reached its portal and left (position, uid).
+signal goblin_escaped(pos: Vector2, uid: int)
 
 const SEP_RADIUS := 1.0
 const NO_HEADING := 1.0e9
@@ -49,6 +59,20 @@ const ST_BURROW := 5
 const ST_ERUPT := 6
 const ST_RAIN := 7
 const ST_ROAR := 8
+## A freshly split offspring flying outward (timer = pop time left; drawn as a hop), and the goblin leaving through its portal
+## (timer = seconds left; drawn shrinking and spinning). Both ride the snapshot's per-enemy timer byte like a telegraph does.
+const ST_POP := 9
+const ST_PORTAL := 10
+const GOBLIN_SHED_GAP := 0.1
+const POP_TIME := 0.5
+const POP_SPEED := 7.5
+const POP_DRAG := 3.5
+const BURST_SPLIT := 0
+const BURST_CHAIN_END := 1
+const BURST_PORTAL := 2
+const PORTAL_TIME := 1.1
+const GOBLIN_RADIUS := 0.45
+const CHAIN_KNOCK := 0.35    # knockback on a centipede: a segment's push is passed to the head at this share (the body is dragged along)
 ## Elite modifier bits (EnemyManager.mods). Rolled for elites by the wave director.
 const MOD_VOLATILE := 1
 const MOD_MOLTEN := 2
@@ -153,6 +177,22 @@ var decoy_radius := 1.2
 ## Players whose burning kills spread the burn (Kiln passive). player id -> true. Set by Sim.
 var spread_owners: Dictionary = {}
 
+## One live centipede: its segments' uids, head first. Positions of the followers are written by _follow_chains.
+class Chain extends RefCounted:
+	var uids := PackedInt32Array()
+	var ids := PackedInt32Array()     # type ids: head, body, tail
+	var n0 := 1                       # length at spawn (the speed-up reads alive / n0)
+	var phase := 0.0
+	var age := 0.0
+	var spacing := 0.95
+	var snap := 10.0
+	var dirty := false                # a member died: retype the survivors (head / body / tail) next tick
+	var owner := -1                   # last player to kill a segment (the bonus gems are credited to them)
+
+var _chains: Dictionary = {}          # chain id -> Chain
+var _next_chain := 1
+var _cidx: Dictionary = {}            # uid -> index of every centipede segment (rebuilt each tick, valid until the next sweep)
+var _building := false
 var _arena_half: float
 var _next_uid := 1
 var _hash: SpatialHash
@@ -247,13 +287,54 @@ func spawn(type_id: int, p: Vector2, kind: int = 0, hp_mult: float = 1.0, p_flan
 		EnemyDef.Behavior.BOSS:
 			timer[i] = 2.5
 			boss_info = {"name": d.display_name, "frac": 1.0, "phase": 0, "uid": uid[i]}
+		EnemyDef.Behavior.GOBLIN:
+			timer[i] = d.escape_time
+		EnemyDef.Behavior.CENTIPEDE:
+			if not _building:
+				_start_chain(i, type_id, d, kind, hp_mult, p, p_heading)
 	return i
+
+## A centipede head was spawned (or a lone segment, in dev lineups): give it its body, laid out straight behind it. The length
+## comes from the head's uid, so it is deterministic without a stream.
+func _start_chain(hi: int, type_id: int, d: EnemyDef, kind: int, hp_mult: float, p: Vector2, p_heading: float) -> void:
+	var ch := Chain.new()
+	var cid := _next_chain
+	_next_chain += 1
+	_chains[cid] = ch
+	ch.phase = uid[hi] * 1.7
+	ch.spacing = d.seg_spacing
+	ch.snap = d.snap_speed
+	var n := 1
+	if d.body_def != null:
+		var body_id := defs.find(d.body_def)
+		var tail_id := defs.find(d.tail_def) if d.tail_def != null else body_id
+		ch.ids = PackedInt32Array([type_id, body_id, tail_id])
+		n = d.segments_min + int(fposmod(uid[hi] * 0.618034, 1.0) * (d.segments_max - d.segments_min + 1))
+		n = clampi(n, 2, maxi(d.segments_max, 2))
+	else:
+		ch.ids = PackedInt32Array([type_id, type_id, type_id])
+	ch.n0 = n
+	ch.uids.append(uid[hi])
+	cyc[hi] = cid
+	aux[hi] = 0.0
+	var h := p_heading if p_heading < NO_HEADING * 0.5 else uid[hi] * 2.399963
+	var back := -Vector2.from_angle(h)
+	_building = true
+	for k in range(1, n):
+		var j := spawn(ch.ids[2] if k == n - 1 else ch.ids[1], p + back * (ch.spacing * k), kind, hp_mult, false, h)
+		cyc[j] = cid
+		aux[j] = float(k)
+		ch.uids.append(uid[j])
+	_building = false
 
 func tick(dt: float, players: Dictionary) -> void:
 	freeze_t = maxf(0.0, freeze_t - dt)
 	_sweep_dead()
 	if not _spawn_q.is_empty():
 		_flush_spawns()
+	if not _chains.is_empty():
+		_rebuild_cidx()
+		_fix_chains()
 	_targets.clear()
 	_target_vels.clear()
 	for id in players:
@@ -312,6 +393,28 @@ func _move(dt: float) -> void:
 			vel[i] = dir[i]
 			pos[i] = (p + dir[i] * dt).clamp(lo, hi)
 			continue
+		if state[i] == ST_POP:   # a split offspring flying outward: drag-slowed, no steering, then it chases
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+			else:
+				var pv := vel[i] * exp(-POP_DRAG * dt)
+				vel[i] = pv
+				pos[i] = (p + pv * dt).clamp(lo, hi)
+				continue
+		var t0 := type[i]
+		var bh0 := _t_behavior[t0]
+		if bh0 == EnemyDef.Behavior.GOBLIN:
+			mod_t[i] -= dt   # coin-shed cooldown (ticks even while it is held)
+			if _goblin_clock(i, dt):
+				continue   # stepping into its portal
+		elif bh0 == EnemyDef.Behavior.CENTIPEDE:
+			if aux[i] > 0.0:
+				continue   # a follower: _follow_chains places it
+			var cfx := _chain_fx(i)   # the head moves for the whole body: held when it, or half the segments, are
+			if cfx.x > 0.0:
+				frozen = true
+			spd_fx = minf(spd_fx, cfx.y)
 		if nt == 0 or frozen:
 			vel[i] = vel[i].lerp(Vector2.ZERO, blend) if nt == 0 else Vector2.ZERO
 			continue
@@ -362,6 +465,11 @@ func _move(dt: float) -> void:
 			EnemyDef.Behavior.BOSS:
 				desired = _boss_desire(i, t, p, best, dist, spd, dt)
 				override_vel = state[i] != ST_APPROACH
+			EnemyDef.Behavior.CENTIPEDE:
+				desired = _centipede_desire(i, t, p, best, dist, spd, dt)
+			EnemyDef.Behavior.GOBLIN:
+				desired = _goblin_desire(i, t, p, spd, dt)
+				override_vel = state[i] == ST_PORTAL
 			_:
 				pass
 		match bh:
@@ -394,7 +502,7 @@ func _move(dt: float) -> void:
 			heading[i] = hd
 			desired = Vector2.from_angle(hd) * (sqrt(dl2) * maxf(MIN_TURN_SPEED, cos(angle_difference(hd, want))))
 		# Separation from nearby enemies (capped neighbour count keeps clumps cheap).
-		var n := _hash.query_radius(p, SEP_RADIUS, pos, _near, SEP_MAX_NEIGHBORS + 1)
+		var n := 0 if (bh == EnemyDef.Behavior.CENTIPEDE or bh == EnemyDef.Behavior.GOBLIN) else _hash.query_radius(p, SEP_RADIUS, pos, _near, SEP_MAX_NEIGHBORS + 1)
 		var push := Vector2.ZERO
 		for k in n:
 			var j := _near[k]
@@ -419,7 +527,15 @@ func _move(dt: float) -> void:
 		desired += push * (spd * SEP_WEIGHT)
 		var v := vel[i].lerp(desired, blend)
 		vel[i] = v
-		pos[i] = (p + v * dt).clamp(lo, hi)
+		if bh == EnemyDef.Behavior.GOBLIN and m != null:   # the goblin respects walls, props and water: it has to weave round them
+			var np := m.advance(p, v * dt, GOBLIN_RADIUS).clamp(lo, hi)
+			pos[i] = np
+			# cornered? (a wall, a prop or the map edge swallowing the step): cyc counts the ticks, _goblin_desire turns it sideways
+			cyc[i] = mini(cyc[i] + 1, 600) if np.distance_to(p) < v.length() * dt * 0.4 and state[i] != ST_PORTAL else maxi(cyc[i] - 3, 0)
+		else:
+			pos[i] = (p + v * dt).clamp(lo, hi)
+	if not _chains.is_empty():
+		_follow_chains(dt)
 	if not _burn_acc.is_empty():
 		for o in _burn_acc:
 			var ps: PlayerStats = stats.get(o)
@@ -504,9 +620,18 @@ func ranged(dmg: float, src_type: int) -> float:
 	return dmg * ranged_mult if src_type >= 0 else dmg
 
 ## `from` is where the blow came from (an enemy or shot position); it gives the player_hurt event its direction.
-func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.INF) -> void:
+## `ticking` marks the damage ticks of standing in a ground hazard (zones, puddles): the Dodge tome never applies to those.
+func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.INF, ticking := false) -> void:
+	if not ticking and pl.dodge > 0.0 and rng_dodge != null and rng_dodge.randf() < pl.dodge_chance():
+		pl.hurt_cd = PlayerState.CONFIG.hurt_cooldown   # an avoided hit still uses up the i-frame window (no re-roll next tick)
+		player_dodged.emit(pl.id, pl.pos)
+		return
+	if pl.burst_bonus > 0.0:   # Alarm Bell: a hit that lands starts the speed burst
+		pl.burst_left = PlayerState.BURST_DURATION
 	dmg = maxf(1.0, dmg - pl.armor) # armor tome: flat reduction, a hit always deals at least 1
 	pl.stats.damage_taken += minf(dmg, pl.hp)
+	if not boss_info.is_empty():
+		pl.stats.boss_hits += 1   # Wardrobe: Scarecrow (kill the boss without being hit)
 	pl.stats.taken_by_type[enemy_type] = pl.stats.taken_by_type.get(enemy_type, 0.0) + minf(dmg, pl.hp)
 	pl.hp -= dmg
 	pl.hurt_cd = PlayerState.CONFIG.hurt_cooldown
@@ -524,8 +649,8 @@ func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.I
 ## Damages one enemy by index and triggers its hit flash.
 func damage_enemy(i: int, dmg: float, owner: int = -1, spell_id: String = "") -> void:
 	var st := state[i]
-	if st == ST_BURROW or st == ST_ERUPT:
-		return # a burrower underground can't be hit
+	if st == ST_BURROW or st == ST_ERUPT or st == ST_PORTAL:
+		return # a burrower underground (or a goblin stepping into its portal) can't be hit
 	if _t_unkill[type[i]] != 0:
 		flash[i] = FLASH_TIME
 		return
@@ -553,6 +678,9 @@ func damage_enemy(i: int, dmg: float, owner: int = -1, spell_id: String = "") ->
 	var s: PlayerStats = stats.get(owner)
 	if s:
 		s.add_damage(spell_id, dealt)
+	if _t_behavior[type[i]] == EnemyDef.Behavior.GOBLIN and mod_t[i] <= 0.0 and hp[i] > 0.0:
+		mod_t[i] = GOBLIN_SHED_GAP   # the treasure goblin sheds a coin every time it is hit (rate limited)
+		coin_shed.emit(pos[i], uid[i])
 
 ## Freeze pickup: every enemy stands still (and can't hurt anyone) for `t` seconds.
 func freeze(t: float) -> void:
@@ -615,13 +743,23 @@ func landing_blast(center: Vector2, r: float, owner: int, elite_frac: float) -> 
 ## Shoves every enemy within `r` of `center` away from it (a velocity impulse, so it plays out through the normal move).
 func knockback(center: Vector2, r: float, strength: float) -> void:
 	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var pushed: Dictionary = {}   # centipede chain id -> true: a body is dragged by its head once per shove
 	for k in n:
 		var j := _near[k]
 		if hp[j] <= 0.0 or elite[j] == 2:
 			continue
 		var off := pos[j] - center
 		var l := off.length()
-		vel[j] += (off / l if l > 0.001 else Vector2.RIGHT) * strength * (0.5 if elite[j] == 1 else 1.0)
+		var imp := (off / l if l > 0.001 else Vector2.RIGHT) * strength * (0.5 if elite[j] == 1 else 1.0)
+		if _t_behavior[type[j]] == EnemyDef.Behavior.CENTIPEDE and aux[j] > 0.0:
+			# A body segment is positioned by its leader, so a shove on it goes to the head at a small share (once per chain).
+			var ch: Chain = _chains.get(cyc[j])
+			var hi: int = _cidx.get(ch.uids[0], -1) if ch != null else -1
+			if hi >= 0 and not pushed.has(cyc[j]):
+				pushed[cyc[j]] = true
+				vel[hi] += imp * CHAIN_KNOCK
+			continue
+		vel[j] += imp
 
 ## Applies a status to one enemy index. Stun and root are shorter on elites and bosses.
 ## power: burn = damage per second, slow = fraction of speed removed (ignored for stun / root).
@@ -720,6 +858,34 @@ func blast_line(from: Vector2, dir: Vector2, length: float, half_width: float, d
 		if along < -r or along > length + r or absf(rel.cross(dir)) > r:
 			continue
 		damage_enemy(j, dmg, owner, spell_id)
+		hits += 1
+	return hits
+
+## Damages every enemy inside a wedge (Tentacle Slap): within `reach` of `from` and within `half_angle` radians of `dir`
+## (the foe's body radius widens both limits). `knock` shoves each hit foe along the line from `from` to it (halved on elites,
+## bosses are not shoved). Returns enemies hit.
+func blast_arc(from: Vector2, dir: Vector2, reach: float, half_angle: float, dmg: float, owner: int, spell_id: String,
+		knock := 0.0) -> int:
+	var n := _hash.query_radius(from, reach + _max_radius, pos, _near)
+	var hits := 0
+	var base_a := dir.angle()
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0:
+			continue
+		var off := pos[j] - from
+		var dist := off.length()
+		var rad := _t_radius[type[j]]
+		if dist > reach + rad:
+			continue
+		if dist > rad:   # inside the body of a foe standing on the root counts as in the arc
+			var slack := asin(minf(rad / dist, 1.0))
+			if absf(angle_difference(base_a, off.angle())) > half_angle + slack:
+				continue
+		damage_enemy(j, dmg, owner, spell_id)
+		if knock > 0.0 and hp[j] > 0.0 and elite[j] != 2:
+			var dn := off / dist if dist > 0.001 else dir
+			vel[j] += dn * knock * (0.5 if elite[j] == 1 else 1.0)
 		hits += 1
 	return hits
 
@@ -874,6 +1040,14 @@ func lure_nearby(center: Vector2, r: float, every: int) -> int:
 ## Removes every enemy (e.g. on victory).
 func clear() -> void:
 	count = 0
+	_chains.clear()
+	_cidx.clear()
+
+## Removes the unkillable enemies (the Shades) without counting kills: endless mode starts with the King dead.
+func despawn_unkillable() -> void:
+	for i in count:
+		if _t_unkill[type[i]] != 0:
+			hp[i] = DESPAWN_HP
 
 func _sweep_dead() -> void:
 	var i := 0
@@ -1406,7 +1580,10 @@ func _on_kill(i: int) -> void:
 		var growth := hp_max[i] / maxf(base, 0.001)
 		for k in d.split_count:
 			var a := uid[i] * 2.399963 + k * TAU / d.split_count
-			_spawn_q.append([_split_ids[t], p + Vector2.from_angle(a) * 0.5, 0, growth])
+			_spawn_q.append([_split_ids[t], p + Vector2.from_angle(a) * 0.5, 0, growth, a])   # the 5th entry: it pops outward along a
+		burst.emit(p, BURST_SPLIT, d.scale * (1.3 if elite[i] != 0 else 1.0))
+	if d.behavior == EnemyDef.Behavior.CENTIPEDE:
+		_chain_remove(i)
 	if not boss_info.is_empty() and boss_info.get("uid", -1) == uid[i]:
 		boss_info = {}
 
@@ -1416,3 +1593,208 @@ func _flush_spawns() -> void:
 	for e in q:
 		var j := spawn(e[0], e[1], e[2], e[3])
 		heading[j] = NO_HEADING
+		if e.size() > 4:   # a split offspring: flung outward, drawn hopping for POP_TIME
+			heading[j] = e[4]
+			state[j] = ST_POP
+			timer[j] = POP_TIME
+			vel[j] = Vector2.from_angle(e[4]) * POP_SPEED
+			flash[j] = FLASH_TIME * 1.5
+
+
+# ---- Centipede: a head and a chain of segments, every one a normal enemy with its own hp ---------------------------------
+# Rules (docs/ENEMY_DESIGN.md): killing any segment removes it and the survivors SNAP TOGETHER into one shorter centipede (a
+# middle kill never makes two); killing the head promotes the next segment; it speeds up as it shrinks; every segment drops
+# its own gems and the last one a bonus. Status effects: the head moves for the body, so it is held when it (or half the
+# segments) are stunned / rooted, and slowed by the chain's average. Knockback is passed to the head at CHAIN_KNOCK.
+
+func _rebuild_cidx() -> void:
+	_cidx.clear()
+	for i in count:
+		if _t_behavior[type[i]] == EnemyDef.Behavior.CENTIPEDE:
+			_cidx[uid[i]] = i
+
+## Retypes and renumbers every chain that lost a member (head / body / tail models, the follower rank in `aux`).
+func _fix_chains() -> void:
+	for cid in _chains.keys():
+		var ch: Chain = _chains[cid]
+		if not ch.dirty:
+			continue
+		ch.dirty = false
+		if ch.uids.is_empty():
+			_chains.erase(cid)
+			continue
+		var n := ch.uids.size()
+		for k in n:
+			var j: int = _cidx.get(ch.uids[k], -1)
+			if j < 0:
+				continue
+			aux[j] = float(k)
+			type[j] = ch.ids[0 if k == 0 else (2 if k == n - 1 else 1)]
+
+## A segment is being swept: drop it from its chain; the last one pays out the bonus gems.
+func _chain_remove(i: int) -> void:
+	var ch: Chain = _chains.get(cyc[i])
+	if ch == null:
+		return
+	var at := ch.uids.find(uid[i])
+	if at >= 0:
+		ch.uids.remove_at(at)
+	ch.dirty = true
+	if last_hit_owner[i] >= 0:
+		ch.owner = last_hit_owner[i]
+	if ch.uids.is_empty():
+		var d := defs[ch.ids[0]]
+		chain_cleared.emit(pos[i], ch.owner, d.finish_gems)
+		burst.emit(pos[i], BURST_CHAIN_END, 1.0)
+
+## (frozen, slow multiplier) of the chain the head `hi` leads.
+func _chain_fx(hi: int) -> Vector2:
+	var ch: Chain = _chains.get(cyc[hi])
+	if ch == null:
+		return Vector2(0.0, 1.0)
+	var n := ch.uids.size()
+	var held := 0
+	var slow := 0.0
+	for u in ch.uids:
+		var j: int = _cidx.get(u, -1)
+		if j < 0:
+			slow += 1.0
+			continue
+		if stun_t[j] > 0.0 or root_t[j] > 0.0:
+			held += 1
+		slow += slow_f[j] if slow_t[j] > 0.0 else 1.0
+	return Vector2(1.0 if held * 2 >= n else 0.0, slow / maxf(n, 1.0))
+
+## The head: swings its heading either side of "straight at the nearest wizard" (the weave), faster the shorter it gets, and
+## keeps going when it reaches them (it coils round them rather than stopping).
+func _centipede_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	var to := (best - p) / maxf(dist, 0.001)
+	var ch: Chain = _chains.get(cyc[i])
+	if ch == null:
+		return to * spd
+	ch.age += dt
+	spd *= 1.0 + d.shrink_speed * (1.0 - float(ch.uids.size()) / float(maxi(ch.n0, 1)))
+	var amp := d.weave_amp * clampf(dist / 7.0, 0.3, 1.0)
+	return to.rotated(sin(TAU * d.weave_hz * ch.age + ch.phase) * amp) * spd
+
+## After everyone has moved: every follower is pulled to within `spacing` of the one ahead (a rope). A gap (a dead segment, or a
+## shove on the head) closes at `snap` u/s, so the body visibly snaps together instead of teleporting.
+func _follow_chains(dt: float) -> void:
+	if freeze_t > 0.0:
+		return
+	var lo := Vector2(-_arena_half, -_arena_half)
+	var hi := Vector2(_arena_half, _arena_half)
+	for cid in _chains:
+		var ch: Chain = _chains[cid]
+		var h: int = _cidx.get(ch.uids[0], -1) if not ch.uids.is_empty() else -1
+		if h < 0:
+			continue
+		var lead := pos[h]
+		for k in range(1, ch.uids.size()):
+			var j: int = _cidx.get(ch.uids[k], -1)
+			if j < 0 or hp[j] <= 0.0:
+				continue   # flagged dead this tick: still draws where it fell; the next sweep closes the chain
+			var off := lead - pos[j]
+			var l := off.length()
+			if l > ch.spacing:
+				var step := minf(l - ch.spacing, ch.snap * dt)
+				pos[j] = (pos[j] + off * (step / l)).clamp(lo, hi)
+				heading[j] = off.angle()
+			elif l > 0.001:
+				heading[j] = off.angle()
+			vel[j] = (pos[j] - prev_pos[j]) / dt
+			lead = pos[j]
+
+## Number of live segments in the chain of the centipede at index i (1 for anything else).
+func chain_length(i: int) -> int:
+	var ch: Chain = _chains.get(cyc[i])
+	return 1 if ch == null or _t_behavior[type[i]] != EnemyDef.Behavior.CENTIPEDE else ch.uids.size()
+
+## Head index of every live centipede (dev / tests).
+func centipede_heads() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in count:
+		if _t_behavior[type[i]] == EnemyDef.Behavior.CENTIPEDE and aux[i] == 0.0 and hp[i] > 0.0:
+			out.append(i)
+	return out
+
+# ---- Treasure goblin -------------------------------------------------------------------------------------------------------
+# Runs from the wizards (away from all of them, nearer ones counting more, so two wizards on opposite sides pin it), steers by
+# probing the map for free ground, weaves, and sprints when one gets close. A clock (`timer`) runs from its spawn; at zero it
+# steps into a portal and is gone. It deals no damage. Coins shed per hit: `coin_shed`; the kill and the escape are handled by
+# MapEventManager / Sim.
+
+## The goblin's escape clock runs whatever happens to it (held, chilled, hit). Returns true while it stands in its portal.
+func _goblin_clock(i: int, dt: float) -> bool:
+	timer[i] -= dt
+	if state[i] == ST_PORTAL:
+		vel[i] = Vector2.ZERO
+		if timer[i] <= 0.0:
+			goblin_escaped.emit(pos[i], uid[i])
+			hp[i] = DESPAWN_HP
+		return true
+	if timer[i] <= 0.0:
+		state[i] = ST_PORTAL
+		timer[i] = PORTAL_TIME
+		vel[i] = Vector2.ZERO
+		burst.emit(pos[i], BURST_PORTAL, 1.0)
+		return true
+	return false
+
+const GOBLIN_PROBES := [0.0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.2, -2.2, PI]
+
+func _goblin_desire(i: int, t: int, p: Vector2, spd: float, dt: float) -> Vector2:
+	var d := defs[t]
+	spd /= maxf(speed_mult, 1.0)   # the late-run enemy speed ramp never lets it outrun a wizard
+	# away from the wizards, nearer ones weighing more
+	var away := Vector2.ZERO
+	var nearest_d := INF
+	for k in _targets.size():
+		var off := p - _targets[k]
+		var l2 := maxf(off.length_squared(), 0.25)
+		nearest_d = minf(nearest_d, sqrt(l2))
+		away += off / l2
+	if away.length_squared() < 0.0001:
+		away = Vector2.from_angle(uid[i] * 2.399963)
+	# The rim: never run into it, slide along it (a pull toward the middle made a tug of war with "away" and it circled in place).
+	var aw := away.normalized()
+	for ax in 2:
+		var c: float = p[ax]
+		if absf(c) > 36.0 and signf(aw[ax]) == signf(c):
+			aw[ax] *= 1.0 - smoothstep(36.0, 42.0, absf(c))
+	if aw.length_squared() < 0.0004:
+		aw = -p.normalized()   # a corner: back out toward the middle
+	var base := aw.angle()
+	var cornered: bool = cyc[i] > 15
+	if cornered:   # pinned against something: slide along it (the side flips every 1.5 s so it cannot oscillate in a corner)
+		base += (PI * 0.5 if (uid[i] + int(aux[i] / 1.5)) % 2 == 0 else -PI * 0.5)
+	# panic sprint when someone gets close (dir.x = sprint seconds left, dir.y = cooldown)
+	dir[i].y -= dt
+	if dir[i].x > 0.0:
+		dir[i].x -= dt
+		spd *= d.sprint_mult
+	elif nearest_d < 3.4 and dir[i].y <= 0.0:
+		dir[i].x = 0.9
+		dir[i].y = 5.0
+	aux[i] += dt
+	base += sin(aux[i] * 2.3 + uid[i]) * 0.45   # the weave
+	var cur := heading[i] if heading[i] < NO_HEADING * 0.5 and not cornered else base
+	var best_a := base
+	var best_s := -INF
+	for off in GOBLIN_PROBES:
+		var a: float = base + off
+		var score := cos(off) * 1.0 - absf(angle_difference(a, cur)) * 0.22
+		if map != null:
+			var dv := Vector2.from_angle(a)
+			var clear := 0.0
+			for stepd in [1.2, 2.4, 3.8]:
+				if map.spawn_ok(p + dv * stepd, GOBLIN_RADIUS + 0.1):
+					clear = stepd
+				else:
+					break
+			score += clear * (1.2 if cornered else 0.45) - (1.2 if clear < 1.2 else 0.0)
+		if score > best_s:
+			best_s = score
+			best_a = a
+	return Vector2.from_angle(best_a) * spd

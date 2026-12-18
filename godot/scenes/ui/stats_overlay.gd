@@ -220,12 +220,21 @@ class StatsPanel extends Control:
 			tok.append("Dmg %+d%%" % roundi((p.damage_mult - 1.0) * 100.0))
 		if absf(p.cooldown_mult - 1.0) > 0.004:
 			tok.append("Cooldown %+d%%" % roundi((p.cooldown_mult - 1.0) * 100.0))
-		if absf(p.speed_mult - 1.0) > 0.004:
-			tok.append("Speed %+d%%" % roundi((p.speed_mult - 1.0) * 100.0))
+		var spd := minf(p.speed_mult, 1.0 + PlayerState.CONFIG.max_move_speed_bonus)   # shown capped, like the walk
+		if absf(spd - 1.0) > 0.004:
+			tok.append("Speed %+d%%" % roundi((spd - 1.0) * 100.0))
 		if p.armor > 0.0:
 			tok.append("Armor %d" % roundi(p.armor))
 		if p.luck > 0.0:
 			tok.append("Luck %d%%" % roundi(p.luck * 100.0))
+		if p.dodge > 0.0:
+			tok.append("Dodge %d%%" % roundi(p.dodge_chance() * 100.0))
+		if p.has_ability():
+			tok.append("%s %.1fs" % ["Blink" if p.can_blink else "Dash", p.ability_cd])
+		if p.momentum_max > 0.0:
+			tok.append("Run +%d%%" % roundi(p.momentum_max * 100.0))
+		if p.burst_bonus > 0.0:
+			tok.append("Hit +%d%%" % roundi(p.burst_bonus * 100.0))
 		var lines: Array = []
 		for k in range(0, tok.size(), 3):
 			lines.append("   ".join(tok.slice(k, k + 3)))

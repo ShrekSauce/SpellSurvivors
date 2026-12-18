@@ -22,6 +22,14 @@ const PARAMS := {
 	"burrower":   {"step_hz": 1.6, "waddle_amp": 0.16, "bob_amp": 0.02,  "squash_amp": 0.05, "lag_amp": 0.14, "lean_amp": 0.08, "body_h": 0.8},   # slither
 	"totem":      {},  # static
 	"hollow_sexton": {"step_hz": 0.4, "waddle_amp": 0.02, "bob_amp": 0.10, "squash_amp": 0.0, "lag_amp": 0.05, "lean_amp": 0.02, "float_mix": 1.0, "body_h": 3.8},   # drifts
+	# 2026-12-18: the Broodmother family, the centipede and the treasure goblin
+	"broodmother": {"step_hz": 0.9, "waddle_amp": 0.05, "bob_amp": 0.03, "squash_amp": 0.18, "lag_amp": 0.05, "lean_amp": 0.02, "body_h": 1.2},   # heavy jelly wobble
+	"brood_spawn": {"step_hz": 1.4, "waddle_amp": 0.05, "bob_amp": 0.04, "squash_amp": 0.2, "lag_amp": 0.05, "lean_amp": 0.02, "body_h": 0.76},
+	"brood_mite":  {"step_hz": 2.6, "waddle_amp": 0.06, "bob_amp": 0.05, "squash_amp": 0.2, "lag_amp": 0.05, "lean_amp": 0.03, "body_h": 0.5},
+	"centipede_head": {"step_hz": 2.0, "waddle_amp": 0.06, "bob_amp": 0.012, "squash_amp": 0.0, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 0.8},   # each segment has its own phase: the body ripples
+	"centipede_body": {"step_hz": 2.0, "waddle_amp": 0.12, "bob_amp": 0.012, "squash_amp": 0.0, "lag_amp": 0.0, "lean_amp": 0.0, "body_h": 0.55},
+	"centipede_tail": {"step_hz": 2.0, "waddle_amp": 0.12, "bob_amp": 0.012, "squash_amp": 0.0, "lag_amp": 0.0, "lean_amp": 0.0, "body_h": 0.55},
+	"treasure_goblin": {"step_hz": 3.2, "waddle_amp": 0.12, "bob_amp": 0.06, "squash_amp": 0.1, "lag_amp": 0.05, "lean_amp": 0.05, "body_h": 1.1},   # scampers
 	"brute_king": {"step_hz": 0.5, "waddle_amp": 0.04, "bob_amp": 0.05,  "squash_amp": 0.10, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 3.7},
 }
 
@@ -44,4 +52,7 @@ static func material_for(model: String, base: ShaderMaterial) -> ShaderMaterial:
 	if model == "hollow_sexton" and float(m.get_shader_parameter("rim_strength")) > 0.0:
 		m.set_shader_parameter("rim_color", Vector3(0.8, 0.55, 1.0))   # lilac rim on the boss layer instead of the pink elite glow (keeps the plum coat)
 		m.set_shader_parameter("rim_strength", 0.3)
+	if model == "treasure_goblin" and float(m.get_shader_parameter("rim_strength")) > 0.0:
+		m.set_shader_parameter("rim_color", Vector3(1.0, 0.8, 0.25))   # a gold rim on the elite layer instead of the pink one
+		m.set_shader_parameter("rim_strength", 0.55)
 	return m

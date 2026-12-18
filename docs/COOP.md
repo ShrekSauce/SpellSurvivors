@@ -83,3 +83,7 @@ Automated checks: `bash godot/tools/net_test.sh` runs a headless host and client
 - On join a client sends its ranks with `c_hello`; the host sanitizes them (known upgrades, 0..max) into the roster entry (`meta`), the roster goes to everyone, and every peer passes `e.meta` to `Sim.add_player`. Each player's upgrades apply to their own wizard only, in the sim (host-authoritative). The host does not verify ownership.
 - At run end each player banks the run's gold (the end-screen "Gold earned" figure, team total) and updates their own unlock counters from the host's summary. Nothing else is shared.
 - A wizard locked on a player's machine cannot be picked there (the lobby's WIZARD screen is the normal select). Dev: `--meta-loadout=hp:5,armor:4` fakes a loadout (used by `tools/net_test.sh` for the client).
+
+## Skins and emotes (2026-12-18)
+- Each wizard can wear a skin chosen in the **Wardrobe** (main menu). The choice travels with the wizard pick: the roster entry has a `skin` (`c_hello(wizard, auto_ready, meta, name, skin)` and `c_set_wizard(id, skin)`), the host cleans it (unknown or another wizard's id = default) and everyone shows it. Skin ownership is not verified by the host. Achievement progress is local to each player's own save and judged per player at the end of the run.
+- **Emotes:** keys 1-4 send an emote bubble above your wizard, seen by everyone. A client forwards the press to the host (`send_emote` action), the host rate-limits it to 1 per second per player and broadcasts the `player_emote` event (last row of the event table).

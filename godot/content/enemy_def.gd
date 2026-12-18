@@ -4,7 +4,8 @@ extends Resource
 
 enum MeshKind { CAPSULE, SPHERE, BOX, CYLINDER, CONE }
 ## Per-type behaviour, dispatched in EnemyManager.
-enum Behavior { CHASE, CASTER, CHARGER, SPITTER, HEXER, WARDEN, BURROWER, TOTEM, BOSS }
+## CENTIPEDE: a head (the def with `body_def` set) trailing a chain of segments, each its own enemy; GOBLIN: the treasure goblin (flees).
+enum Behavior { CHASE, CASTER, CHARGER, SPITTER, HEXER, WARDEN, BURROWER, TOTEM, BOSS, CENTIPEDE, GOBLIN }
 ## What a kill leaves behind (phase 4). EXPLODE: a pulsing circle that detonates (hurts players AND enemies); SPLIT: smaller enemies.
 enum OnDeath { NONE, EXPLODE, SPLIT }
 ## DIRECT aims at the player; INTERCEPT aims at the player's predicted position.
@@ -39,6 +40,7 @@ enum Steer { DIRECT, INTERCEPT }
 @export var mix_fade := 60.0           # seconds to fade in to its full weight
 @export var in_ring := true            # may appear in encircle rings
 @export var can_be_elite := true       # may be drawn for elite spawns
+@export var trickle := true             # may be added by the over-quota trickle (one group of every unlocked type per tick); off for the big specials
 
 @export_group("Caster")
 @export var band_min := 8.0            # preferred distance band to the player
@@ -126,6 +128,23 @@ enum Steer { DIRECT, INTERCEPT }
 @export var toll_radius := 5.5         # kind 1: the bell's inner circle (around the boss)
 @export var spade_length := 16.0       # kind 1: spade-sweep line length
 @export var spade_half_width := 1.3
+
+@export_group("Centipede")
+@export var body_def: EnemyDef         # head def only: what the middle segments are (a CENTIPEDE def without body_def is a segment)
+@export var tail_def: EnemyDef         # head def only: the last segment
+@export var segments_min := 8          # head def only: total length at spawn (head + body + tail), picked from the uid
+@export var segments_max := 12
+@export var seg_spacing := 0.95        # distance between segment centres
+@export var weave_amp := 0.9           # radians the head's heading swings either side of "straight at the player"
+@export var weave_hz := 0.42
+@export var shrink_speed := 0.6        # speed gain at length 1: x(1 + this * (1 - alive / spawned))
+@export var snap_speed := 10.0         # how fast a gap left by a dead segment closes (u/s)
+@export var finish_gems := 6           # bonus gems when the last segment dies
+
+@export_group("Treasure goblin")
+@export var escape_time := 35.0        # seconds before it leaves through its portal
+@export var sprint_mult := 1.35        # speed multiplier of its panic sprint (a wizard got close)
+@export var coin_value := 2            # gold per coin it sheds when hit (plus a point per 5 minutes)
 
 func model_name() -> String:
 	return model if model != "" else display_name.to_lower().replace(" ", "_")

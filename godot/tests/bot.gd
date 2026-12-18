@@ -2,8 +2,8 @@ class_name AutoBot
 extends RefCounted
 ## Phase 8 autoplay bot. Drives player 0 through the normal InputCommand path and answers every pause (level-up,
 ## chest, shrine / augment pick) with a picker. Two skills:
-##   skilled  kites away from the crowd, sidesteps hazard telegraphs and zones, stays on the map, dashes out of
-##            trouble, grabs chests it can afford, charge shrines, now and then an objective, picks by priority.
+##   skilled  kites away from the crowd, sidesteps hazard telegraphs and zones, stays on the map, uses the Dash / Blink
+##            tome (if it has one) to break out of a crowd, grabs chests it can afford, charge shrines, now and then an objective, picks by priority.
 ##   careless wanders or walks into the crowd, ignores telegraphs, picks cards at random.
 ## Own seeded RNG, so a (seed, skill) pair replays identically. Sim-only: no nodes.
 
@@ -13,7 +13,7 @@ const NEAR := 10.0               # enemies closer than this count for kiting
 const MAX_NEAR := 56
 
 var skilled := true
-## "" = by `skilled`. "stationary": never moves or dashes (picks upgrades like the skilled bot); "wander": walks one
+## "" = by `skilled`. "stationary": never moves or uses the ability (picks upgrades like the skilled bot); "wander": walks one
 ## straight line at a time straight through whatever is in the way (turns only at the map edge), picks like skilled.
 ## Balance probes for "the waves must force movement" (docs/DECISIONS.md, Playtest pass 2026-12-17).
 var mode := ""
@@ -183,7 +183,7 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 	if p.distance_to(_stuck_ref) > 0.8:
 		_stuck_ref = p
 		_stuck_since = t
-	elif _goal != Vector2.INF and t - _stuck_since > 4.0 and not (_goal_kind in ["altar", "shrine", "hold", "stand"] and p.distance_to(_goal) < 2.5):
+	elif _goal != Vector2.INF and t - _stuck_since > 4.0 and not (_goal_kind in ["altar", "shrine", "hold", "stand", "obj2"] and p.distance_to(_goal) < 2.5):
 		_blacklist[_goal_kind + str(_goal)] = t + 90.0
 		_goal = Vector2.INF
 		_stuck_since = t
@@ -193,11 +193,11 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 	if _goal != Vector2.INF:
 		var to := _goal - p
 		var gd := to.length()
-		if gd < 0.8 and _goal_kind != "stand" and _goal_kind != "altar":
+		if gd < 0.8 and _goal_kind != "stand" and _goal_kind != "altar" and _goal_kind != "obj2":
 			_goal = Vector2.INF
 		else:
 			goal_dir = to / maxf(gd, 0.001)
-			if _goal_kind in ["shrine", "hold", "altar"] and gd < 1.2:
+			if _goal_kind in ["shrine", "hold", "altar", "obj2"] and gd < 1.2 and not (_goal_kind == "obj2" and Sim.objectives.kind in [ObjectiveManager.Kind.SHARDS, ObjectiveManager.Kind.ORB]):
 				goal_dir = Vector2.ZERO   # in the circle: stand
 	# hazards
 	var hz := _hazard_snapshot()
@@ -218,7 +218,9 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 	if best_d != Vector2.ZERO:
 		_last_dir = best_d
 	_dir = best_d
-	# (no dash: removed from the game 2026-12-17)
+	# Dash / Blink tome (Space): used to break out when the crowd is on top of us, along the escape direction chosen above
+	if pl.has_ability() and pl.dash_cd_left <= 0.0 and _dir != Vector2.ZERO and closest < 1.6 and close_n >= 2:
+		_dash_next = true
 	crowd_danger = float(close_n)
 
 func _score_dir(p: Vector2, d: Vector2, ep: PackedVector2Array, ew: PackedFloat32Array, hz: Array,
@@ -320,6 +322,14 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 					_goal = Vector2.INF
 		if _goal_kind == "hold" and Sim.objectives.state == ObjectiveManager.State.NONE:
 			_goal = Vector2.INF
+		if _goal_kind == "obj2":
+			# the 2026-12-18 objectives: the target moves (the light, the next brazier, the orb), so it is re-asked every decision
+			var tgt := Sim.objectives.bot_target(pl.pos, player_id)
+			if tgt == Vector2.INF or pl.hp / pl.max_hp < 0.35:
+				_goal = Vector2.INF
+			else:
+				_goal = tgt
+				_goal_until = t + 10.0
 		if _goal != Vector2.INF:
 			return
 	var p := pl.pos
@@ -358,6 +368,17 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 		if bi >= 0:
 			_set_goal(Sim.chests.pos[bi], "mapchest", t, 40.0)
 			return
+	# the 2026-12-18 objectives (light, rifts, orb, shards, braziers) are timed and worth more than a shrine detour
+	var o2 := Sim.objectives
+	if o2.state != ObjectiveManager.State.NONE and o2.kind >= ObjectiveManager.Kind.LIGHT and hp_frac > 0.5:
+		if _obj_seen != o2.started_count:
+			_obj_seen = o2.started_count
+			_obj_skip[_obj_seen] = rng.randf() < 0.45
+		if not _obj_skip.get(_obj_seen, false):
+			var tgt3 := o2.bot_target(p, player_id)
+			if tgt3 != Vector2.INF:
+				_set_goal(tgt3, "obj2", t, 10.0)
+				return
 	# charge shrines (always), curse shrines (healthy and only sometimes)
 	var si := -1
 	var sd := 45.0
@@ -398,9 +419,15 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 			_obj_seen = o.started_count
 			_obj_skip[_obj_seen] = rng.randf() < 0.45
 		if not _obj_skip.get(_obj_seen, false) and o.kind != ObjectiveManager.Kind.HUNT:
-			var kindname := "hold" if o.kind == ObjectiveManager.Kind.HOLD else "obj"
-			_set_goal(o.center, kindname, t, 70.0)
-			return
+			if o.kind >= ObjectiveManager.Kind.LIGHT:
+				var tgt2 := o.bot_target(p, player_id)
+				if tgt2 != Vector2.INF:
+					_set_goal(tgt2, "obj2", t, 10.0)
+					return
+			else:
+				var kindname := "hold" if o.kind == ObjectiveManager.Kind.HOLD else "obj"
+				_set_goal(o.center, kindname, t, 70.0)
+				return
 	# gems / coins when it is quiet
 	if closest > 6.0:
 		var gb := Vector2.INF
@@ -514,7 +541,8 @@ func _card_score(c: Dictionary, pl: PlayerState) -> float:
 			var id: String = c["id"]
 			var base: float = {"damage": 52.0, "cooldown": 44.0, "projectiles": 44.0, "area": 42.0, "crit": 38.0, "max_hp": 38.0,
 				"armor": 36.0, "regen": 34.0, "duration": 34.0, "move_speed": 30.0, "magnet": 26.0, "xp": 28.0,
-				"luck": 24.0, "curse": -50.0}.get(id, 20.0)
+				"luck": 24.0, "curse": -50.0, "dodge": 40.0, "blink": 31.0, "dash": 29.0, "pinwheel": 27.0,
+				"alarm_bell": 25.0}.get(id, 20.0)
 			base *= 1.0 + 0.1 * float(c.get("mult", 1.0) - 1.0)
 			return base
 	return 0.0

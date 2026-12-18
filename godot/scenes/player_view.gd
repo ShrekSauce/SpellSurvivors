@@ -34,10 +34,12 @@ func _ready() -> void:
 func _build_model() -> void:
 	var p: PlayerState = Sim.players.get(player_id)
 	var wiz := WizardDef.by_id(p.wizard_id if p else GameSettings.wizard)
-	_model = wiz.model_scene.instantiate()
+	var skin := p.skin_id if p else Meta.skin_of(wiz.id)   # cosmetic, from the join data (co-op: the roster)
+	_model = SkinDefs.scene_for(wiz.id, skin).instantiate()
 	_model.scale = Vector3.ONE * MODEL_SCALE
 	_body.add_child(_model)
 	_anim = WizardAnim.new(_model)
+	SkinFx.setup(_anim, skin)
 	for n in _model.find_children("*", "GeometryInstance3D", true, false):
 		_meshes.append(n)
 	_trail = Vfx.make_dash_trail(wiz.accent_color.lerp(Vfx.COL_DASH, 0.5))

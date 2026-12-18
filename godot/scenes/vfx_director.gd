@@ -33,6 +33,8 @@ func _ready() -> void:
 	Sim.player_leveled.connect(_on_player_leveled)
 	Sim.player_dash.connect(_on_player_dash)
 	Sim.player_dash_end.connect(_on_player_dash_end)
+	Sim.player_blink.connect(_on_player_blink)
+	Sim.player_dodged.connect(_on_player_dodged)
 	Sim.enemy_proj_hit.connect(_on_enemy_proj_hit)
 	Sim.spell_gained.connect(_on_spell_gained)
 	Sim.landing_slam.connect(_on_landing_slam)
@@ -159,6 +161,13 @@ func _on_player_dash(_player_id: int, pos: Vector2, dir: Vector2) -> void:
 
 func _on_player_dash_end(_player_id: int, pos: Vector2) -> void:
 	Vfx.play("dash_land", pos)
+
+func _on_player_blink(_player_id: int, from: Vector2, to: Vector2) -> void:
+	Vfx.play("blink_out", from)
+	Vfx.play("blink_in", to)
+
+func _on_player_dodged(_player_id: int, pos: Vector2) -> void:
+	Vfx.play("dodge_puff", pos)
 
 func _on_enemy_proj_hit(pos: Vector2) -> void:
 	Vfx.play("enemy_orb_burst", pos, {"hostile": true})

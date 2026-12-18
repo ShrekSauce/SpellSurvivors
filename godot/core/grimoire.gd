@@ -23,7 +23,8 @@ static func load_file() -> void:
 	f.close()
 	if data is Dictionary and data.get("discovered") is Array:
 		for id in data["discovered"]:
-			_found[str(id)] = true
+			var sid := str(id)
+			_found[Sim.LEGACY_SPELL_IDS.get(sid, sid)] = true   # retired ids (Wisp Choir, Ember Sprites) carry over to their remakes
 
 static func save() -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)

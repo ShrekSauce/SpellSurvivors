@@ -52,6 +52,48 @@ Status: **fusions (all 18), evolutions and the Grimoire are implemented** (phase
 
 Doubled forms (one line each, later): Bolt → *Barrage*, Orbit → *Twin Rings*, Nova → *Avalanche*, Fireball → *Inferno*, Chain → *Tempest*, Thornline → *Overgrowth*.
 
+## New base spells (2026-12-18)
+Eight spells added to the card pool as ordinary base spells (Lv 1-8, same upgrade structure, offered on level-up like the others). All data-driven `SpellDef` .tres in `content/spells/`, listed in `ProgressionConfig.spell_pool` (now 16). New `SpellDef.Kind` values are appended (numbers are stored in .tres files): TENTACLE 9, GARLIC 10, TRAIL 11, BLASTS 12, MEGABOMB 13, TRAPS 14, RICOCHET 15, TIMEBOMB 16. `SpellDef.enabled` (default true) takes a spell out of every hand: **Time Bomb is the "maybe" spell, set `enabled = false` in `content/spells/time_bomb.tres` to switch it off**. None of them has a fusion or evolution except Traps (below); a max-level spell with no recipe simply never shows a recipe card or glow.
+
+| Spell | Lv 1 | Lv 8 | Best tome (sanity check only, nothing is linked) |
+|---|---|---|---|
+| Tentacle Slap | 1 tentacle, 22 dmg, 52 degree arc, heavy shove, cd 1.5 s | 8 tentacles (each picks its own target), 53 dmg, 107 degree arc, cd 0.97 s | Cooldown |
+| Garlic | ring r 2.6, 4 dmg per 0.5 s tick inside only, slight push | r 4.8, 40 per tick; ring of runes, floating cloves (3 -> 7) | Area |
+| Trail | orange fire patches left while walking (r 1.1), 36 dmg per tick, last 2.4 s | r 1.65, 175 per tick, last 7.1 s | Duration |
+| Delayed Blasts | marks 3 foes, each blasts after 0.9 s (r 1.5, 28 dmg), cd 2.4 s | 6 marks, r 2.7, 116 dmg, cd 1.56 s | Area |
+| Mega Bomb | one huge slow bomb at the biggest crowd every 10 s (r 4, 120 dmg) | 2 bombs, r 6, 708 dmg, cd 7 s | Damage |
+| Traps | a trap behind the wizard while walking; arms after 0.6 s, bursts (r 2, 70 dmg, 0.8 s root) when a foe steps on it, cd 1.4 s | 4 traps per cast, r 2.8, 364 dmg, cd 0.91 s | - (evolves alone) |
+| Ricochet | a big pink ball hits 4 foes in a row (3 bounces), 13 dmg | 2 balls, 7 hits each (6 bounces), 29 dmg | - |
+| Time Bomb | 1 bomb sticks to a foe, 2 s countdown, then blasts (r 2.2, 28 dmg), cd 2.6 s | 4 bombs, r 3.3, 87 dmg, cd 1.7 s | - |
+
+Rules and numbers as built:
+- **Tentacle Slap:** `count_every 1`: one tentacle per level. Each picks one of the nearest foes (fans out around the aim with fewer foes than tentacles); half-arc is `radius_at(level)`, capped at 1.35 rad; the hit lands `SLAP_DELAY` (0.22 s) after the event, staggered 0.07 s per tentacle. `EnemyManager.blast_arc` damages a wedge and shoves (bosses not at all, elites half). Fast cooldown matters most (cd 1.5 s).
+- **Garlic:** not cast on a cooldown: `SpellSystem._garlic` ticks `hit_cooldown` (0.5 s, scaled by Rapid) and hits everything inside `radius_for` (Area tome, Bigger). Dead wizard = no ward. Visual: rune ring + hexagram on the ground (`spell_ground.gdshader` kind 4), pale cloves floating round the ring and a small bulb charm by the wizard.
+- **Trail:** drops a patch every `range` (0.8) units walked; none while standing still. Patches live `duration_at(level)` (2.4 s at Lv 1, 7.1 s at Lv 8, scaled by the Duration tome) and hurt every `hit_cooldown` (0.35 s) what stands in them. Capped at 90 live patches (`TRAIL_MAX`).
+- **Delayed Blasts:** marks the foes nearest the wizard (not already marked), staggered 0.12 s; a ground telegraph (outer ring, converging ring, fill that brightens) for the 0.9 s fuse, then a blast.
+- **Mega Bomb:** aims at the foe with most neighbours within the blast radius (cluster centre), flight 0.9-1.7 s by distance, ground target ring + hatch the whole flight, a huge shadow-casting bomb mesh that arcs high, shockwave + scorch + screen shake on impact.
+- **Traps:** drop point behind the wizard (opposite its facing); standing still never stacks traps (`TRAP_REARM_GAP` 1.3; the cooldown stays ready); cap 10 per player (`TRAP_CAP`, oldest goes). A trap fades after `duration` (22 s). Chartreuse sigil plate that dims while arming.
+- **Ricochet:** an ordinary projectile with the `F_BOUNCE` flag: after each hit `ProjectileManager._bounce` re-aims it at the nearest of the three nearest foes it has not just hit (`BOUNCE_RANGE` 7) and extends its life; `pierce` = number of bounces (Piercing augment adds 2), hits = pierce + 1. Straight light streak between hops (not lightning, to stay apart from Chain Spark).
+- **Time Bomb:** sticks to a foe (the one with most neighbours first), a blinking lamp and a Label3D countdown ride on the enemy, then a blast around where it is when it pops (a dead carrier still pops). Cap 14 live.
+- **Augments:** Echo is not offered for the always-on Garlic / Trail; Extra (+1 count) is not offered for them either; Rapid, Bigger apply to all; Ricochet takes the projectile augments (Piercing = +2 bounces).
+- **Co-op:** persistent state (projectiles) is in snapshots; everything else is one of the existing `fx_event` frames (`tentacle`, `garlic_tick`, `trail_seg`, `mark`, `mark_pop`, `bomb_throw`, `bomb_blast`, `trap_set`, `trap_burst`, `trap_gone`, `bounce`, `timebomb_stick`, `timebomb_pop`), so no new codec rows were needed; `SpellFx` renders them on the client. The Garlic ring is drawn from the replicated player spell list.
+- **Traps replaces Wisp Familiar.** Wisp Familiar is out of the pool and every hand (`ProgressionConfig.spell_pool`). Old saves still load: `Sim.LEGACY_SPELL_IDS` maps `wisp_familiar -> traps`, `wisp_choir -> rune_minefield`, `ember_sprites -> cinder_mines` (spell lookups, net player detail, Grimoire discoveries). The old Wisp .tres / assets stay on disk, unused.
+- **Provisional remakes** (name and behaviour not decided with 👤): Rune Minefield (Traps evolution, Lv 1-3, three traps in a triangle, chain burst) and Cinder Mines (Traps + Fireball, Lv 1-5, traps burst as fireballs). Their icons `evo_rune_minefield` / `fusion_cinder_mines` are placeholders.
+
+### DPS (tests/dps_probe.gd --bases: 15 s, 24 tough chasing foes, invulnerable wizard; per second)
+| Spell | Lv 1 | Lv 8 |
+|---|---|---|
+| Magic Bolt / Orbit / Nova / Fireball (existing) | 18.7 / 2.0 / 20 / 68 | 1925 / 9.9 / 276 / 255 |
+| Chain / Thornline / Spirit Beam / Moon Glaive (existing) | 26 / 25 / 37 / 41 | 415 / 801 / 437 / 2019 |
+| Tentacle Slap | 35 | 292 |
+| Garlic | 23 | 256 |
+| Trail | 17 | 128 (the probe understates it: the crowd walks round the wizard's path) |
+| Delayed Blasts | 39 | 279 |
+| Mega Bomb | 64 | 378 |
+| Traps | 19 | 194 |
+| Ricochet | 42 | 548 |
+| Time Bomb | 45 | 556 |
+
 ## Co-op: Duo fusions (M2/M3)
 When two players stand close together and both have a "charged" spell, a **Duo cast** fires a temporary combined effect (for example one player's Nova + another's Chain = a giant Thunderclap). It rewards grouping up and creates "let's combo!" moments. It's host-authoritative and triggered as a sim event.
 
@@ -99,14 +141,14 @@ Data: `content/fusions/*.tres` and `content/evolutions/*.tres` are ordinary `Spe
 | Storm Comet | Fireball + Chain Spark | the fireball's pool calls lightning down on 2 foes every 0.4 s |
 | Prism Pulse | Spirit Beam + Nova | a frost pulse that also fires 6 piercing beams outward (the beams rotate every cast) |
 | Crescent Halo | Moon Glaive + Orbit | moon-blade shards that are also hurled (2 at a time) and curve home |
-| Ember Sprites | Wisp + Fireball | the wisps lob small fireballs that burst and burn |
+| Cinder Mines *(provisional, replaces Ember Sprites)* | Traps + Fireball | each trap bursts as a small fireball: blast, burn and a short fire pool instead of a root |
 | Shatter Shot | Bolt + Nova | 2 piercing bolts; every hit bursts into a small frost nova (half the bolt's damage, chills the crowd around the foe) |
 | Seed Shot | Bolt + Thornline | 2 bolts that plant a thorn bush where they end; each bush roots and cuts whatever stands in it for 3.5 s |
 | Sun Wheel | Orbit + Fireball | 4 flaming shards that spiral out to 2.4x the ring and boomerang back, burning what they touch and dropping fire patches every 1.6 s |
 | Bramble Guard | Orbit + Thornline | 5 thorn shards that knock foes back on every hit; every 2.5 s the shell bursts (r 4.2): damage, a 0.7 s root and a shove |
 | Living Conduit | Chain Spark + Thornline | the chain roots instead of stunning, then every rooted foe near you (also ones still held from earlier casts, up to 8) arcs to its 2 nearest neighbours: damage and a new root |
 
-Not built: pairs with the three newer spells (Spirit Beam, Moon Glaive, Wisp) beyond the three above. The new five reuse the existing kinds (`ability` ids `shatter`, `seed_shot`, `sun_wheel`, `bramble_shell`, `conduit`); Shatter and Seed hook the projectile manager (`F_SHATTER` / `F_SEED` flags, `shattered` / `seeded` signals), the rest live in `SpellSystem`. Their icons are **placeholders** (the two parent icons overlapped; `tools/make_placeholder_icons.py`) until real art arrives.
+Not built: pairs with the newer spells (Spirit Beam, Moon Glaive, Traps and the 2026-12-18 base spells) beyond the three above. The new five reuse the existing kinds (`ability` ids `shatter`, `seed_shot`, `sun_wheel`, `bramble_shell`, `conduit`); Shatter and Seed hook the projectile manager (`F_SHATTER` / `F_SEED` flags, `shattered` / `seeded` signals), the rest live in `SpellSystem`. Their icons are **placeholders** (the two parent icons overlapped; `tools/make_placeholder_icons.py`) until real art arrives.
 
 ### Evolutions (9; Lv 1-3, tuned to ~2.3x the Lv 8 base)
 | Base | Tome | Evolution | What changes |
@@ -119,7 +161,7 @@ Not built: pairs with the three newer spells (Spirit Beam, Moon Glaive, Wisp) be
 | Thornline | Mending Moss (regen) | Worldroot | 3 fans of giant roots, 1.2 s root |
 | Spirit Beam | Scholar Lens (xp) | Radiant Lance | 3 wide beams that sweep across the field for a full second |
 | Moon Glaive | Iron Hem (armor) | Eclipse Glaive | giant blades that detonate in a stunning dark burst at the turn |
-| Wisp Familiar | Gambler Die (luck) | Wisp Choir | 4 wisps fire fans of 3 piercing shots; every 3rd volley they burst |
+| Traps *(was Wisp Familiar; no tome, evolves at max level alone)* | - | Rune Minefield *(provisional, replaces Wisp Choir)* | each cast lays three traps in a triangle around the wizard; one burst sets off its neighbours one after another |
 Pairing change: Moon Glaive uses **armor**, not duration, because duration is already Frost Nova's tome and one tome per evolution keeps the 4 tome slots meaningful.
 
 ### Grimoire

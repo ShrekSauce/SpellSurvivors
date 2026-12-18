@@ -25,6 +25,8 @@ const F_HOMING := 4    # steers toward the nearest enemy
 const F_CHILD := 8     # already a split-off (never splits again)
 const F_SHATTER := 16  # Shatter Shot: bursts into a frost nova on every hit
 const F_SEED := 32     # Seed Shot: plants a thorn bush where it ends
+const F_BOUNCE := 64   # Ricochet: `pierce` counts bounces; every hit turns the shot toward the next foe (within BOUNCE_RANGE)
+const BOUNCE_RANGE := 7.0
 
 ## Presentation event: a projectile damaged an enemy (pos, spell id, spell level).
 signal hit(pos: Vector2, spell_id: String, level: int)
@@ -33,6 +35,8 @@ signal blasted(pos: Vector2, radius: float, spell_id: String)
 ## Fused-spell projectile effects, turned into zones / blasts by SpellSystem: (pos, damage, owner, spell id, level).
 signal shattered(pos: Vector2, dmg: float, owner: int, spell_id: String, level: int)
 signal seeded(pos: Vector2, owner: int, spell_id: String, level: int)
+## Ricochet: a shot hopped from one foe to the next: (from, to, spell id, level).
+signal bounced(from: Vector2, to: Vector2, spell_id: String, level: int)
 
 var _enemies: EnemyManager
 var _arena_half: float
@@ -85,6 +89,8 @@ func tick(dt: float) -> void:
 				hit_a[i] = _enemies.uid[j]
 				pierce[i] -= 1
 				dead = pierce[i] < 0
+				if (aug[i] & F_BOUNCE) != 0 and not dead:
+					dead = not _bounce(i, j)
 		if dead:
 			if (aug[i] & F_SEED) != 0 and not out:
 				seeded.emit(pos[i], owner[i], src[i], level[i])
@@ -93,6 +99,25 @@ func tick(dt: float) -> void:
 				blasted.emit(pos[i], aug_r[i], src[i])
 			_remove(i)
 		i -= 1
+
+## Ricochet: aim the shot at the nearest foe it has not just hit (range BOUNCE_RANGE) and give it a little more life.
+## Returns false when nothing is in reach (the shot ends).
+func _bounce(i: int, hit_j: int) -> bool:
+	var from := _enemies.pos[hit_j]
+	var near := _enemies.nearest_k(from, BOUNCE_RANGE, 3)
+	for t in near:
+		var u := _enemies.uid[t]
+		if t == hit_j or u == hit_a[i] or u == hit_b[i]:
+			continue
+		var to := _enemies.pos[t]
+		var speed := vel[i].length()
+		vel[i] = (to - from).normalized() * speed
+		pos[i] = from   # leave from the foe's centre so the hop is short and readable
+		prev_pos[i] = from
+		life[i] = maxf(life[i], (from.distance_to(to) + 2.0) / maxf(speed, 1.0))
+		bounced.emit(from, to, src[i], level[i])
+		return true
+	return false
 
 ## Homing: turn the velocity toward the nearest enemy (not the one just hit) at a limited rate.
 func _steer(i: int, dt: float) -> void:

@@ -14,6 +14,7 @@ const BLOCK_CELL := 4.0
 const F_WALK := 1
 const F_WATER := 2
 const SLIDE_ANGLES := [0.5, 1.0, 1.45]
+const BLINK_STEP := 0.25
 
 static var _cache := {}
 
@@ -129,6 +130,22 @@ func spawn_ok(p: Vector2, r: float) -> bool:
 		if (_mask_at(p + Vector2(dx, 0)) & F_WALK) == 0 or (_mask_at(p + Vector2(0, dx)) & F_WALK) == 0:
 			return false
 	return not _overlaps_blocker(p, r)
+
+## Blink: how far a body of radius `r` can jump from `p` along the unit `dir`, at most `max_dist`. It steps along the
+## line (a spot counts when its centre is on the walkable mask, as in `advance`) and stops before the first spot that is off the map or touches a blocker (it never lands inside
+## one and never crosses a wall or blocker: the jump ends in front of it). Enemies are not obstacles. Returns the landing point.
+func blink_target(p: Vector2, dir: Vector2, max_dist: float, r: float) -> Vector2:
+	var best := p
+	var d := BLINK_STEP
+	while d < max_dist + BLINK_STEP:
+		var q := p + dir * minf(d, max_dist)
+		if not inside(q) or _overlaps_blocker(q, r) or _push_dynamic(q, r) != q:
+			break
+		best = q
+		if d >= max_dist:
+			break
+		d += BLINK_STEP
+	return best
 
 func _overlaps_blocker(p: Vector2, r: float) -> bool:
 	for bi in _cell_list(p):

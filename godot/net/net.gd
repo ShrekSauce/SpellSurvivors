@@ -174,7 +174,8 @@ func _enter_host(p: MultiplayerPeer, p_relay: bool) -> void:
 	mode = Mode.HOST
 	my_slot = 0
 	map_id = GameSettings.map
-	roster = [{"peer": 1, "slot": 0, "name": local_name(), "wizard": Meta.resolve_wizard(GameSettings.wizard), "ready": true,
+	var wiz := Meta.resolve_wizard(GameSettings.wizard)
+	roster = [{"peer": 1, "slot": 0, "name": local_name(), "wizard": wiz, "skin": Meta.skin_of(wiz), "ready": true,
 		"connected": true, "meta": Meta.loadout()}]
 	lobby_changed.emit()
 
@@ -347,7 +348,8 @@ func _on_peer_disconnected(pid: int) -> void:
 
 func _on_connected() -> void:
 	print("NET connected, my peer id %d" % multiplayer.get_unique_id())
-	c_hello.rpc_id(1, Meta.resolve_wizard(GameSettings.wizard), netbot, Meta.loadout(), local_name())
+	var wiz := Meta.resolve_wizard(GameSettings.wizard)
+	c_hello.rpc_id(1, wiz, netbot, Meta.loadout(), local_name(), Meta.skin_of(wiz))
 
 func _on_connection_failed() -> void:
 	drop_to_menu(_relay_message("Could not reach the host"))
@@ -376,9 +378,10 @@ func set_wizard(id: String) -> void:
 	GameSettings.set_wizard(id)
 	if mode == Mode.HOST:
 		roster[0].wizard = id
+		roster[0].skin = Meta.skin_of(id)
 		_broadcast_roster()
 	elif mode == Mode.CLIENT:
-		c_set_wizard.rpc_id(1, id)
+		c_set_wizard.rpc_id(1, id, Meta.skin_of(id))
 
 ## Host: the lobby's map pick (everyone sees it; it is sent again with START).
 func set_map(id: String) -> void:
@@ -444,7 +447,7 @@ func _to_lobby() -> void:
 # ---------------------------------------------------------------- RPC: lobby
 
 @rpc("any_peer", "reliable")
-func c_hello(wizard: String, auto_ready: bool, meta: Dictionary = {}, pname: String = "") -> void:
+func c_hello(wizard: String, auto_ready: bool, meta: Dictionary = {}, pname: String = "", skin: String = "") -> void:
 	if mode != Mode.HOST:
 		return
 	var pid := multiplayer.get_remote_sender_id()
@@ -461,7 +464,7 @@ func c_hello(wizard: String, auto_ready: bool, meta: Dictionary = {}, pname: Str
 	if base == "":
 		base = "Player %d" % (slot + 1)
 	roster.append({"peer": pid, "slot": slot, "name": PlayerName.unique(base, roster.map(func(e): return e.name)), "wizard": wizard,
-		"ready": auto_ready, "connected": true, "meta": MetaDefs.sanitize(meta)})
+		"skin": SkinDefs.clean(wizard, skin), "ready": auto_ready, "connected": true, "meta": MetaDefs.sanitize(meta)})
 	print("NET slot %d -> peer %d (%s)" % [slot, pid, wizard])
 	_broadcast_roster()
 
@@ -485,10 +488,11 @@ func s_map(id: String) -> void:
 	lobby_changed.emit()
 
 @rpc("any_peer", "reliable")
-func c_set_wizard(id: String) -> void:
+func c_set_wizard(id: String, skin: String = "") -> void:
 	var e := _entry_for_peer(multiplayer.get_remote_sender_id())
 	if not e.is_empty() and WizardDef.has_id(id):
 		e.wizard = id
+		e["skin"] = SkinDefs.clean(id, skin)   # the skin travels with the pick; unknown ids are the default
 		_broadcast_roster()
 
 @rpc("any_peer", "reliable")

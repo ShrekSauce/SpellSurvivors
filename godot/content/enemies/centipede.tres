@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="EnemyDef" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://content/enemy_def.gd" id="1"]
+[ext_resource type="Resource" path="res://content/enemies/centipede_body.tres" id="2"]
+[ext_resource type="Resource" path="res://content/enemies/centipede_tail.tres" id="3"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Centipede"
+max_hp = 28.0
+speed = 1.55
+radius = 0.55
+contact_damage = 9.0
+xp_value = 3
+color = Color(0.45, 0.6, 0.35, 1)
+scale = 1.0
+behavior = 9
+turn_rate = 150.0
+group_limit = 1
+in_ring = false
+can_be_elite = false
+trickle = false
+body_def = ExtResource("2")
+tail_def = ExtResource("3")
+segments_min = 8
+segments_max = 12
+seg_spacing = 0.95
+weave_amp = 0.9
+weave_hz = 0.42
+shrink_speed = 0.6
+snap_speed = 10.0
+finish_gems = 6
+model = "centipede_head"

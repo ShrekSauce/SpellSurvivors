@@ -8,6 +8,8 @@ extends Node
 ##   --select        open the "Choose your wizard" screen at start (PLAY does this)
 ##   --shop          open the meta shop at start;  --shop-demo  fake in-memory profile (640 gold, some ranks, partial
 ##                   unlock progress; nothing is saved) for screenshots
+##   --wardrobe      open the Wardrobe (wizard skins) at start;  --wardrobe-demo  fake in-memory profile (a few skins
+##                   owned, partial achievement progress, nothing saved);  --wardrobe-focus=<skin id>  start on that skin
 ##   --wizard=ID     pretend this wizard was the last pick (orbit|kiln|rime|clover)
 ##   --settings-set=WxH,fs,vol   e.g. 1600x900,0,0.4: set + save settings, then quit
 ##   --host / --join=<code|ip>   open the co-op lobby right away (see net/net.gd for the other net flags)
@@ -43,6 +45,8 @@ var _multi: LiftButton
 var _settings_btn: LiftButton
 var _shop_btn: LiftButton
 var _shop: ShopPanel
+var _wardrobe_btn: LiftButton
+var _wardrobe: WardrobePanel
 var _quit: LiftButton
 var _buttons: Array[LiftButton] = []
 var _panel: SettingsPanel
@@ -56,7 +60,7 @@ static var _net_flags_used := false
 ## `godot --path . -- --stress=500` still works. --shot / --settings / --settings-set stay the menu's own.
 const GAME_FLAGS := ["--stress", "--time", "--uitest", "--endtest", "--pausetest", "--time-scale",
 	"--skip-to", "--seed", "--kitebot", "--legacy", "--showcase", "--shot-warn", "--force-ring",
-	"--god", "--autopick", "--overview", "--debug-map", "--stucktest", "--at", "--still", "--pacetest", "--pace-walk-only", "--spells", "--spell-level", "--shot-on", "--lineup", "--boss", "--cam-dist", "--fuse", "--evolve", "--fusion-odds", "--grimoire", "--loadout", "--tomes", "--spawn", "--king", "--hazard", "--nowaves", "--stress-hazards", "--armed", "--wavetest", "--vfxbench", "--map", "--bot"]
+	"--god", "--autopick", "--overview", "--debug-map", "--stucktest", "--at", "--still", "--pacetest", "--pace-walk-only", "--spells", "--spell-level", "--shot-on", "--lineup", "--boss", "--cam-dist", "--fuse", "--evolve", "--fusion-odds", "--grimoire", "--loadout", "--tomes", "--spawn", "--king", "--hazard", "--nowaves", "--stress-hazards", "--armed", "--wavetest", "--vfxbench", "--map", "--bot", "--objective", "--endless"]
 
 func _ready() -> void:
 	var net_dev := (Net.host_flag or Net.join_target != "") and not _net_flags_used
@@ -76,6 +80,8 @@ func _ready() -> void:
 	var open_select := false
 	var open_map := false
 	var open_shop := false
+	var open_wardrobe := false
+	var wardrobe_focus := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot = a.substr(7)
@@ -89,6 +95,12 @@ func _ready() -> void:
 			open_shop = true
 		elif a == "--shop-demo":
 			_demo_profile()
+		elif a == "--wardrobe":
+			open_wardrobe = true
+		elif a == "--wardrobe-demo":
+			_demo_skin_profile()
+		elif a.begins_with("--wardrobe-focus="):
+			wardrobe_focus = a.substr(17)
 		elif a.begins_with("--settings-set="):
 			_set_and_quit(a.substr(15))
 			return
@@ -111,6 +123,10 @@ func _ready() -> void:
 		_open_settings()
 	elif open_shop:
 		_open_shop()
+	elif open_wardrobe:
+		_open_wardrobe(wardrobe_focus)
+		if "--wardrobe-equip" in OS.get_cmdline_user_args():
+			_wardrobe.call_deferred("_on_equip")   # dev: equip the focused skin right away (screenshots)
 	elif open_select:
 		_on_play()
 	elif open_map:
@@ -195,11 +211,13 @@ func _build_world() -> void:
 	_camera.look_at(ANCHOR + Vector3(-0.3, 1.5, 0.0))
 
 func _make_hero() -> Node3D:
-	var scene := hero_scene if hero_scene else WizardDef.by_id(GameSettings.wizard).model_scene
+	var scene := hero_scene if hero_scene else SkinDefs.scene_for(GameSettings.wizard, Meta.skin_of(GameSettings.wizard))
 	var h := scene.instantiate() as Node3D
 	h.scale = Vector3.ONE * HERO_SCALE
 	h.position.y = 0.34
 	_hero_anim = WizardAnim.new(h)
+	if hero_scene == null:
+		SkinFx.setup(_hero_anim, Meta.skin_of(GameSettings.wizard))
 	_hero_anim.showoff_every = 8.0
 	return h
 
@@ -278,14 +296,16 @@ func _build_ui() -> void:
 	_play = LiftButton.new().setup("▶  PLAY", "ChunkyButtonGo", Vector2(w, 74), 40)
 	_multi = LiftButton.new().setup("MULTIPLAYER", "ChunkyButton", Vector2(w, 58), 28)
 	_shop_btn = LiftButton.new().setup("SHOP", "ChunkyButton", Vector2(w, 58), 28)
+	_wardrobe_btn = LiftButton.new().setup("WARDROBE", "ChunkyButton", Vector2(w, 58), 28)
 	_settings_btn = LiftButton.new().setup("SETTINGS", "ChunkyButton", Vector2(w, 58), 28)
 	_quit = LiftButton.new().setup("QUIT", "ChunkyButton", Vector2(w, 58), 28)
-	for b in [_play, _multi, _shop_btn, _settings_btn, _quit]:
+	for b in [_play, _multi, _shop_btn, _wardrobe_btn, _settings_btn, _quit]:
 		col.add_child(b)
-	_buttons = [_play, _multi, _shop_btn, _settings_btn, _quit]
+	_buttons = [_play, _multi, _shop_btn, _wardrobe_btn, _settings_btn, _quit]
 	_play.pressed.connect(_on_play)
 	_multi.pressed.connect(_open_lobby)
 	_shop_btn.pressed.connect(_open_shop)
+	_wardrobe_btn.pressed.connect(_open_wardrobe)
 	_settings_btn.pressed.connect(_open_settings)
 	_quit.pressed.connect(func(): get_tree().quit())
 	# Keep focus on the column: no wrapping off the ends.
@@ -316,6 +336,9 @@ func _build_ui() -> void:
 	_shop = ShopPanel.new()
 	add_child(_shop)
 	_shop.closed.connect(_on_shop_closed)
+	_wardrobe = WardrobePanel.new()
+	add_child(_wardrobe)
+	_wardrobe.closed.connect(_on_wardrobe_closed)
 	_select = WizardSelect.new()
 	add_child(_select)
 	_select.start_run.connect(_on_start_run)
@@ -429,6 +452,33 @@ func _on_shop_closed() -> void:
 	_hero.visible = true
 	_ui_layer.visible = true
 	_shop_btn.grab()
+
+## WARDROBE: the wizard skins (the menu column and the pedestal hero step aside, like the shop).
+func _open_wardrobe(skin_id := "") -> void:
+	_ui_layer.visible = false
+	_hero.visible = false
+	_pedestal.visible = false
+	_wardrobe.open(GameSettings.wizard, skin_id)
+
+func _on_wardrobe_closed() -> void:
+	_refresh_hero()   # the pedestal wizard wears whatever was just equipped
+	_pedestal.visible = true
+	_hero.visible = true
+	_ui_layer.visible = true
+	_wardrobe_btn.grab()
+
+## Dev (--wardrobe-demo): an in-memory profile like the mockup's (2 of 18 owned, partial progress), never saved.
+func _demo_skin_profile() -> void:
+	Meta.suppressed = true
+	Meta.skin_demo = true
+	Meta.unlock_all = false
+	Meta.fake_loadout = {}
+	Meta.unlocked = ["rime", "clover"]
+	Meta.progress = {"survive_time": {"orbit": 255.0}, "boss": {"Brute King": 1.0}, "fusions": 2, "evolved": ["bolt", "nova"]}
+	Meta.skins_owned = ["orbit_librarian", "kiln_blacksmith"]
+	Meta.skin_equipped = {"orbit": "orbit_librarian"}
+	Meta.skin_progress = {"orbit_stargazer": 120.0, "orbit_clockmaker": 1.0, "kiln_volcano_heart": 27.0, "kiln_birthday_candle": 380.0,
+		"rime_glacier_king": 38.0, "clover_mushroom_cap": 3120.0, "volt_thundercloud": 41.0, "volt_tin_rod": 64.0, "dusk_eclipse": 18.0, "dusk_sleepwalker": 1.0}
 
 ## Dev (--shop-demo): an in-memory profile like the mockup's, never saved.
 func _demo_profile() -> void:

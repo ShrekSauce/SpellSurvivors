@@ -169,11 +169,20 @@ func _show(s: Dictionary) -> void:
 	var win: bool = s["state"] == Sim.RunState.VICTORY
 	_title.theme_type_variation = "TitlePill" if win else "TitlePillLose"
 	_title_label.theme_type_variation = "TitleLabel" if win else "TitleLabelLose"
-	_title_label.text = "VICTORY!" if win else "DEFEATED"
+	var endless: bool = s.get("endless", false)   # the win was banked at the boss and the run went on (2026-12-18)
+	var boss: String = s.get("boss_name", "") if s.get("boss_name", "") != "" else "Brute King"
+	_title_label.text = "ENDLESS OVER" if endless else ("VICTORY!" if win else "DEFEATED")
 	primary_button.text = "PLAY AGAIN" if win else "TRY AGAIN"
 	var t := _mmss(s["time"])
-	if win and s.get("boss_killed", false):
-		_subtitle.text = "The Brute King fell at " + t
+	if endless:
+		var past := _mmss(float(s.get("endless_time", 0.0)))
+		if s["killer_type"] >= 0:
+			var foe: String = Sim.enemies.defs[s["killer_type"]].display_name
+			_subtitle.text = "Fell to %s %s at %s, %s past the %s" % ["an" if foe.substr(0, 1).to_lower() in ["a", "e", "i", "o", "u"] else "a", foe, t, past, boss]
+		else:
+			_subtitle.text = "Fell at %s, %s past the %s" % [t, past, boss]
+	elif win and s.get("boss_killed", false):
+		_subtitle.text = "The %s fell at %s" % [boss, t]
 	elif win:
 		_subtitle.text = "Survived " + t
 	elif s["killer_type"] >= 0:
@@ -185,8 +194,19 @@ func _show(s: Dictionary) -> void:
 	var rows := [["Kills", _fmt(s["kills"])], ["Level", str(s["level"])],
 		["Damage dealt", _fmt(roundi(s["damage_dealt"]))],
 		["Damage taken", _fmt(roundi(s["damage_taken"]))]]
+	if endless:
+		var extra: Array = [["Past the boss", _mmss(float(s.get("endless_time", 0.0)))]]
+		if int(s.get("endless_bosses", 0)) > 0:
+			extra.append(["Bosses felled again", str(int(s["endless_bosses"]))])
+		var best := float(s.get("best_endless", 0.0))
+		var fresh_best: bool = not Meta.suppressed and Meta.last_result.get("new_best_endless", false)
+		if best > 0.0:
+			extra.append(["Best endless", _mmss(best) + ("  new best" if fresh_best else "")])
+		rows = extra + rows
 	var gp: Dictionary = s.get("gold_parts", {})   # where the gold came from (kills / levels / time / win bonus)
 	for gk in [["kills", "Gold: kills"], ["level", "Gold: levels"], ["time", "Gold: time survived"], ["win", "Gold: victory bonus"]]:
+		if endless and gk[0] != "win":
+			continue   # (an endless run has more rows above; the total below still includes every part)
 		if int(gp.get(gk[0], 0)) > 0:
 			rows.append([gk[1], "+%s" % _fmt(int(gp[gk[0]]))])
 	rows.append(["Gold earned", "%s gold" % _fmt(s["gold"]) + ("" if Meta.suppressed else " banked")])
@@ -209,13 +229,18 @@ func _show(s: Dictionary) -> void:
 ## Meta: names the wizards this run unlocked (Meta banks the gold and checks the unlocks when the run ends).
 func _show_banner() -> void:
 	var fresh: Array = Meta.last_result.get("unlocked", []) if not Meta.suppressed else []
-	_banner.visible = not fresh.is_empty()
+	var skins: Array = Meta.last_result.get("skins", []) if not Meta.suppressed else []
+	_banner.visible = not fresh.is_empty() or not skins.is_empty()
 	if _banner.visible:
 		Audio.ui("ui_unlock")
-	if fresh.is_empty():
+	if not _banner.visible:
 		return
-	var names: Array = fresh.map(func(w): return WizardDef.by_id(w).display_name)
-	_banner_label.text = "NEW WIZARD UNLOCKED:  " + ", ".join(names)
+	var parts: Array = []
+	if not fresh.is_empty():
+		parts.append("NEW WIZARD UNLOCKED:  " + ", ".join(fresh.map(func(w): return WizardDef.by_id(w).display_name)))
+	if not skins.is_empty():
+		parts.append("NEW SKIN:  " + ", ".join(skins.map(func(s): return SkinDefs.display_name(s))))   # the Wardrobe holds it
+	_banner_label.text = "   ·   ".join(parts)
 	_banner.scale = Vector2.ONE * 0.4
 	create_tween().tween_property(_banner, "scale", Vector2.ONE, 0.35) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.5)

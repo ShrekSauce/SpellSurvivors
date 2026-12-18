@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/mega_bomb.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "mega_bomb"
+display_name = "Mega Bomb"
+kind = 13
+color = Color(1.000, 0.604, 0.165, 1)
+icon_shape = "megabomb"
+cooldown = 10.0
+damage = 120.0
+speed = 6.5
+count = 1
+radius = 4.0
+range = 11.0
+damage_per_level = 0.7
+cooldown_per_level = 0.95
+radius_per_level = 0.05
+apex_radius = 0.15
+apex_count = 1
+icon = ExtResource("2")

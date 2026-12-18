@@ -9,6 +9,8 @@ var angle := 0.0       # orbit: rotation of shard 0
 var prev_angle := 0.0  # for render interpolation
 var aux := 0.0         # ability timer (fused / evolved spells: next extra effect)
 var aux2 := 0			   # ability counter (volleys, casts)
+var anchor := Vector2.INF          # Trail: where the last patch was dropped (INF = standing still)
+var items: Array = []              # runtime objects of continuous spells (Trail patches): host sim only, never networked
 var augments: Array[String] = []   # up to Augments.MAX_PER_SPELL augment ids (phase 5)
 
 func _init(p_def: SpellDef) -> void:

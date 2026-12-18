@@ -248,6 +248,9 @@ func _label(text: String, fsize: int, color: Color) -> Label:
 ## description ("+10% move speed" -> "+10%" / "move speed") until core provides them.
 static func passive_parts(card: Dictionary) -> Dictionary:
 	var desc := String(card["desc"])
+	if desc.begins_with("Space: "):   # Dash / Blink tomes: the key is the headline, not the first number in the text
+		var rest := desc.substr(7)
+		return {"big": "Space", "caption": rest.substr(0, 1).to_upper() + rest.substr(1)}
 	var m := RegEx.create_from_string("[+\\-]?\\d+(?:\\.\\d+)?%?").search(desc)
 	if m == null:
 		return {"big": "", "caption": desc}
