@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "duration"
 display_name = "Lingering Ink"
-amount = 0.12
+amount = 0.078
 desc_format = "+%d%% effect duration"
 color = Color(0.6, 0.7, 1, 1)
 icon_shape = "hourglass"

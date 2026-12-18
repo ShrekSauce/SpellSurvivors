@@ -16,7 +16,7 @@ const DEFS := {
 		"pad": "Stand on a chest to buy it with run gold. Prices rise with each one. A collects a card, Y takes them all."},
 	"shrine": {"icon": "heart", "kb": "Stand inside a shrine until it fills to pick a permanent buff."},
 	"curse_shrine": {"icon": "tome_curse", "kb": "A cursed shrine pays out now, but enemies get tougher for the rest of the run."},
-	"objective": {"icon": "tome_area", "kb": "A glowing pad is a team objective. Finish it for a spell augment."},
+	"objective": {"icon": "tome_area", "kb": "Something is stirring. Look for a glowing ring in a clearing, then finish its task for a spell augment."},
 	"fuse": {"icon": "fusion_arc_bolt", "kb": "Two max-level spells can fuse into one stronger spell."},
 	"fuse_offer": {"icon": "fusion_arc_bolt", "kb": "A fusion card merges two max-level spells into one. The two spells are used up."},
 	"evolve": {"icon": "evo_cataclysm", "kb": "A max-level spell can evolve into something bigger."},
@@ -24,7 +24,7 @@ const DEFS := {
 		"pad": "X rerolls the cards, Y skips for bonus XP, the right bumper banishes the highlighted card for the run.", "touch": "Reroll swaps the cards, Skip takes bonus XP, Banish removes a card for the run."},
 	"stats": {"icon": "tome_damage", "kb": "Hold Tab to see damage per spell. Tap it twice to pin the panel.",
 		"pad": "Hold Back (the small left button) to see damage per spell. Tap it twice to pin the panel.", "touch": "Tap your spell icons at the top left to pin the stats panel."},
-	"revive": {"icon": "heart", "kb": "A teammate fell. The team spends one shared life and they drop back in from the sky in a few seconds; mind the heart counter."},
+	"revive": {"icon": "heart", "kb": "A teammate fell. Stand in their glowing circle to bring them back; more helpers fill it faster. Each fall costs a shared life: mind the heart counter."},
 	"shop": {"icon": "tome_luck", "kb": "Your run gold is banked. Spend it in the SHOP."},
 }
 

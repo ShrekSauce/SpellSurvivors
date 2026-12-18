@@ -11,11 +11,10 @@ extends Node3D
 var overview := false
 const EDGE_MARGIN := 3.0   # the pivot stops this far inside the walkable edge so the view never drifts into the forest
 var camera: Camera3D
-## Screen shake: add_trauma() raises it (0..1); the shake strength is trauma squared and it fades out by itself.
+## Screen shake: add_trauma() raises it, the shake strength is trauma squared and it fades out by itself. Tuning is in
+## content/juice_config.tres (the cap on stacked sources, offsets, decay); the player's own strength is GameSettings.shake_strength.
 var trauma := 0.0
-const SHAKE_DECAY := 1.7
-const SHAKE_OFFSET := Vector2(0.55, 0.4)   # peak camera shift (world units) at full trauma
-const SHAKE_ROLL := 0.025                   # peak roll (radians)
+const JUICE := preload("res://content/juice_config.tres")
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -26,8 +25,34 @@ func _ready() -> void:
 	camera.position = Vector3(0, 0, distance)
 	_snap()
 
+var _spectate_id := -1
+## The wizard this machine's camera is on right now (the HUD says "watching <name>" while it is a teammate).
+static var following := -1
+
+## The wizard the camera follows: this machine's own, or while it lies downed in co-op the nearest living teammate (kept until that
+## one goes down too, so the view does not flick between two wizards). Alone, or with nobody left standing, it stays on its own.
+func follow_id() -> int:
+	var me: PlayerState = Sim.players.get(player_id)
+	following = player_id
+	if me == null or me.alive or not me.downed:
+		_spectate_id = -1
+		return player_id
+	var cur: PlayerState = Sim.players.get(_spectate_id)
+	if cur != null and cur.alive and _spectate_id != player_id:
+		following = _spectate_id
+		return _spectate_id
+	_spectate_id = -1
+	var best := INF
+	for id in Sim.players:
+		var o: PlayerState = Sim.players[id]
+		if id != player_id and o.alive and o.pos.distance_squared_to(me.pos) < best:
+			best = o.pos.distance_squared_to(me.pos)
+			_spectate_id = id
+	following = _spectate_id if _spectate_id >= 0 else player_id
+	return following
+
 func _target() -> Vector3:
-	var p: PlayerState = Sim.players.get(player_id)
+	var p: PlayerState = Sim.players.get(follow_id())
 	if p == null:
 		return global_position
 	var f := Sim.interp_fraction()
@@ -57,8 +82,8 @@ func enter_overview() -> void:
 	set_deferred("global_position", centre) # after _snap's deferred move
 
 func add_trauma(amount: float) -> void:
-	if GameSettings.screen_shake and not overview:
-		trauma = minf(1.0, trauma + amount)
+	if GameSettings.shake_strength > 0.0 and not overview:
+		trauma = minf(JUICE.shake_trauma_cap, trauma + amount)   # every source adds up, but never past the cap
 
 func _process(delta: float) -> void:
 	if overview:
@@ -69,7 +94,7 @@ func _process(delta: float) -> void:
 
 ## Tells the prop shaders where the camera and this machine's wizard are (they fade whatever stands between).
 func _update_occlusion() -> void:
-	var p: PlayerState = Sim.players.get(player_id)
+	var p: PlayerState = Sim.players.get(follow_id())
 	if p == null or camera == null:
 		return
 	var pos := p.prev_pos.lerp(p.pos, Sim.interp_fraction())
@@ -85,9 +110,9 @@ func _shake(delta: float) -> void:
 			camera.v_offset = 0.0
 			camera.rotation.z = 0.0
 		return
-	trauma = maxf(0.0, trauma - SHAKE_DECAY * delta)
-	var s := trauma * trauma
+	trauma = maxf(0.0, trauma - JUICE.shake_decay * delta)
+	var s := trauma * trauma * GameSettings.shake_strength
 	var t := Time.get_ticks_msec() * 0.001
-	camera.h_offset = SHAKE_OFFSET.x * s * (sin(t * 47.0) + 0.5 * sin(t * 83.0 + 1.0))
-	camera.v_offset = SHAKE_OFFSET.y * s * (sin(t * 53.0 + 2.0) + 0.5 * sin(t * 97.0))
-	camera.rotation.z = SHAKE_ROLL * s * sin(t * 41.0 + 0.7)
+	camera.h_offset = JUICE.shake_offset.x * s * (sin(t * 47.0) + 0.5 * sin(t * 83.0 + 1.0))
+	camera.v_offset = JUICE.shake_offset.y * s * (sin(t * 53.0 + 2.0) + 0.5 * sin(t * 97.0))
+	camera.rotation.z = JUICE.shake_roll * s * sin(t * 41.0 + 0.7)

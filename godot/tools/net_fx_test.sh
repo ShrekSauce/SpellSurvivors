@@ -18,7 +18,7 @@ fail=0
 check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
 H=$(grep "^NETEVENTS host" "$LOG/host.log" | tail -1)
 C=$(grep "^NETEVENTS client" "$LOG/client.log" | tail -1)
-val() { echo "$1" | grep -o "\"$2\":[0-9]*" | head -1 | cut -d: -f2; }
+val() { local v; v=$(echo "$1" | grep -o "\"$2\":[0-9]*" | head -1 | cut -d: -f2); echo "${v:-0}"; }   # a counter that never fired reads 0 (an empty one broke the $(( )) sums)
 echo "host:   $H"
 echo "client: $C"
 check "host finished"   '[ -n "$H" ]'

@@ -12,6 +12,7 @@ const SNAP_EVERY := 3              # physics frames per snapshot: 60 / 3 = 20 Hz
 const STATS_EVERY := 30             # physics frames per stats-overlay message: 2 Hz (a multiple of SNAP_EVERY)
 const PICK_TIMEOUT := 20.0         # seconds a player gets to answer a pick in co-op
 const LEAVE_GRACE := 10.0          # a disconnected player's wizard stays this long, then leaves the run
+const DROP_HOLD_MAX := 15.0        # the run-start drop waits at most this long for slow clients to load (Sim.drop_hold)
 const MAX_QUEUE := 4               # buffered input commands per player (more = the client runs ahead: drop old)
 ## Per-window caps on high-volume events (the presentation throttles these anyway).
 const CAPS := {"projectile_hit": 24, "orbit_hit": 24, "glaive_hit": 16, "enemy_died": 48, "xp_collected": 16,
@@ -21,6 +22,7 @@ const DMG_CELL := 1.2              # enemy_damaged events are merged per cell an
 const DMG_MAX := 40
 
 var frame := 0
+var _hold_t := 0.0
 var _ev := StreamPeerBuffer.new()
 var _ev_n := 0
 var _ev_count: Dictionary = {}
@@ -32,7 +34,7 @@ var _submitted: Dictionary = {}     # slot -> seq handed to Sim for the next tic
 var _acks: Dictionary = {}          # slot -> seq the last tick used
 var _detail_hash: Dictionary = {}
 var _head_key: Dictionary = {}
-var _head_seen: Dictionary = {}     # player id -> [sid, msec first seen]
+var _head_seen: Dictionary = {}     # player id -> [sid, msec first seen, is a level-up, burst (the 2nd+ level-up in a row: short timer)]
 var _left: Dictionary = {}          # slot -> msec it disconnected
 var _ended := false
 var _conns: Array = []              # [signal name, bound callable] (for a clean disconnect)
@@ -259,9 +261,12 @@ func _check_pick_timeouts() -> Dictionary:
 		var sid: int = h.get("sid", 0)
 		var seen: Array = _head_seen.get(id, [])
 		if seen.is_empty() or seen[0] != sid:
-			seen = [sid, now]
+			# a level-up answered straight after another one (a burst after a magnet) gets the short timer: one slow wizard must not hold the team N x 20 s
+			var burst: bool = not seen.is_empty() and bool(seen[2]) and not h.has("chest") and not h.has("pick")
+			seen = [sid, now, not h.has("chest") and not h.has("pick"), burst]
 			_head_seen[id] = seen
-		var left: float = PICK_TIMEOUT - (now - seen[1]) / 1000.0
+		var limit: float = Sim.PROGRESSION.burst_pick_timeout_s if seen[3] else PICK_TIMEOUT
+		var left: float = limit - (now - seen[1]) / 1000.0
 		if left <= 0.0:
 			print("NET pick timeout for player %d" % id)
 			Sim.auto_resolve(id)
@@ -289,6 +294,7 @@ func _send_heads() -> void:
 				msg.kind = "levelup"
 				msg.level = h["level"]
 				msg.cards = h.get("cards", [])
+				msg.more = Sim.more_levelups(e.slot)
 			key = "%d:%d" % [msg.sid, hash(msg)]
 		if _head_key.get(e.slot, "") != key:
 			_head_key[e.slot] = key
@@ -339,9 +345,18 @@ func _on_run_ended(state: int) -> void:
 
 # ---------------------------------------------------------------- tick
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	frame += 1
 	_fps_frames += 1
+	if Sim.drop_hold:
+		_hold_t += delta
+		var all := true
+		for e in _clients():
+			if not Net.arena_ready.get(e.slot, false):
+				all = false
+		if all or _hold_t >= DROP_HOLD_MAX:
+			Sim.drop_hold = false
+			print("NET drop released after %.2fs (%s)" % [_hold_t, "all clients ready" if all else "timeout"])
 	_consume_inputs()
 	_check_leavers()
 	var pick_left := _check_pick_timeouts()

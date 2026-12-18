@@ -8,10 +8,10 @@
 script = ExtResource("1")
 id = "projectiles"
 display_name = "Twin Quill"
-amount = 0.1
+amount = 0.078
 desc_format = "+%d%% projectile speed"
 color = Color(0.5, 0.95, 1, 1)
 icon_shape = "quill"
-step_levels = PackedInt32Array(2, 4)
+step_levels = PackedInt32Array(2, 4, 6, 8, 10)
 step_desc = "+1 projectile on every spell"
 icon = ExtResource("2")

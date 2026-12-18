@@ -17,23 +17,26 @@ var index := 0
 var body: Control
 var face: Control # CardFace (spell) or PassiveFace (passive); both expose `glow`
 var _base_y := 0.0
+var _scale := 1.0   # whole-card scale: a hand of more than three cards (fusion extras) shrinks every card to fit the width
 var _tween: Tween
 var _glow_tween: Tween
 var _popping := false
 
-func setup(i: int, card: Dictionary, visual: Dictionary) -> void:
+func setup(i: int, card: Dictionary, visual: Dictionary, card_scale := 1.0) -> void:
 	index = i
-	custom_minimum_size = CARD_SIZE # the slot is always the tall size; passives sit centred in it
+	_scale = card_scale
+	custom_minimum_size = CARD_SIZE * _scale # the slot is always the tall size; passives sit centred in it
 	focus_mode = Control.FOCUS_ALL
-	var is_passive: bool = card["type"] == "stat"
+	var is_passive: bool = card["type"] == "stat" or card["type"] == "boost"
 	var size_px := PASSIVE_SIZE if is_passive else CARD_SIZE
-	_base_y = (CARD_SIZE.y - size_px.y) / 2.0
+	_base_y = (CARD_SIZE.y * _scale - size_px.y) / 2.0   # the body is scaled about its centre, so it is centred in the (scaled) slot
 
 	body = Control.new()
 	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	body.size = size_px
 	body.pivot_offset = size_px / 2.0
-	body.position.y = _base_y
+	body.position = Vector2((CARD_SIZE.x * _scale - size_px.x) / 2.0, _base_y)
+	body.scale = Vector2.ONE * _scale
 	add_child(body)
 	if is_passive:
 		_build_passive(card, visual, size_px)
@@ -92,7 +95,7 @@ func _build_spell(card: Dictionary, visual: Dictionary, size_px: Vector2) -> voi
 		_add_ingredients(card, gc, size_px)
 
 	# rarity tag under the banner, right side (specials: what the card does to the build)
-	var rt := _tag("FREES A SLOT" if card["type"] == "fusion" else "TOME STAYS", el["edge"], CardPalette.NAVY, 14) if special \
+	var rt := _tag("FREES A SLOT" if card["type"] == "fusion" else "SAME SLOT", el["edge"], CardPalette.NAVY, 14) if special \
 		else (_tag("SLOT %d / %d" % [card["level"], card["max_level"]], Color("#ffd23f"), CardPalette.NAVY, 14) if card["type"] == "augment" \
 		else _tag(rar["label"], rar["color"], CardPalette.NAVY, 14))
 	body.add_child(rt)
@@ -203,7 +206,7 @@ func _build_passive(card: Dictionary, visual: Dictionary, size_px: Vector2) -> v
 	body.add_child(icon)
 
 	# "PASSIVE" tab on the top edge
-	var tab := _tag("✦ SHRINE" if card.get("shrine", false) else "✦ TOME", navy, PassiveFace.PARCHMENT, 18)
+	var tab := _tag("✦ SHRINE" if card.get("shrine", false) else ("✦ BASIC" if card["type"] == "boost" else "✦ TOME"), navy, PassiveFace.PARCHMENT, 18)
 	body.add_child(tab)
 	var tw := tab.get_combined_minimum_size()
 	tab.position = Vector2((size_px.x - tw.x) / 2.0, -tw.y / 2.0 - 2.0)
@@ -214,7 +217,7 @@ func _build_passive(card: Dictionary, visual: Dictionary, size_px: Vector2) -> v
 	cnt.add_theme_font_size_override("font_size", 18)
 	cnt.add_theme_color_override("font_color", Color("#8a7d60"))
 	cnt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cnt.visible = not card.get("shrine", false)
+	cnt.visible = not card.get("shrine", false) and card["type"] != "boost"
 	body.add_child(cnt)
 	cnt.position = Vector2(size_px.x - 24.0 - cnt.get_combined_minimum_size().x, 20)
 
@@ -300,12 +303,12 @@ func _tag(text: String, bg: Color, fg: Color, fsize := 16) -> PanelContainer:
 func pop_in(delay: float) -> void:
 	_popping = true
 	body.modulate.a = 0.0
-	body.scale = Vector2.ONE * 0.7
-	body.position.y = _base_y + 60.0
+	body.scale = Vector2.ONE * 0.7 * _scale
+	body.position.y = _base_y + 60.0 * _scale
 	_kill_tween()
 	_tween = create_tween().set_parallel(true)
 	_tween.tween_property(body, "modulate:a", 1.0, 0.18).set_delay(delay)
-	_tween.tween_property(body, "scale", Vector2.ONE, 0.35).set_delay(delay) \
+	_tween.tween_property(body, "scale", Vector2.ONE * _scale, 0.35).set_delay(delay) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_tween.tween_property(body, "position:y", _base_y, 0.35).set_delay(delay) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -322,9 +325,9 @@ func _lift(up: bool) -> void:
 		return # pop_in re-applies the lift when it finishes
 	_kill_tween()
 	_tween = create_tween().set_parallel(true)
-	_tween.tween_property(body, "scale", Vector2.ONE * (1.03 if up else 1.0), 0.12) \
+	_tween.tween_property(body, "scale", Vector2.ONE * _scale * (1.03 if up else 1.0), 0.12) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_tween.tween_property(body, "position:y", _base_y - 12.0 if up else _base_y, 0.12) \
+	_tween.tween_property(body, "position:y", _base_y - 12.0 * _scale if up else _base_y, 0.12) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _kill_tween() -> void:

@@ -1,0 +1,69 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SETTINGS loaded size=(1920, 1080) fullscreen=false volume=0.05 bus_db=-26.02
+NET joining 127.0.0.1:24690
+NET connected, my peer id 1042081065
+NET roster names: Sam, Sam (2)
+NET roster names: Sam, Sam (2)
+NETSTATS client1 t=0 in=12.9KB/s snaps/s=30.4 rtt=1618ms corrections smooth=7 snap=0 enemies=6 events=27 fps=143 delay=100ms
+NETTEST pick answered by player 1 (levelup)
+NETSTATS client1 t=2 in=5.9KB/s snaps/s=20.0 rtt=836ms corrections smooth=7 snap=0 enemies=10 events=86 fps=145 delay=100ms
+NETSTATS client1 t=4 in=6.7KB/s snaps/s=20.5 rtt=495ms corrections smooth=7 snap=0 enemies=14 events=86 fps=145 delay=100ms
+NETSTATS client1 t=6 in=7.7KB/s snaps/s=20.0 rtt=294ms corrections smooth=7 snap=0 enemies=14 events=117 fps=145 delay=100ms
+NETTEST pick answered by player 1 (shrine)
+NETSTATS client1 t=8 in=7.6KB/s snaps/s=20.0 rtt=156ms corrections smooth=9 snap=0 enemies=18 events=118 fps=145 delay=100ms
+NETSTATS client1 t=10 in=8.6KB/s snaps/s=20.0 rtt=98ms corrections smooth=10 snap=0 enemies=17 events=147 fps=145 delay=100ms
+NETSTATS client1 t=12 in=8.8KB/s snaps/s=20.0 rtt=62ms corrections smooth=10 snap=0 enemies=21 events=182 fps=145 delay=100ms
+NETSTATS client1 t=14 in=8.6KB/s snaps/s=20.0 rtt=45ms corrections smooth=10 snap=0 enemies=24 events=187 fps=142 delay=100ms
+NETSTATS client1 t=16 in=9.0KB/s snaps/s=20.0 rtt=30ms corrections smooth=11 snap=0 enemies=24 events=188 fps=145 delay=100ms
+NETSTATS client1 t=18 in=9.1KB/s snaps/s=20.0 rtt=22ms corrections smooth=11 snap=0 enemies=21 events=216 fps=145 delay=100ms
+NETSTATS client1 t=20 in=8.9KB/s snaps/s=20.0 rtt=20ms corrections smooth=11 snap=0 enemies=22 events=239 fps=145 delay=100ms
+NETSTATS client1 t=22 in=9.3KB/s snaps/s=20.0 rtt=17ms corrections smooth=11 snap=0 enemies=25 events=273 fps=145 delay=100ms
+NETTEST pick answered by player 1 (shrine)
+NETSTATS client1 t=24 in=8.5KB/s snaps/s=20.0 rtt=14ms corrections smooth=12 snap=0 enemies=21 events=310 fps=144 delay=100ms
+NETSTATS client1 t=26 in=9.3KB/s snaps/s=20.0 rtt=14ms corrections smooth=14 snap=0 enemies=27 events=321 fps=145 delay=100ms
+NETSTATS client1 t=28 in=9.6KB/s snaps/s=20.0 rtt=14ms corrections smooth=14 snap=0 enemies=27 events=327 fps=145 delay=100ms
+NETSTATS client1 t=30 in=9.5KB/s snaps/s=20.0 rtt=13ms corrections smooth=14 snap=0 enemies=27 events=327 fps=145 delay=100ms
+NETSTATS client1 t=32 in=9.5KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=27 events=327 fps=136 delay=100ms
+NETSTATS client1 t=34 in=10.3KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=38 events=327 fps=145 delay=100ms
+NETSTATS client1 t=36 in=11.7KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=38 events=327 fps=145 delay=100ms
+NETSTATS client1 t=38 in=11.7KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=38 events=327 fps=145 delay=100ms
+NETSTATS client1 t=40 in=11.8KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=38 events=330 fps=145 delay=100ms
+NETTEST downed player 1
+NETSTATS client1 t=42 in=11.1KB/s snaps/s=20.0 rtt=13ms corrections smooth=17 snap=0 enemies=34 events=345 fps=145 delay=100ms
+NETSTATS client1 t=44 in=13.4KB/s snaps/s=20.0 rtt=12ms corrections smooth=17 snap=0 enemies=44 events=355 fps=144 delay=100ms
+NETTEST pick answered by player 1 (shrine)
+NETSTATS client1 t=46 in=13.2KB/s snaps/s=20.0 rtt=11ms corrections smooth=17 snap=0 enemies=45 events=387 fps=145 delay=100ms
+NETTEST revived player 1
+NETSTATS client1 t=48 in=13.7KB/s snaps/s=20.0 rtt=11ms corrections smooth=19 snap=0 enemies=44 events=438 fps=145 delay=100ms
+NETTEST pick answered by player 1 (levelup)
+NETSTATS client1 t=50 in=11.6KB/s snaps/s=20.0 rtt=11ms corrections smooth=22 snap=0 enemies=17 events=593 fps=145 delay=100ms
+NETSTATS client1 t=52 in=10.5KB/s snaps/s=20.0 rtt=11ms corrections smooth=22 snap=0 enemies=22 events=679 fps=143 delay=100ms
+NETSTATS client1 t=54 in=10.0KB/s snaps/s=20.5 rtt=11ms corrections smooth=22 snap=0 enemies=29 events=735 fps=145 delay=100ms
+NETSTATS client1 t=56 in=10.7KB/s snaps/s=20.0 rtt=11ms corrections smooth=22 snap=0 enemies=29 events=789 fps=145 delay=100ms
+NETSTATS client1 t=58 in=10.5KB/s snaps/s=20.0 rtt=10ms corrections smooth=22 snap=0 enemies=23 events=849 fps=144 delay=100ms
+NETTEST pick answered by player 1 (levelup)
+NETSTATS client1 t=60 in=10.2KB/s snaps/s=20.0 rtt=10ms corrections smooth=24 snap=0 enemies=21 events=881 fps=145 delay=100ms
+NETSTATS client1 t=60 in=9.1KB/s snaps/s=20.0 rtt=10ms corrections smooth=25 snap=0 enemies=21 events=901 fps=145 delay=100ms
+NETSTATS client1 t=61 in=9.6KB/s snaps/s=20.0 rtt=10ms corrections smooth=27 snap=0 enemies=24 events=912 fps=145 delay=100ms
+NETSTATS client1 t=63 in=12.2KB/s snaps/s=20.0 rtt=10ms corrections smooth=27 snap=0 enemies=37 events=937 fps=145 delay=100ms
+NETSTATS client1 t=65 in=12.0KB/s snaps/s=20.0 rtt=10ms corrections smooth=27 snap=0 enemies=35 events=1009 fps=145 delay=100ms
+NETTEST pick answered by player 1 (chest)
+NETSTATS client1 t=67 in=11.9KB/s snaps/s=19.9 rtt=10ms corrections smooth=30 snap=0 enemies=43 events=1071 fps=145 delay=100ms
+NETSTATS client1 t=69 in=13.0KB/s snaps/s=20.0 rtt=10ms corrections smooth=30 snap=0 enemies=28 events=1200 fps=145 delay=100ms
+NETSTATS client1 t=71 in=10.9KB/s snaps/s=20.0 rtt=10ms corrections smooth=30 snap=0 enemies=32 events=1230 fps=145 delay=100ms
+NETTEST pick answered by player 1 (levelup)
+NETSTATS client1 t=73 in=12.8KB/s snaps/s=20.0 rtt=10ms corrections smooth=32 snap=0 enemies=46 events=1258 fps=145 delay=100ms
+NETSTATS client1 t=75 in=13.7KB/s snaps/s=20.0 rtt=10ms corrections smooth=33 snap=0 enemies=44 events=1315 fps=144 delay=100ms
+NETSTATS client1 t=77 in=13.3KB/s snaps/s=20.0 rtt=10ms corrections smooth=33 snap=0 enemies=39 events=1377 fps=145 delay=100ms
+NETTEST pick answered by player 1 (shrine)
+NETSTATS client1 t=79 in=14.2KB/s snaps/s=20.0 rtt=10ms corrections smooth=36 snap=0 enemies=54 events=1447 fps=144 delay=100ms
+NETSTATS client1 t=81 in=15.0KB/s snaps/s=20.0 rtt=10ms corrections smooth=36 snap=0 enemies=47 events=1509 fps=145 delay=100ms
+NETSTATS client1 t=83 in=16.1KB/s snaps/s=20.0 rtt=10ms corrections smooth=36 snap=0 enemies=58 events=1614 fps=144 delay=100ms
+NETSTATS client1 t=85 in=16.2KB/s snaps/s=20.0 rtt=10ms corrections smooth=36 snap=0 enemies=60 events=1738 fps=140 delay=100ms
+NETSTATS client1 t=87 in=16.6KB/s snaps/s=19.9 rtt=10ms corrections smooth=36 snap=0 enemies=53 events=1829 fps=141 delay=100ms
+NETTEST pick answered by player 1 (chest)
+NETSTATS client1 t=89 in=17.9KB/s snaps/s=20.0 rtt=10ms corrections smooth=38 snap=0 enemies=63 events=1893 fps=143 delay=100ms
+NETTEST wizards ["orbit", "orbit"]
+NETTEST skins client 0:orbit_librarian,1:orbit_stargazer
+NETTEST client slot=1 t=90 players=2 enemies=62 picks=10 downed=1 revived=1 blinks=0 emotes=2 drops=2 slams=3 vwait=180 endless=1 boss_won=1 p1_maxhp=195 p1_armor=4 snaps=1929 events=1936 enemy_checks=90 enemy_mismatch=0 max_enemy_diff=2 corrections_smooth=39 corrections_snap=0 stats_rx=192 stats_rows=5 stats_team=2 stats_dealt=3440

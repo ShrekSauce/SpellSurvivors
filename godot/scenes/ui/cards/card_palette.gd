@@ -40,7 +40,7 @@ static func element(card: Dictionary, visual: Dictionary) -> Dictionary:
 		return {"c1": Color("#ffe27a"), "c2": Color("#b8790a"), "edge": Color("#ffd23f")}
 	if card["type"] == "evolution":  # white / prismatic (the card face adds the rainbow border)
 		return {"c1": Color("#ffffff"), "c2": Color("#7f8cff"), "edge": Color("#f4f6ff")}
-	var key: String = "stat" if card["type"] == "stat" else str(card.get("spell_id", card["id"]))
+	var key: String = "stat" if (card["type"] == "stat" or card["type"] == "boost") else str(card.get("spell_id", card["id"]))
 	var e: Dictionary
 	if ELEMENTS.has(key):
 		e = ELEMENTS[key]

@@ -29,21 +29,25 @@ Co-op for 2–4 players. One player hosts and the others join, either **online w
 - Dev: `--name=Foo` sets the name for one run (not saved).
 
 ## During a run
-- **Each player has a coloured ring and nameplate.** Teammates' HP bars sit on the left of the HUD.
+- **Each player has a coloured ring and nameplate.** Teammates' small HP bars sit in a column at the top right, under the gold counter and the shared-lives heart (they never cover the Tab stats panel on the left, the timer, or the touch pause button). Off-screen teammates get a screen-edge arrow in their colour with their name and distance, dimmed while they are down. There are no arrows for elites, altars or champions any more.
 - **XP is shared**: everyone levels together.
   - Each player gets their own 3 cards, with their own reroll, skip and banish.
   - The game stays paused until everyone has picked, and chips show who is still **Choosing…** and who is **Ready ✓**.
   - After **20 s** the highlighted card is picked for you.
 - **Loot is shared (2026-12-18):** whatever one wizard triggers pays out to every wizard, see "Shared loot" below. Chests, blessing shrines, gold, hearts and bombs all work for the whole team.
-- **Objectives** are shared, and each player picks their own augment (an altar's rewards are chests, gold and pickups, so they are shared like the rest).
+- **Objectives** are shared, and each player picks their own augment (an altar's rewards are chests, gold and pickups, so they are shared like the rest). They must be **found**: the banner only says "Something is stirring, go and look for it" (no arrow, no map marker) until a player walks into the clearing; that starts the task and its timer. The search window is 90 s on the small maps and 180 s on the big ones (`MapDef.objective_search_s`); if nobody finds it in time it fades. Once found, the pointers to its remaining parts (rifts, shards, the orb and pedestal) stay.
 - **Second Wind** is per player.
-- **Shared lives (2026-12-18, replaces downed / revive):** the team has one pool of **9 lives** (heart counter on the left of the HUD, it pulses when a life is lost or regained).
-  - At 0 HP a wizard spends one life and drops back in from the sky about **4 s** later at full HP, next to the surviving teammates' centre (their death spot if nobody else is up), with the usual landing slam and **2.5 s** of invulnerability.
+- **Shared lives and the revive circle (2026-12-18, HUD and co-op pass):** the team has one pool of **9 lives** (heart counter at the top right, it pulses when a life is lost or regained).
+  - At 0 HP a wizard **spends one life at once** and lies down: a glowing circle (radius 2.2 u, in the player's colour) stays on the ground where they fell. There is no automatic respawn any more.
+  - A living teammate who **stands in the circle** fills its bar: about **5 s with 1 helper, 3 s with 2, 2 s with 3**. With nobody inside it **drains slowly** (0.1 of the bar per second). The percentage shows on the circle and on the downed player's own screen ("You are down" panel, which also says who is helping).
+  - A full bar sends the wizard back **from the sky onto the circle** about 1 s later: the usual landing slam (it damages and knocks back nearby enemies like the run-start drop), full HP and **2.5 s** of invulnerability. Reviving costs no life.
+  - A downed player **spectates**: the camera follows the nearest living teammate (it stays on one until they fall), and emotes still work.
+  - The run ends when the pool is empty (a death with no life left) **or when every wizard is down at once**.
   - While the pool is below 9 it regains **1 life every 2 minutes** (the timer only runs while below the max).
-  - A death with **no life left** ends the run for everyone. Solo is unchanged (no pool, just Second Wind).
-  - Numbers live in `PlayerConfig` (`coop_lives`, `coop_life_regen_s`, `coop_respawn_delay`, `coop_respawn_invuln`). Code: `Sim._go_down` / `_tick_lives` / `_respawn`. Wire: snapshot version 5 adds the pool and the regain progress; the fall reuses `player_drop`, the landing reuses `landing_slam` and `player_revived`.
+  - Solo is unchanged (no pool, just Second Wind). Bots (`--bot-players`, `--netbot`) walk to a downed teammate and stand in the circle.
+  - Numbers live in `PlayerConfig` (`coop_lives`, `coop_life_regen_s`, `coop_revive_radius`, `coop_revive_secs` (5 / 3 / 2), `coop_revive_drain_per_s`, `coop_revive_drop_wait`, `coop_respawn_invuln`). Code: `Sim._go_down` / `revive_helpers` / `_tick_lives` / `_respawn`. Wire: the snapshot carries `revive_progress` (a 0..1 byte, snapshot version 7 unchanged); the fall reuses `player_drop`, the landing reuses `landing_slam` and `player_revived`.
 - **Difficulty scales with the number of players** who started the run: more and tougher enemies (bosses and elites most), and a little less XP per gem. It is fixed at the start, so a disconnect does not make the run easier. Numbers: `godot/core/coop_scaling.gd`.
-- The run ends when a wizard dies with the pool empty (or when the boss falls).
+- The run ends when a wizard dies with the pool empty, when every wizard is down at once, or when the boss falls.
 - Pause (Esc) opens the menu for you only. The game keeps running for everyone else.
 
 ## Shared loot (2026-12-18)
@@ -58,6 +62,7 @@ What one wizard triggers, every wizard receives, at the same moment, each with t
 - **Net:** the host does the rolls. Each client's reel arrives as its own pending head (`s_head`, as for level-ups); nothing new on the wire. `tools/net_fx_test.sh` stages a chest and a blessing opened by the host, then by the client, a gold pile and a heart, and checks the other side received them.
 
 ## Run-start drop (2026-12-17)
+- **Every player gets the drop (fixed 2026-12-18):** the host used to start the run clock while a client was still loading the arena, so the client never saw the `player_drop` event and the wizards just appeared. The host now holds the drop (`Sim.drop_hold`) until every connected client has built its arena and sent `c_arena_ready` (at most 15 s, then it goes anyway); `NET drop released after N s` is printed. A client keeps a wizard hidden until the drop event arrives. Test it with `--net-load-delay=S` on the client.
 - All wizards drop in together: the host's sim holds the run clock at 0 while the opening crowd converges on the landing spot, then each wizard lands (`DROP_STAGGER` = 0.15 s apart, so the blasts overlap) and kills the ordinary enemies within `Sim.LANDING_RADIUS`. The run clock starts at the first landing.
 - Wire: one new event `player_drop(player, pos, delay)` (end of `NetCodec.EVENTS`) and the existing `landing_slam`. Clients keep their own input lock from `player_drop` (`Sim.drop_locked`) and draw the fall in `PlayerView` / `DropFx`. A co-op respawn reuses the same event and slam (without freezing the world). `--no-drop` skips the run-start drop.
 - The dash is gone from the base game (the input byte stays on the wire for compatibility; `PlayerState.can_dash` is off).
@@ -83,9 +88,13 @@ These go after `--` on the Godot command line. Always add `--position -10000,-10
 | `--autostart=N` | host: start as soon as N players are ready |
 | `--netbot` | a bot plays the local wizard (it also answers picks) |
 | `--autoready` | a joining client readies up by itself without being a bot (rendered two-instance shots) |
+| `--net-load-delay=S` | a joining client waits S seconds before it loads the arena (a slow machine: the run-start drop must still reach it) |
+| `--coopshots=<dir>:<specs>` | every peer saves screenshots into `<dir>` as `<role>_<spec>.png`; `rN` = N real seconds after the arena loaded, `sN` = N seconds of run clock (`host_s21.png`, `client_r5.png`) |
 | `--lootshot=<dir>` | with `--net-test=S`: the host opens one chest at 3 s and every peer saves its own reel (spinning, result) into `<dir>` |
 | `--netstats` | print a NETSTATS line every 2 s (bandwidth, snapshot size, sim ms, fps, rtt) |
 | `--wizard=<id>` | wizard to bring into the lobby (orbit, kiln, rime, clover, volt, dusk) |
+| `--bot=skilled --bot-players=N` | (solo dev run) N bot wizards share the run; the team column, lives heart and revive panel show as in an online run |
+| `--spread=D` | with `--bot-players`: the extra wizards start D units from the spawn (to see the teammate arrows) |
 | `--map=<park\|graveyard>` | map the host starts with (also the solo dev flag) |
 | `--follow`, `--pick-delay=S`, `--down-at=S[:slot]`, `--netgod`, `--stress=N`, `--net-test=S`, `--netshots=<dir>`, `--lobbyshot=<png>` | test helpers (see the header of `scenes/main.gd`) |
 

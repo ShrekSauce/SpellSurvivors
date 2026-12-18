@@ -190,7 +190,7 @@ static func get_event(b: StreamPeerBuffer) -> Array:
 const DETAIL_PROPS := ["wizard_id", "passive_id", "bonus_projectiles", "echo_every", "chill_mult", "regen_per_sec", "quickstep", "second_orbit_every",
 	"max_hp", "speed_mult", "magnet_radius", "cooldown_mult", "area_mult", "damage_mult", "duration_mult",
 	"proj_speed_mult", "crit_chance", "crit_mult", "luck", "curse", "xp_mult", "armor", "rerolls_left", "skips_left",
-	"banishes_left", "stat_levels", "second_wind_left", "shrines_used", "curse_stacks",
+	"banishes_left", "rerolls_bought", "banishes_bought", "boosts", "stat_levels", "second_wind_left", "shrines_used", "curse_stacks",
 	"can_dash", "can_blink", "ability_cd", "dash_time", "dash_spd", "blink_range", "momentum_max", "burst_bonus", "dodge"]
 
 static func player_detail(pl: PlayerState) -> Dictionary:
@@ -378,7 +378,7 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		put_q8(b, p.wind_invuln, 50.0)
 		put_q8(b, p.vel.length(), 10.0)
 		put_q16(b, p.bleed_left, 100.0)
-		put_q8(b, p.revive_progress / Sim.REVIVE_TIME, 255.0)
+		put_q8(b, p.revive_progress, 255.0)
 		b.put_u32(acks.get(id, 0))
 		put_q16(b, p.dash_time_left, 10000.0)
 		put_q16(b, p.dash_cd_left, 1000.0)

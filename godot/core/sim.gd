@@ -121,12 +121,12 @@ signal boss_defeated(pos: Vector2)
 # ---- Co-op (M2)
 ## The set of pending picks changed (a player answered, or a new one was presented). Co-op UIs re-check their own head.
 signal pending_changed
-## A co-op player fell (no second wind left) and bleeds out unless a teammate stands next to them.
+## A co-op player fell (no second wind left): one life was spent and a revive circle marks the spot until a teammate fills it.
 signal player_downed(player_id: int, pos: Vector2)
 ## The team's shared co-op life pool changed (`delta` -1 a life was spent, +1 one came back, 0 = synced from the host).
 signal lives_changed(lives: int, delta: int)
 signal player_revived(player_id: int, pos: Vector2)
-## A downed player bled out (dead for the rest of the run).
+## (unused since the revive circle: nobody bleeds out any more; kept so the event table and audio hooks stay stable)
 signal player_bled_out(player_id: int, pos: Vector2)
 ## A player left the run (disconnect after the grace period).
 signal player_removed(player_id: int)
@@ -179,6 +179,7 @@ var map_events: MapEventManager  # short timed twists: gold rush, treasure gobli
 var hazards: HazardManager
 var final_pressure := false   # past the target time with the final boss alive
 var gold := 0            # team gold this run: bought chests spend it (meta currency comes later)
+var gold_spent_levelup := 0   # of that, spent on bought rerolls / banishes at the level-up screen (host-side counter, for balance runs)
 var gold_earned := 0     # total gold picked up this run
 var chests: ChestManager # gold-cost chests standing on the map
 var enemies: EnemyManager
@@ -250,14 +251,17 @@ const DROP_STAGGER := 0.15     # co-op: each further wizard lands this much late
 const LANDING_RADIUS := 5.5    # ordinary enemies inside die; elites are hurt and thrown back, bosses only pushed
 const LANDING_ELITE_FRAC := 0.3  # share of an elite's max hp the landing takes
 var drop_enabled := true
+## Co-op: the host holds the run-start drop (and the whole sim) until every client has loaded its arena, so nobody misses the fall.
+## Set by Net._begin_run, released by NetHost (all clients ready, or after NetHost.DROP_HOLD_MAX seconds).
+var drop_hold := false
 var _drop_lock_until := {}     # client: player id -> Time msec until which that wizard's input is locked
 var _pending: Array = []       # queued level-ups, each {player_id, level, cards}
 var _sid := 0                  # serial of the next pending entry (clients spot a new head by it)
+var _levelup_hold := false     # a magnet's gems are still flying in: level-ups queue up unseen and open back to back when the last one lands
+var _hold_t := 0.0
 
 # ---- Co-op (M2). Solo never touches these: with one player every rule below falls back to the solo behaviour.
-# Lives replaced downed / revive (2026-12-18): see PlayerConfig.coop_*. These two only size the (now unused) revive wire field and marker disc.
-const REVIVE_TIME := 3.0
-const REVIVE_RADIUS := 2.2
+# Co-op lives and the revive circle (2026-12-18): see PlayerConfig.coop_* (pool, regain, circle size, revive times, drain, drop wait).
 ## The player this machine controls (the UI shows their picks and HUD). 0 in solo and on the host.
 var local_player_id := 0
 ## Network client mirror: the sim never ticks; scenes/net/net_client.gd writes the host's snapshots into the managers.
@@ -290,6 +294,8 @@ func start_run(p_seed: int) -> void:
 	players.clear()
 	_commands.clear()
 	_pending.clear()
+	_levelup_hold = false
+	gold_spent_levelup = 0
 	pick_highlight.clear()
 	departed.clear()
 	net_summary = {}
@@ -365,7 +371,7 @@ func start_run(p_seed: int) -> void:
 	enemies.enemy_died.connect(_on_enemy_died)
 	pickups.collected.connect(_on_pickup_collected)
 	chests = ChestManager.new(map.def.chest_spots, PROGRESSION.map_chest_cost, (map.def.chest_growth if map.def.chest_growth >= 0.0 else PROGRESSION.map_chest_growth),
-		PROGRESSION.map_chest_hold)
+		PROGRESSION.map_chest_hold, PROGRESSION.map_chest_restock_s)
 	chests.bought.connect(_on_chest_bought)
 	shrines = ShrineManager.new(map.def.shrine_spots, map.def.curse_spots)
 	shrines.charged.connect(_on_shrine_charged)
@@ -442,10 +448,10 @@ func _check_run_end() -> void:
 		var p: PlayerState = players[id]
 		if p.alive:
 			any_alive = true
-		elif p.downed:
-			any_alive = true   # waiting for the drop back in: a life was spent, the run goes on
+		elif p.downed and p.bleed_left > 0.0:
+			any_alive = true   # the revive circle is full: the wizard is already dropping back in
 		elif p.stats.died_at < 0.0:
-			p.stats.died_at = run_time()
+			p.stats.died_at = run_time()   # (a revived wizard clears this again; every wizard down at once ends the run)
 	if _victory_pending:
 		if endless_policy == "end":
 			_end_run(RunState.VICTORY)
@@ -732,6 +738,13 @@ func _physics_process(_delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	if _drop_phase(t0):
 		return
+	if _levelup_hold:
+		_hold_t += tick_dt
+		if pickups.surge_left <= 0 or _hold_t >= PROGRESSION.levelup_hold_max_s:
+			_levelup_hold = false
+			_present_next()
+			if paused_for_levelup:
+				return
 	tick += 1
 	roll_stats()
 	for id in players:
@@ -810,6 +823,8 @@ func _drop_phase(t0: int) -> bool:
 			any = true
 	if not any:
 		return false
+	if drop_hold:
+		return true
 	var landed := []
 	for id in players:
 		var p: PlayerState = players[id]
@@ -954,21 +969,21 @@ func _drop_loot(p: Vector2, is_elite: bool, champion := false) -> void:
 		for i in pc.elite_gold_coins * 3:
 			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 2.0), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
 		pickups.spawn(p, 1, rng_loot, PickupManager.KIND_CHEST)
-		pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
+		_spawn_power_pickup(p + rng_loot.unit_circle() * 1.6)
 		return
 	if is_elite:
 		for i in pc.elite_gold_coins * (MapEventManager.RUSH_ELITE_MULT if map_events.rush_active() else 1):
 			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 1.4), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
 		pickups.spawn(p, 0, rng_loot, PickupManager.KIND_CHEST)
 		if rng_loot.randf() < pc.elite_pickup_chance:
-			pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
+			_spawn_power_pickup(p + rng_loot.unit_circle() * 1.6)
 		return
 	if rng_loot.randf() < (MapEventManager.RUSH_COIN_CHANCE if map_events.rush_active() else pc.gold_drop_chance):   # a gold rush: nearly every kill pays
 		var big := rng_loot.randf() < pc.gold_big_chance
 		pickups.spawn(p + rng_loot.unit_circle() * 0.3, 3 if big else 1, rng_loot, PickupManager.KIND_GOLD)
 	var drop_chance: float = pc.pickup_drop_chance * (pc.early_pickup_mult if run_time() < pc.early_pickup_minutes * 60.0 else 1.0)
 	if rng_loot.randf() < drop_chance:
-		pickups.spawn(p, 0, rng_loot, _roll_pickup_kind())
+		_spawn_power_pickup(p)
 
 ## The treasure goblin's reward: a big chest (pickup value GOBLIN_CHEST_VALUE: drawn large and golden, GOBLIN_CHEST_ITEMS items),
 ## a pile of gold and a burst of gems. Nothing else drops from it.
@@ -992,6 +1007,14 @@ func _on_coin_shed(p: Vector2, _uid: int) -> void:
 func _on_chain_cleared(p: Vector2, _owner: int, bonus: int) -> void:
 	for i in bonus:
 		pickups.spawn(p + rng_drops.unit_circle() * rng_drops.randf_range(0.2, 1.0), 2, rng_drops)
+
+## One power pickup (heart, magnet, bomb or freeze) at `at`. A heart only stays with ProgressionConfig.food_drop_scale (40%); the rest
+## of those rolls drop nothing, so magnets, bombs and freezes keep their own rates.
+func _spawn_power_pickup(at: Vector2) -> void:
+	var k := _roll_pickup_kind()
+	if k == PickupManager.KIND_FOOD and rng_loot.randf() >= PROGRESSION.food_drop_scale:
+		return
+	pickups.spawn(at, 0, rng_loot, k)
 
 func _roll_pickup_kind() -> int:
 	var w := PROGRESSION.pickup_weights
@@ -1094,12 +1117,26 @@ func grant_xp(amount: float) -> void:
 		for id in players:
 			if players[id].alive:
 				player_leveled.emit(id, players[id].pos)
+	if gained > 0 and pickups.surge_left > 0 and not _levelup_hold:
+		_levelup_hold = true   # gems pulled in by a magnet are still on their way: wait for them, then show every level-up in a row
+		_hold_t = 0.0
 	if not paused_for_levelup:
 		_present_next()
 
 func _next_sid() -> int:
 	_sid += 1
 	return _sid
+
+## Level-ups queued behind the one `player_id` is looking at (the "N more" counter). A network client's mirrored head carries the host's count.
+func more_levelups(player_id: int) -> int:
+	var h := current_levelup(player_id)
+	if h.has("more"):
+		return int(h["more"])
+	var n := 0
+	for e in _pending:
+		if e["player_id"] == player_id and not e.has("chest") and not e.has("pick"):
+			n += 1
+	return maxi(n - 1, 0) if not h.is_empty() else 0
 
 ## The first pending entry of `player_id` (their current level-up / chest / pick), or {}. Every player answers their own
 ## head; with one player this is simply the front of the queue.
@@ -1179,6 +1216,9 @@ func _present_next() -> void:
 			head["shown"] = true
 			paused_for_levelup = true
 			pick_offered.emit(head["player_id"], head["pick"], head["cards"])
+			i += 1
+			continue
+		if _levelup_hold:   # a plain level-up waits for the magnet's last gem
 			i += 1
 			continue
 		var pl: PlayerState = players.get(head["player_id"])
@@ -1303,6 +1343,9 @@ func card_visual(card: Dictionary) -> Dictionary:
 	if card["type"] == "stat":
 		var s := stat_def(card["id"])
 		return {"shape": s.icon_shape, "color": s.color, "texture": s.icon}
+	if card["type"] == "boost":   # a basic boost wears the art of the tome it resembles
+		var bs := stat_def(String(BoostDefs.TABLE[card["stat"]]["art"]))
+		return {"shape": bs.icon_shape, "color": bs.color, "texture": bs.icon}
 	var d := spell_def(card["id"])
 	return {"shape": d.icon_shape, "color": d.color, "texture": d.icon}
 
@@ -1333,7 +1376,7 @@ func _roll_rarity(idx: int, pl: PlayerState) -> int:
 ## New-spell cards stay common. The card carries its own `mult` / `gain`, so apply_card needs no re-roll.
 func _apply_rarity(card: Dictionary, pl: PlayerState, idx: int) -> void:
 	card["rarity"] = "common"
-	if card["type"] == "spell_new" or card["type"] == "fusion" or card["type"] == "evolution":
+	if card["type"] == "spell_new" or card["type"] == "fusion" or card["type"] == "evolution" or card["type"] == "boost":
 		return
 	var r := _roll_rarity(idx, pl)
 	card["rarity"] = PROGRESSION.rarity_ids[r]
@@ -1409,8 +1452,30 @@ func make_cards(pl: PlayerState, avoid: Array = []) -> Array:
 		cards.append(pool.pop_at(_draw_index(pool)))
 	for i in cards.size():
 		_apply_rarity(cards[i], pl, i)
+	while cards.size() < PROGRESSION.cards_offered:   # nothing normal left for this slot: an endless basic boost keeps three real choices
+		var b := _boost_card(pl, cards)
+		if b.is_empty():
+			break
+		cards.append(b)
 	_insert_special_cards(cards, pl, avoid)
 	return cards
+
+## A basic boost card the hand does not hold yet (random among the ones this wizard has not banished), or {} when none is left.
+func _boost_card(pl: PlayerState, hand: Array) -> Dictionary:
+	var held: Array = hand.map(func(c): return c["id"])
+	var opts: Array = []
+	for k in PROGRESSION.boost_ids.size():
+		var cid := BoostDefs.card_id(PROGRESSION.boost_ids[k])
+		if not pl.banished.has(cid) and not held.has(cid):
+			opts.append(k)
+	if opts.is_empty():
+		return {}
+	var k: int = opts[rng_cards.randi_range(0, opts.size() - 1)]
+	var bid: String = PROGRESSION.boost_ids[k]
+	var amount: float = PROGRESSION.boost_amounts[k]
+	var taken: int = pl.boosts.get(bid, 0)
+	return {"type": "boost", "id": BoostDefs.card_id(bid), "stat": bid, "name": BoostDefs.TABLE[bid]["name"], "amount": amount,
+		"desc": BoostDefs.describe(bid, amount), "level": taken + 1, "max_level": 0, "rarity": "common"}
 
 ## Index of the next card to draw from `pool`. Cards carrying a weight "w" < 1 (rare offers) are proportionally less likely;
 ## with no such card this is the plain uniform draw (the same single RNG call as before).
@@ -1432,7 +1497,7 @@ func _draw_index(pool: Array) -> int:
 			return i
 	return pool.size() - 1
 
-## Dev: forces the fusion odds (null = ProgressionConfig.fusion_odds).
+## Dev (--fusion-odds=): no longer used, fusion cards are never rolled (kept so old flags and tests still parse).
 var fusion_odds_override := -1.0
 
 func _fusion_card(f: SpellDef) -> Dictionary:
@@ -1443,27 +1508,22 @@ func _evolution_card(e: SpellDef) -> Dictionary:
 	return {"type": "evolution", "id": e.id, "name": e.display_name, "desc": e.describe_new(), "level": 1,
 		"max_level": e.max_level, "from": e.evolves_from, "tome": e.evolve_tome, "rarity": "common"}
 
-## FUSION and EVOLUTION cards take priority over ordinary cards: an available evolution is always offered, an
-## available fusion with `fusion_odds` (60%), at most one of each per level-up. They replace random ordinary cards
-## (a reroll avoiding repeats may skip them: ordinary cards in `avoid` are the ones being avoided, specials are not).
+## FUSION and EVOLUTION cards (2026-12-18): an available evolution is always offered (one, random if several), as before: it fills
+## a free slot or replaces a random ordinary card. EVERY fusion the wizard qualifies for is shown as an extra card beside the normal
+## hand (no roll, no limit), after the evolution; the hand grows to 3 + the number of fusions.
 func _insert_special_cards(cards: Array, pl: PlayerState, _avoid: Array) -> void:
-	var specials: Array = []
 	var evos := evolution_options(pl)
 	if not evos.is_empty():
-		specials.append(_evolution_card(evos[rng_cards.randi_range(0, evos.size() - 1)]))
-	var fuses := fusion_options(pl)
-	if not fuses.is_empty():
-		var odds: float = fusion_odds_override if fusion_odds_override >= 0.0 else PROGRESSION.fusion_odds
-		if rng_cards.randf() < odds:
-			specials.append(_fusion_card(fuses[rng_cards.randi_range(0, fuses.size() - 1)]))
-	for sc in specials:
+		var ec := _evolution_card(evos[rng_cards.randi_range(0, evos.size() - 1)])
 		if cards.size() < PROGRESSION.cards_offered:
-			cards.append(sc)
+			cards.append(ec)
 		else:
 			var k := rng_cards.randi_range(0, cards.size() - 1)
-			while cards[k]["type"] == "fusion" or cards[k]["type"] == "evolution":
+			while cards[k]["type"] == "evolution":
 				k = (k + 1) % cards.size()
-			cards[k] = sc
+			cards[k] = ec
+	for f in fusion_options(pl):
+		cards.append(_fusion_card(f))
 
 # ---- Reroll / skip / banish: act on the pending level-up of `player_id` (network-ready like apply_card).
 
@@ -1472,19 +1532,35 @@ func _pending_for(player_id: int) -> Dictionary:
 		return {}
 	return current_levelup(player_id)
 
-## Replaces the hand with fresh cards. Costs a reroll charge.
+## Gold price of this wizard's next bought reroll / banish (used when the free charges are spent): base * (1 + growth) ^ times bought.
+func reroll_price(pl: PlayerState) -> int:
+	return roundi(PROGRESSION.reroll_buy_cost * pow(1.0 + PROGRESSION.reroll_buy_growth, pl.rerolls_bought))
+
+func banish_price(pl: PlayerState) -> int:
+	return roundi(PROGRESSION.banish_buy_cost * pow(1.0 + PROGRESSION.banish_buy_growth, pl.banishes_bought))
+
+## Replaces the hand with fresh cards. Costs a reroll charge, or (none left) gold from the team pool at reroll_price().
 func reroll(player_id: int) -> bool:
 	if net_client:
 		return _forward("reroll", [player_id])
 	var head := _pending_for(player_id)
 	var pl: PlayerState = players.get(player_id)
-	if head.is_empty() or pl.rerolls_left <= 0:
+	if head.is_empty() or pl == null:
+		return false
+	var buy: bool = pl.rerolls_left <= 0
+	if buy and (PROGRESSION.reroll_buy_cost <= 0 or gold < reroll_price(pl)):
 		return false
 	var ids: Array = head["cards"].map(func(c): return c["id"])
 	var cards := make_cards(pl, ids)
 	if cards.is_empty():
 		return false
-	pl.rerolls_left -= 1
+	if buy:
+		var price := reroll_price(pl)
+		gold -= price
+		gold_spent_levelup += price
+		pl.rerolls_bought += 1
+	else:
+		pl.rerolls_left -= 1
 	head["cards"] = cards
 	cards_changed.emit(player_id, head["level"], cards)
 	return true
@@ -1502,28 +1578,45 @@ func skip(player_id: int) -> bool:
 	_resolve(head)
 	return true
 
-## Removes the card at `card_index` from this player's pool for the rest of the run, and draws a replacement.
-## Costs a banish charge.
+## Removes the card at `card_index` from this player's pool for the rest of the run, and draws a replacement (a fusion card is
+## simply dropped from the hand: fusions are extras). Costs a banish charge, or (none left) gold at banish_price().
 func banish(player_id: int, card_index: int) -> bool:
 	if net_client:
 		return _forward("banish", [player_id, card_index])
 	var head := _pending_for(player_id)
 	var pl: PlayerState = players.get(player_id)
-	if head.is_empty() or pl.banishes_left <= 0:
+	if head.is_empty() or pl == null:
+		return false
+	var buy: bool = pl.banishes_left <= 0
+	if buy and (PROGRESSION.banish_buy_cost <= 0 or gold < banish_price(pl)):
 		return false
 	var cards: Array = head["cards"]
 	if card_index < 0 or card_index >= cards.size():
 		return false
-	pl.banishes_left -= 1
-	pl.banished[cards[card_index]["id"]] = true
+	if buy:
+		var price := banish_price(pl)
+		gold -= price
+		gold_spent_levelup += price
+		pl.banishes_bought += 1
+	else:
+		pl.banishes_left -= 1
+	var gone: Dictionary = cards[card_index]
+	pl.banished[gone["id"]] = true
 	var in_hand: Array = cards.map(func(c): return c["id"])
-	var pool := card_pool(pl).filter(func(c): return not in_hand.has(c["id"]))
-	if pool.is_empty():
+	if gone["type"] == "fusion":
 		cards.remove_at(card_index)
 	else:
-		var c: Dictionary = pool[_draw_index(pool)]
-		_apply_rarity(c, pl, card_index)
-		cards[card_index] = c
+		var pool := card_pool(pl).filter(func(c): return not in_hand.has(c["id"]))
+		if pool.is_empty():
+			var bc := _boost_card(pl, cards)
+			if bc.is_empty():
+				cards.remove_at(card_index)
+			else:
+				cards[card_index] = bc
+		else:
+			var c: Dictionary = pool[_draw_index(pool)]
+			_apply_rarity(c, pl, card_index)
+			cards[card_index] = c
 	if cards.is_empty():
 		_resolve(head)
 	else:
@@ -1579,6 +1672,23 @@ func _apply_stat(pl: PlayerState, def: StatCardDef, mult := 1.0, track := true) 
 	if def.id == "curse":
 		waves.curse = curse_level()
 
+## One basic boost (slotless, uncapped except by the global caps: move speed +60% in PlayerState.move_mult).
+func _apply_boost(pl: PlayerState, bid: String) -> void:
+	var k := PROGRESSION.boost_ids.find(bid)
+	if k < 0:
+		return
+	var amount: float = PROGRESSION.boost_amounts[k]
+	pl.boosts[bid] = pl.boosts.get(bid, 0) + 1
+	match bid:
+		"max_hp":
+			pl.max_hp += amount
+			pl.hp += amount
+		"move_speed": pl.speed_mult += amount
+		"damage": pl.damage_mult += amount
+		"regen": pl.regen_per_sec += amount
+		"magnet": pl.magnet_radius *= 1.0 + amount
+		"armor": pl.armor += amount
+
 ## Dev / test: gives `pl` `levels` levels of tome `id` at common rarity (no card, no slot check).
 func dev_give_tome(pl: PlayerState, id: String, levels := 1) -> void:
 	for i in levels:
@@ -1608,6 +1718,8 @@ func apply_card(player_id: int, card_index: int) -> bool:
 			sp.level = mini(sp.level + int(card.get("gain", 1)), spell_def(card["id"]).max_level)
 		"stat":
 			_apply_stat(pl, stat_def(card["id"]), float(card.get("mult", 1.0)))
+		"boost":
+			_apply_boost(pl, String(card["stat"]))
 		"fusion":
 			if not _apply_fusion(pl, spell_def(card["id"])):
 				return false
@@ -1635,7 +1747,7 @@ func _apply_fusion(pl: PlayerState, f: SpellDef) -> bool:
 	spell_fused.emit(pl.id, pl.pos, f.id, f.fusion_parents)
 	return true
 
-## Evolution: the base spell is replaced in its slot by the evolved form (level 1); the tome stays.
+## Evolution: the base spell is replaced in its slot by the evolved form (level 1). No tome is involved.
 func _apply_evolution(pl: PlayerState, e: SpellDef) -> bool:
 	if e == null or not evolution_options(pl).has(e):
 		return false
@@ -1664,8 +1776,11 @@ func chest_item_count(pl: PlayerState, source := "elite") -> int:
 	for i in w.size():
 		roll -= w[i] * (1.0 + pl.luck * PROGRESSION.chest_luck_scale[i])
 		if roll < 0.0:
-			return PROGRESSION.chest_counts[i]
-	return PROGRESSION.chest_counts[0]
+			return _scaled_chest_count(PROGRESSION.chest_counts[i])
+	return _scaled_chest_count(PROGRESSION.chest_counts[0])
+
+func _scaled_chest_count(count: int) -> int:
+	return maxi(1, roundi(count * CoopScaling.chest(run_players)))
 
 ## Opens a chest for `player_id`: rolls and applies the reward right away, then queues it for the UI like a level-up
 ## (the sim pauses until close_chest). Returns the items.
@@ -1726,18 +1841,22 @@ func close_chest(player_id: int) -> bool:
 	_resolve(head)
 	return true
 
-## Rolls and applies a chest's rewards. An available evolution, then fusion, is granted first; the rest are +1 level of
+## Rolls and applies a chest's rewards. An available evolution (never one of a ready fusion's parents), then fusion, is granted first; the rest are +1 level of
 ## something the player owns (spells below max, tomes already taken), distinct ids first; with nothing left to upgrade
 ## the item is gold. Items are card dicts ({type: spell_level | stat | fusion | evolution | gold, ...}).
 func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array:
 	var n := forced_count if forced_count > 0 else chest_item_count(pl, source)
 	var items: Array = []
+	var fuses := fusion_options(pl)
 	var evos := evolution_options(pl)
+	# A chest never evolves a spell that is half of a fusion the wizard holds both parents of (the evolution would eat the pair); the
+	# evolution card at level-up is still offered. 2026-12-18 pacing pass.
+	evos = evos.filter(func(e): return not _holds_fusion_partner(pl, e.evolves_from))
 	if not evos.is_empty() and items.size() < n:
 		var e: SpellDef = evos[rng_loot.randi_range(0, evos.size() - 1)]
 		if _apply_evolution(pl, e):
 			items.append(_evolution_card(e))
-	var fuses := fusion_options(pl)
+			fuses = fusion_options(pl)
 	if not fuses.is_empty() and items.size() < n:
 		var f: SpellDef = fuses[rng_loot.randi_range(0, fuses.size() - 1)]
 		if _apply_fusion(pl, f):
@@ -1767,6 +1886,13 @@ func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array
 			_apply_stat(pl, stat_def(c["id"]), 1.0)
 		items.append(c)
 	return items
+
+## True when `base_id` is one parent of a fusion recipe whose other parent the wizard also holds (at any level).
+func _holds_fusion_partner(pl: PlayerState, base_id: String) -> bool:
+	for sp in pl.spells:
+		if sp.def.id != base_id and fusion_for(base_id, sp.def.id) != null:
+			return true
+	return false
 
 func _on_chest_bought(index: int, player_id: int, cost: int) -> void:
 	gold -= cost
@@ -1840,8 +1966,9 @@ func _on_shrine_cursed(index: int, player_id: int) -> void:
 	else:
 		_grant_gold(roundi(CURSE_GOLD * (1.0 + curse_level())))
 
+const CURSE_SHRINE_STACK := 0.1   # one curse shrine = +0.10 curse (it used to be the Curse tome's amount; the tome's levels got smaller on 2026-12-18, the shrine did not)
 func add_curse_stack(pl: PlayerState) -> void:
-	pl.curse += stat_def("curse").amount
+	pl.curse += CURSE_SHRINE_STACK
 	pl.curse_stacks += 1
 	waves.curse = curse_level()
 
@@ -1979,7 +2106,7 @@ func _on_lethal(pl: PlayerState) -> bool:
 		return _go_down(pl)
 	return false
 
-## Co-op death: one life is spent and the wizard drops back in after PlayerConfig.coop_respawn_delay (see _tick_lives).
+## Co-op death: one life is spent at once and the wizard lies down; a teammate has to fill the revive circle (see _tick_lives).
 ## With the pool empty there is no way back: the wizard dies and the run ends for everyone.
 func _go_down(pl: PlayerState) -> bool:
 	pl.hp = 0.0
@@ -1991,15 +2118,32 @@ func _go_down(pl: PlayerState) -> bool:
 		return false
 	lives -= 1
 	pl.downed = true
-	pl.bleed_left = PlayerState.CONFIG.coop_respawn_delay   # seconds until the landing
+	pl.bleed_left = 0.0   # (counts the seconds to the landing once the circle is full)
 	pl.drop_sent = false
 	pl.revive_progress = 0.0
 	player_downed.emit(pl.id, pl.pos)
 	lives_changed.emit(lives, -1)
 	return true
 
-## Shared life pool regain, and the wizards waiting to drop back in: after the delay minus DROP_FALL they are placed near the
-## living teammates' centre (their death spot if nobody else is up), fall, and land with the usual landing slam.
+## Wizards standing in `pl`'s revive circle: alive, on the ground (not still falling in) and not themselves down.
+func revive_helpers(pl: PlayerState) -> int:
+	var r: float = PlayerState.CONFIG.coop_revive_radius
+	var n := 0
+	for id in players:
+		var o: PlayerState = players[id]
+		if o != pl and o.alive and o.drop_left <= 0.0 and o.pos.distance_squared_to(pl.pos) <= r * r:
+			n += 1
+	return n
+
+## Seconds a full bar takes with `helpers` wizards in the circle (PlayerConfig.coop_revive_secs, the last entry for more).
+func revive_secs(helpers: int) -> float:
+	var t = PlayerState.CONFIG.coop_revive_secs   # (untyped: the analyzer folds a const resource's array property to null)
+	if t == null or t.size() == 0:
+		return 3.0
+	return maxf(0.1, float(t[clampi(helpers - 1, 0, t.size() - 1)]))
+
+## Shared life pool regain, and the downed wizards: helpers in the circle fill the bar (faster with more of them), it drains slowly
+## when the circle is empty; a full bar starts the fall (landing marker, then the sky drop on the same spot with the slam).
 func _tick_lives() -> void:
 	var cfg := PlayerState.CONFIG
 	if lives < cfg.coop_lives:
@@ -2014,34 +2158,24 @@ func _tick_lives() -> void:
 		var pl: PlayerState = players[id]
 		if not pl.downed:
 			continue
-		pl.bleed_left -= tick_dt
-		if not pl.drop_sent and pl.bleed_left <= DROP_FALL:
-			pl.drop_sent = true
-			pl.pos = _respawn_point(pl)
-			pl.prev_pos = pl.pos
-			pl.drop_left = maxf(pl.bleed_left, 0.01)
-			player_drop.emit(id, pl.pos, pl.drop_left)
-		if pl.drop_left > 0.0:
+		if pl.bleed_left > 0.0:   # the bar is full: the wizard is falling in
+			pl.bleed_left -= tick_dt
 			pl.drop_left = maxf(pl.bleed_left, 0.0)
-		if pl.bleed_left <= 0.0:
-			_respawn(pl)
+			if pl.bleed_left <= 0.0:
+				_respawn(pl)
+			continue
+		var helpers := revive_helpers(pl)
+		if helpers > 0:
+			pl.revive_progress = minf(1.0, pl.revive_progress + tick_dt / revive_secs(helpers))
+			if pl.revive_progress >= 1.0:
+				pl.bleed_left = cfg.coop_revive_drop_wait
+				pl.drop_left = pl.bleed_left
+				pl.drop_sent = true
+				player_drop.emit(id, pl.pos, pl.drop_left)
+		elif pl.revive_progress > 0.0:
+			pl.revive_progress = maxf(0.0, pl.revive_progress - cfg.coop_revive_drain_per_s * tick_dt)
 
-func _respawn_point(pl: PlayerState) -> Vector2:
-	var sum := Vector2.ZERO
-	var n := 0
-	var nearest := Vector2.INF
-	for id in players:
-		var o: PlayerState = players[id]
-		if o != pl and o.alive and o.drop_left <= 0.0:
-			sum += o.pos
-			n += 1
-			if nearest == Vector2.INF or o.pos.distance_squared_to(pl.pos) < nearest.distance_squared_to(pl.pos):
-				nearest = o.pos
-	if n == 0:
-		return pl.pos
-	var c := sum / n
-	return c if map.spawn_ok(c, 0.8) else nearest
-
+## The landing of a revived wizard, on the spot of the revive circle: full HP, a short invulnerability, the landing slam.
 func _respawn(pl: PlayerState) -> void:
 	var inv: float = PlayerState.CONFIG.coop_respawn_invuln
 	pl.downed = false

@@ -432,8 +432,8 @@ func _all_landed(strong: bool) -> void:
 			break
 
 func _add_shake(px: float) -> void:
-	if GameSettings.screen_shake:
-		_shake = maxf(_shake, px)
+	if GameSettings.shake_strength > 0.0:
+		_shake = maxf(_shake, px * GameSettings.shake_strength)
 
 func _process(delta: float) -> void:
 	if _shake > 0.05:

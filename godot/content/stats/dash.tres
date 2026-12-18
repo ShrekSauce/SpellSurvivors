@@ -9,6 +9,7 @@ script = ExtResource("1")
 id = "dash"
 display_name = "Rush Rune"
 amount = 1.0
+max_level = 5
 desc_format = "Space: dash"
 level_descs = PackedStringArray("Space: dash forward, 6s cooldown", "Space: dash further, 5.5s cooldown", "Space: dash further, 5s cooldown", "Space: dash further, 4.5s cooldown", "Space: dash furthest, 4s cooldown")
 offer_weight = 0.5

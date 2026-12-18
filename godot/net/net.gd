@@ -51,9 +51,11 @@ var pick_status: Dictionary = {}
 ## Live run nodes (set by the arena).
 var host_node: Node
 var client_node: Node
+var arena_ready: Dictionary = {}   # host: slot -> true once that client's arena is loaded (c_arena_ready)
 # dev
 var autostart := 0
 var netbot := false
+var load_delay := 0.0    # --net-load-delay=S: a joining client waits S seconds before it loads the arena (a slow machine / link, for the run-start drop check)
 var autoready := false   # --autoready: a joining client readies up by itself without being a bot (rendered two-instance screenshots)
 var netstats := false
 var join_target := ""
@@ -75,6 +77,8 @@ func _ready() -> void:
 			netbot = true
 		elif a == "--autoready":
 			autoready = true
+		elif a.begins_with("--net-load-delay="):
+			load_delay = float(a.substr(17))
 		elif a == "--netstats":
 			netstats = true
 		elif a.begins_with("--port="):
@@ -425,7 +429,20 @@ func _begin_run(seed_value: int, r: Array) -> void:
 	Sim.net_client = mode == Mode.CLIENT
 	Sim.map_id = map_id if Sim.MAP_PATHS.has(map_id) else Sim.DEFAULT_MAP
 	Sim.start_run(seed_value)
+	arena_ready.clear()
+	Sim.drop_hold = mode == Mode.HOST and Sim.drop_enabled and r.any(func(en): return en.slot != 0 and en.connected)
+	if load_delay > 0.0 and mode == Mode.CLIENT:
+		await get_tree().create_timer(load_delay).timeout
 	get_tree().change_scene_to_file(GAME_SCENE)
+
+## Client -> host: this client's arena is built and listening for events (the host holds the run-start drop until then).
+@rpc("any_peer", "reliable")
+func c_arena_ready() -> void:
+	if mode != Mode.HOST:
+		return
+	var e := _entry_for_peer(multiplayer.get_remote_sender_id())
+	if not e.is_empty():
+		arena_ready[e.slot] = true
 
 ## Host: everyone back to the lobby (end screen PLAY AGAIN).
 func back_to_lobby() -> void:

@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "xp"
 display_name = "Scholar Lens"
-amount = 0.1
+amount = 0.065
 desc_format = "+%d%% XP gained"
 color = Color(0.4, 0.95, 0.8, 1)
 icon_shape = "lens"

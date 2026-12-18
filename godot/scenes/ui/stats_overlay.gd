@@ -146,10 +146,7 @@ func _process(delta: float) -> void:
 		_refresh(delta)
 	_fade(_team_panel, want_team, delta)
 	_fade(_me_panel, want_me, delta)
-	var y := TOP
-	if Net.is_active() and Sim.players.size() > 1:   # the teammates' HP pills (CoopStatus) take the column below the slots
-		y = 186.0 + (Sim.players.size() - 1) * 36.0 + 4.0
-	_box.position.y = y
+	_box.position.y = TOP   # (the teammates' HP pills moved to the top right in 2026-12-18: nothing shares this column any more)
 
 func _fade(p: StatsPanel, show: bool, delta: float) -> void:
 	var a := p.modulate.a

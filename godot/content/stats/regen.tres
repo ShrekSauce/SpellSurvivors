@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "regen"
 display_name = "Mending Moss"
-amount = 0.005
+amount = 0.00325
 desc_format = "Heal %d%% of max HP every 10s"
 color = Color(0.5, 0.95, 0.4, 1)
 icon_shape = "leaf"

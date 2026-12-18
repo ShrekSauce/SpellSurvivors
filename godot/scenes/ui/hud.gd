@@ -134,7 +134,10 @@ func _ready() -> void:
 	Sim.spell_fused.connect(func(pid, _pos, id, _parents): if pid == local_player: _banner.show_text("Fused: " + Sim.spell_def(id).display_name, "A spell slot is free again", GOLD, "fuse", 2))
 	Sim.spell_evolved.connect(func(pid, _pos, id, _from): if pid == local_player: _banner.show_text("Evolved: " + Sim.spell_def(id).display_name, "", PRISM, "evolve", 2))
 	Sim.second_wind.connect(func(pid, _pos): if pid == local_player: _banner.show_text("Second wind", "Back on your feet", Color("#8ff3ff"), "core", 2))
-	Sim.objective_started.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_title(k, Sim.objectives.grave()), ObjectiveManager.banner_hint(k, Sim.objectives.grave()), OBJ_GOLD, "flag", 1, 2.0))
+	# An objective is not on the map until somebody finds it: the first banner only says to go and look (not where, not what),
+	# the second names the task once a player has reached it. The timed hunt is found at once and skips the first.
+	Sim.objective_started.connect(func(k, _pos): if k != ObjectiveManager.Kind.HUNT: _banner.show_text("Something is stirring", "Go and look for it", OBJ_GOLD, "eye", 1, 2.0))
+	Sim.objective_engaged.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_title(k, Sim.objectives.grave()), ObjectiveManager.banner_hint(k, Sim.objectives.grave()), OBJ_GOLD, "flag", 2, 2.0))
 	Sim.objective_succeeded.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_won(k, Sim.objectives.grave()), "Claim your reward", OBJ_TEAL, "check", 1))
 	Sim.objective_failed.connect(func(k, _pos, reason): if reason != "cancelled": _banner.show_text(ObjectiveManager.banner_lost(k, reason, Sim.objectives.grave()), "", Color("#c9c9d9"), "cross", 1))
 	Sim.curse_shrine_taken.connect(_on_curse_taken)
@@ -556,7 +559,7 @@ func _update_objective() -> void:
 		_boss_panel.offset_top = 50
 		return
 	var waiting := om.state == ObjectiveManager.State.WAITING
-	_obj_name.text = om.kind_name().to_upper()
+	_obj_name.text = "SOMETHING IS STIRRING" if waiting else om.kind_name().to_upper()   # the kind is a secret until somebody finds it
 	_obj_detail.text = om.detail()
 	_obj_bar.value = om.progress()
 	_obj_bar.visible = not waiting

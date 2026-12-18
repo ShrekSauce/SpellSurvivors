@@ -6,7 +6,7 @@ extends Node
 ## frames. The sim ticks at a fixed step counted in ticks, so slowing the clock only delays ticks and can't change what
 ## they compute (determinism holds); the sim, renderers and tweens all pause together for those frames. It is skipped
 ## when time is already scaled (the dev --time-scale flag) and when GameSettings.hit_stop is off.
-## Shake: CameraRig.add_trauma (GameSettings.screen_shake).
+## Shake: CameraRig.add_trauma (GameSettings.shake_strength, capped by JuiceConfig.shake_trauma_cap).
 
 const STOP_SCALE := 0.02
 const HURT_STOP_GAP := 0.4      # real seconds between hit-stops of the same kind

@@ -24,6 +24,8 @@ var value := PackedInt32Array()
 var kind := PackedByteArray()
 var fly := PackedFloat32Array()   # 0 = idle, > 0 = flying, current speed
 var uid := PackedInt32Array()     # stable id (network replication: a client tracks pickups by it)
+var vac := PackedByteArray()      # 1 = an XP gem a magnet pickup pulled in (host: Sim holds level-ups until the last one lands)
+var surge_left := 0               # XP gems pulled in by a magnet that are still on the ground
 var _next_uid := 1
 
 var _max_gems: int
@@ -35,7 +37,7 @@ func _init(max_gems: int, fly_speed: float, capacity: int = 256) -> void:
 	_resize(capacity)
 
 func _resize(cap: int) -> void:
-	pos.resize(cap); prev_pos.resize(cap); value.resize(cap); fly.resize(cap); kind.resize(cap); uid.resize(cap)
+	pos.resize(cap); prev_pos.resize(cap); value.resize(cap); fly.resize(cap); kind.resize(cap); uid.resize(cap); vac.resize(cap)
 
 ## Gems and coins at the cap merge into an existing one of the same kind (index from the drop RNG); the power
 ## pickups and chests always spawn.
@@ -51,7 +53,7 @@ func spawn(p: Vector2, v: int, rng: SimRng, k: int = KIND_XP) -> void:
 		_resize(count * 2)
 	var i := count
 	count += 1
-	pos[i] = p; prev_pos[i] = p; value[i] = v; fly[i] = 0.0; kind[i] = k
+	pos[i] = p; prev_pos[i] = p; value[i] = v; fly[i] = 0.0; kind[i] = k; vac[i] = 0
 	uid[i] = _next_uid
 	_next_uid += 1
 
@@ -62,11 +64,16 @@ func count_of(k: int) -> int:
 			n += 1
 	return n
 
-## Magnet pickup: every gem, coin and power pickup on the map locks on to the nearest player.
+## Magnet pickup (2026-12-18): every XP gem on the map locks on to the nearest player. Gold, hearts, bombs, chests and the other
+## pickups stay where they lie (the Gem Magnet tome's radius still draws them in as before).
 func vacuum() -> void:
 	for i in count:
-		if kind[i] != KIND_CHEST and fly[i] == 0.0:
-			fly[i] = 3.0
+		if kind[i] == KIND_XP:
+			if vac[i] == 0:
+				vac[i] = 1
+				surge_left += 1
+			if fly[i] == 0.0:
+				fly[i] = 3.0
 
 func tick(dt: float, players: Dictionary) -> void:
 	var i := count - 1
@@ -108,4 +115,6 @@ func _remove(i: int) -> void:
 	count -= 1
 	var last := count
 	pos[i] = pos[last]; prev_pos[i] = prev_pos[last]
-	value[i] = value[last]; fly[i] = fly[last]; kind[i] = kind[last]; uid[i] = uid[last]
+	if vac[i] != 0:
+		surge_left -= 1
+	value[i] = value[last]; fly[i] = fly[last]; kind[i] = kind[last]; uid[i] = uid[last]; vac[i] = vac[last]

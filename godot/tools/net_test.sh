@@ -1,6 +1,7 @@
 #!/bin/bash
 # M2 co-op smoke test: a headless host and a headless client on localhost, both driven by bots, for ~90 s.
-# The host forces the client's wizard down at 40 s so the host bot has to walk over and revive it.
+# The host forces the client's wizard down at 40 s so the host bot has to walk over and stand in its revive circle.
+# The client loads its arena 3 s late (--net-load-delay) so the host must hold the run-start sky-drop for it.
 # Usage: tools/net_test.sh [seconds] [port]
 G="/c/Users/andre/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.8-stable_win64_console.exe"
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ timeout $((T + 60)) "$G" --headless --path . -- --host --port=$PORT --autostart=
   --down-at=40:1 --endless-at=60 --net-test=$T --netstats --name=Sam --unlock-skins --skin=orbit_librarian > "$LOG/host.log" 2>&1 &
 HPID=$!
 sleep 2
-timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --netbot --net-test=$T --netstats --name=Sam --meta-loadout=hp:5,armor:4,revive:3 --unlock-skins --skin=orbit_stargazer \
+timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --net-load-delay=1.5 --netbot --net-test=$T --netstats --name=Sam --meta-loadout=hp:5,armor:4,revive:3 --unlock-skins --skin=orbit_stargazer \
   > "$LOG/client.log" 2>&1
 wait $HPID
 
@@ -20,6 +21,7 @@ check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi
 H=$(grep "^NETTEST host slot" "$LOG/host.log" | tail -1)
 C=$(grep "^NETTEST client slot" "$LOG/client.log" | tail -1)
 val() { echo "$1" | grep -o "$2=[0-9.]*" | head -1 | cut -d= -f2; }
+ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }
 echo "host:   $H"
 echo "client: $C"
 check "host finished"                       '[ -n "$H" ]'
@@ -28,6 +30,9 @@ check "client received snapshots (>=$((T*15)))" '[ "${C:+1}" ] && [ "$(val "$C" 
 check "enemy counts match (mismatch<=2)"    '[ "${C:+1}" ] && [ "$(val "$C" enemy_mismatch)" -le 2 ]'
 check "client pick resolved"                '[ "${C:+1}" ] && [ "$(val "$C" picks)" -ge 1 ]'
 check "downed player revived (host)"        '[ "${H:+1}" ] && [ "$(val "$H" revived)" -ge 1 ]'
+check "sky-drop for every player on the host (drops=2) and the client (drops=2, even with a late load) + a landing slam each" '[ "${H:+1}" ] && [ "${C:+1}" ] && [ "$(val "$H" drops)" -eq 2 ] && [ "$(val "$C" drops)" -eq 2 ] && [ "$(val "$H" slams)" -ge 2 ] && [ "$(val "$C" slams)" -ge 2 ]'
+check "host held the drop for the late client, then released it" 'grep -q "NET drop released after .* (all clients ready)" "$LOG/host.log"'
+check "revive bar filled over the wire (the client saw the downed wizard's circle reach >= 0.9 on both peers)" '[ "${H:+1}" ] && [ "${C:+1}" ] && ge "$(val "$H" rev_peak)" 0.9 && ge "$(val "$C" rev_peak)" 0.9'
 check "revive seen on client"               '[ "${C:+1}" ] && [ "$(val "$C" revived)" -ge 1 ]'
 check "client meta loadout applied on the host (max HP >= 150, armor >= 4)" '[ "${H:+1}" ] && [ "$(val "$H" p1_maxhp)" -ge 150 ] && [ "$(val "$H" p1_armor)" -ge 4 ]'
 check "client meta loadout seen on the client" '[ "${C:+1}" ] && [ "$(val "$C" p1_maxhp)" -ge 150 ] && [ "$(val "$C" p1_armor)" -ge 4 ]'

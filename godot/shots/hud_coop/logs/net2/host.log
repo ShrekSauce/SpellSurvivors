@@ -1,0 +1,31 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SETTINGS loaded size=(1920, 1080) fullscreen=false volume=0.05 bus_db=-26.02
+NET hosting on port 24710  code 60N00-H2R46  ip 192.168.1.17
+NET peer 762115094 connected
+NET slot 1 -> peer 762115094 (orbit)
+NET roster names: Sam, Sam (2)
+NET drop released after 0.15s (all clients ready)
+NETTEST pick answered by player 0 (levelup)
+NETSTATS host t=0 clients=1 enemies=5 snap_avg=413B snap_max=434B payload=12.0KB/s/client wire=6.5KB/s/client events=0.2KB/s sim_ms=0.51 encode_ms=0.17 fps=145 rtt=212ms
+NETSTATS host t=2 clients=1 enemies=10 snap_avg=290B snap_max=354B payload=11.2KB/s/client wire=5.7KB/s/client events=0.2KB/s sim_ms=0.63 encode_ms=0.15 fps=145 rtt=16ms
+NETSTATS host t=4 clients=1 enemies=14 snap_avg=331B snap_max=354B payload=6.6KB/s/client wire=3.8KB/s/client events=0.0KB/s sim_ms=0.71 encode_ms=0.15 fps=145 rtt=13ms
+NETSTATS host t=6 clients=1 enemies=18 snap_avg=378B snap_max=394B payload=7.5KB/s/client wire=4.5KB/s/client events=0.0KB/s sim_ms=0.75 encode_ms=0.16 fps=145 rtt=13ms
+NETTEST pick answered by player 0 (shrine)
+NETSTATS host t=8 clients=1 enemies=18 snap_avg=394B snap_max=394B payload=9.6KB/s/client wire=5.5KB/s/client events=0.0KB/s sim_ms=0.71 encode_ms=0.16 fps=144 rtt=12ms
+NETSTATS host t=10 clients=1 enemies=18 snap_avg=418B snap_max=454B payload=16.3KB/s/client wire=8.9KB/s/client events=0.2KB/s sim_ms=0.78 encode_ms=0.18 fps=145 rtt=11ms
+NETSTATS host t=12 clients=1 enemies=20 snap_avg=410B snap_max=430B payload=8.9KB/s/client wire=5.5KB/s/client events=0.1KB/s sim_ms=0.80 encode_ms=0.15 fps=145 rtt=11ms
+NETSTATS host t=14 clients=1 enemies=20 snap_avg=428B snap_max=454B payload=13.2KB/s/client wire=7.4KB/s/client events=0.1KB/s sim_ms=1.02 encode_ms=0.19 fps=145 rtt=11ms
+NETSTATS host t=16 clients=1 enemies=23 snap_avg=437B snap_max=444B payload=8.6KB/s/client wire=5.4KB/s/client events=0.0KB/s sim_ms=0.96 encode_ms=0.18 fps=145 rtt=11ms
+NETSTATS host t=18 clients=1 enemies=23 snap_avg=446B snap_max=464B payload=8.8KB/s/client wire=5.5KB/s/client events=0.0KB/s sim_ms=0.99 encode_ms=0.18 fps=144 rtt=11ms
+NETSTATS host t=20 clients=1 enemies=20 snap_avg=430B snap_max=464B payload=19.3KB/s/client wire=10.3KB/s/client events=0.2KB/s sim_ms=0.92 encode_ms=0.17 fps=145 rtt=10ms
+NETSTATS host t=22 clients=1 enemies=13 snap_avg=428B snap_max=444B payload=15.3KB/s/client wire=8.6KB/s/client events=0.3KB/s sim_ms=0.91 encode_ms=0.16 fps=145 rtt=10ms
+NETSTATS host t=24 clients=1 enemies=21 snap_avg=380B snap_max=424B payload=7.5KB/s/client wire=4.6KB/s/client events=0.0KB/s sim_ms=0.69 encode_ms=0.14 fps=145 rtt=10ms
+NETSTATS host t=26 clients=1 enemies=27 snap_avg=465B snap_max=514B payload=9.2KB/s/client wire=5.9KB/s/client events=0.0KB/s sim_ms=0.76 encode_ms=0.20 fps=145 rtt=10ms
+NETSTATS host t=28 clients=1 enemies=27 snap_avg=518B snap_max=544B payload=16.4KB/s/client wire=9.6KB/s/client events=0.2KB/s sim_ms=0.80 encode_ms=0.19 fps=145 rtt=10ms
+NETTEST wizards ["orbit", "orbit"]
+NETTEST skins host 0:orbit_librarian,1:orbit_stargazer
+NETTEST host slot=0 t=30 players=2 enemies=26 picks=2 downed=0 revived=0 blinks=0 emotes=2 drops=2 slams=2 vwait=0 endless=0 boss_won=0 p1_maxhp=195 p1_armor=4 level=2 kills=56 snap_avg=518 wire_kbs=9.6 sim_ms=0.80
+NETSTATS host t=30 clients=1 enemies=36 snap_avg=498B snap_max=594B payload=10.5KB/s/client wire=6.7KB/s/client events=0.0KB/s sim_ms=0.86 encode_ms=0.19 fps=145 rtt=9ms
+NET peer 762115094 (slot 1) left
+NET roster names: Sam, Sam (2)

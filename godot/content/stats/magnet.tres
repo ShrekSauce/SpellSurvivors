@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "magnet"
 display_name = "Gem Magnet"
-amount = 0.25
+amount = 0.14
 desc_format = "+%d%% pickup radius"
 color = Color(0.4, 0.9, 0.7, 1)
 icon_shape = "magnet"

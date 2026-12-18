@@ -17,6 +17,7 @@ var _trail: Node3D
 var _prev_hurt := 0.0
 var _was_dashing := false
 var _flash := -1.0
+var _drop_seen := false    # a client has had this wizard's player_drop or landing (until then the wizard stays hidden at the run start)
 var _drop_left := 0.0      # run-start drop: seconds until impact (own clock, set by Sim.player_drop)
 var _squash := 0.0
 
@@ -89,16 +90,20 @@ func _process(delta: float) -> void:
 func _on_player_drop(id: int, _pos: Vector2, delay: float) -> void:
 	if id == player_id:
 		_drop_left = delay
+		_drop_seen = true
 
 func _on_landing_slam(pos: Vector2, _r: float) -> void:
 	var p: PlayerState = Sim.players.get(player_id)
 	if p != null and p.pos.distance_to(pos) < 0.5:
 		_drop_left = 0.0
+		_drop_seen = true
 		_squash = 1.0
 
 ## Run-start drop: hidden until the fall starts, then falls fast and squashes on impact. True while the wizard is in the air.
 func _drop_phase(p: PlayerState, delta: float) -> bool:
-	var locked := p.drop_left > 0.0 if not Sim.net_client else (_drop_left > 0.0 or Sim.drop_locked(player_id))
+	# A client builds its arena before the host's drop event reaches it: until then the wizard is not shown standing there.
+	var pre_drop: bool = Sim.net_client and Sim.tick == 0 and not _drop_seen and p.drop_left > 0.0
+	var locked := p.drop_left > 0.0 if not Sim.net_client else (_drop_left > 0.0 or Sim.drop_locked(player_id) or pre_drop)
 	if not Sim.net_client and p.drop_left <= 0.0:
 		_drop_left = 0.0
 	if locked:

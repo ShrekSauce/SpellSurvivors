@@ -8,9 +8,12 @@ extends Resource
 @export var xp_power := 1.2          # curve exponent on (level - 1)
 ## Late steepening: above `late_xp_start` each level costs an extra late_xp_coef * (level - late_xp_start) ^ late_xp_power.
 ## Levels up to late_xp_start are exactly the old curve (a skilled bot was level ~80 at 15:00; the target is ~45-60).
-@export var late_xp_start := 25
-@export var late_xp_coef := 4.0
-@export var late_xp_power := 2.0
+@export var late_xp_start := 8
+@export var late_xp_coef := 30.0
+@export var late_xp_power := 2.5
+## Pacing pass 2026-12-18: the whole curve (early and late part) is multiplied by this. Tuned with `tools/bot_batch.py` so a skilled
+## wizard's first fusion becomes available around 9:00-11:00 (it was about 5:00; level 50 at 8:00, everything maxed by 5:00).
+@export var xp_scale := 1.0
 
 @export_group("Cards")
 @export var cards_offered := 3
@@ -22,7 +25,7 @@ extends Resource
 ## Not in the card pool: they are offered as FUSION / EVOLUTION cards when the ingredients are ready (see Sim.special_cards).
 @export var fusion_pool: Array[SpellDef] = []
 @export var evolution_pool: Array[SpellDef] = []
-@export var fusion_odds := 0.6         # chance a level-up includes the FUSION card when one is available (at most one per level-up)
+## (fusion_odds is gone: every level-up shows EVERY fusion the wizard qualifies for as an extra card beside the normal hand.)
 @export var fusion_level := 8          # parents must be at this level (their max)
 @export var evolve_tome_level := 5     # the tome must be at this level (its max)
 
@@ -33,8 +36,26 @@ extends Resource
 @export var skip_charges := 1
 @export var banish_charges := 1
 @export var skip_xp_refund := 0.0      # XP handed back for skipping a level-up
+## Gold sink (2026-12-18): out of charges, a level-up can still reroll / banish for gold from the shared team gold. The price of each
+## wizard's n-th purchase is base * (1 + growth) ^ n (rounded). 0 base turns it off.
+@export var reroll_buy_cost := 40
+@export var reroll_buy_growth := 0.3
+@export var banish_buy_cost := 75
+@export var banish_buy_growth := 0.35
+## Level-ups gained while a magnet's gems are still flying in are held back until the last gem lands (or this many seconds pass),
+## then they open back to back with an "N more" counter.
+@export var levelup_hold_max_s := 6.0
+## Co-op: the 2nd, 3rd ... screen of a burst of level-ups (the wizard already answered one in a row) times out after this many seconds
+## (the first screen of a burst keeps the full pick timer), so one slow wizard cannot hold the team for N x 20 s.
+@export var burst_pick_timeout_s := 8.0
 ## Luck (tome stat, 0.15 per level) acts like this many extra "minutes played" on the rarity roll per 1.0 luck.
 @export var luck_minutes_per_point := 20.0
+
+@export_group("Basic boosts (endless, slotless)")
+## Fill a card slot of a level-up hand that no normal card could fill (everything maxed / banished). No slot, no level cap, common rarity only.
+## Parallel arrays (ids match content/boost_defs.gd); amounts: max HP flat, armor flat, the rest fractions.
+@export var boost_ids := PackedStringArray(["max_hp", "move_speed", "damage", "regen", "magnet", "armor"])
+@export var boost_amounts := PackedFloat32Array([8.0, 0.02, 0.03, 0.001, 0.06, 0.25])
 
 @export_group("Rarity (upgrade cards)")
 ## Parallel arrays, one entry per tier (ids match CardPalette.RARITY).
@@ -62,6 +83,9 @@ extends Resource
 @export var pickup_weights := PackedFloat32Array([40.0, 20.0, 20.0, 20.0])
 @export var early_pickup_mult := 1.0       # pickup_drop_chance multiplier while the run is younger than early_pickup_minutes
 @export var early_pickup_minutes := 8.0
+## Hearts (food) are rolled like any power pickup, then kept with this chance (2026-12-18 playtest: too many hearts; 0.4 = 40% of the old rate).
+## Magnet, bomb and freeze keep their own rates. Sources: ordinary kills, elite kills, champion altar drops.
+@export var food_drop_scale := 0.4
 @export var elite_pickup_chance := 0.5    # an elite also drops one of the four pickups this often (plus its chest)
 @export var chest_counts := PackedInt32Array([1, 3, 5])               # items in a chest
 @export var chest_weights := PackedFloat32Array([70.0, 25.0, 5.0])    # elite chest odds at 0 Luck
@@ -71,6 +95,7 @@ extends Resource
 @export var map_chest_cost := 25
 @export var map_chest_growth := 0.25      # each map chest opened makes the next one this much dearer
 @export var map_chest_hold := 0.6         # seconds standing on a chest to buy it
+@export var map_chest_restock_s := 45.0   # a bought chest stands again after this long, at the next (higher) price
 @export var food_heal := 0.30             # fraction of max HP
 @export var freeze_time := 4.0
 @export var bomb_radius := 24.0           # "on screen"
@@ -111,7 +136,7 @@ func xp_to_next(level: int) -> float:
 	var xp := base_xp + xp_per_level * pow(level - 1, xp_power)
 	if level > late_xp_start:
 		xp += late_xp_coef * pow(level - late_xp_start, late_xp_power)
-	return roundf(xp)
+	return maxf(1.0, roundf(xp * xp_scale))
 
 ## Meta gold of a run, split into its parts (what the end screen lists): kills, level, time survived, win bonus.
 func gold_parts(kills: int, level: int, seconds: float = 0.0, won: bool = false) -> Dictionary:

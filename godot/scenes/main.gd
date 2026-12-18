@@ -24,7 +24,7 @@ extends Node
 ##   --fuse=a+b      player 0 gets the FUSED spell of these two base spells (e.g. bolt+orbit) at --spell-level (default 3)
 ##   --evolve=id     player 0 gets the EVOLVED form of this base spell (e.g. bolt) at --spell-level (default 2); both
 ##                   also accept result ids in --loadout (satellite_battery:3, starfall_volley:2)
-##   --fusion-odds=P chance (0..1) a level-up includes the FUSION card (default 0.6); 1 for screenshots with --loadout=bolt:8,orbit:8
+##   --fusion-odds=P (no effect since 2026-12-18: every fusion the wizard qualifies for is always shown; use --loadout=bolt:8,chain_spark:8 for screenshots)
 ##   --grimoire=<png> opens the pause menu's Grimoire with a few recipes discovered and saves the screenshot (--discover=a,b picks them)
 ##   --tomes=id:L,...   give player 0 these tomes at these levels (area,damage,duration,projectiles,crit,luck,curse,xp,armor,regen,
 ##                   move_speed,max_hp,magnet,cooldown,dash,blink,alarm_bell,pinwheel,dodge); --alltomes = four tomes at level 5
@@ -111,6 +111,7 @@ var _bot := ""
 var _bot_speed := 0
 var _bot_until := 99.0
 var _bot_players := 1
+var _spread := 0.0   # --spread=D (with --bot-players): the extra wizards start D units from the spawn, so the teammate arrows show (screenshots)
 var _bot_shot := ""
 var _bot_shot_at := -1.0
 var _bot_fps_at := -1.0
@@ -288,6 +289,8 @@ func _ready() -> void:
 			_bot_speed = int(a.substr(8))
 		elif a.begins_with("--bot-players="):
 			_bot_players = clampi(int(a.substr(14)), 1, 4)
+		elif a.begins_with("--spread="):
+			_spread = float(a.substr(9))
 		elif a.begins_with("--bot-until="):
 			_bot_until = float(a.substr(12))
 		elif a.begins_with("--bot-shot="):
@@ -449,6 +452,16 @@ func _ready() -> void:
 	if _bot != "":
 		for i in range(1, _bot_players):
 			Sim.add_player(i, "")
+			if _spread > 0.0:
+				for k in 24:   # the first clear spot on a ring around the spawn
+					var at: Vector2 = Sim.map.def.spawn + Vector2(_spread, 0.0).rotated(i * 2.1 + k * 0.26)
+					if Sim.map.spawn_ok(at, 1.0):
+						Sim.players[i].pos = at
+						Sim.players[i].prev_pos = at
+						break
+		if _bot_players > 1 and not _nohud:
+			add_child(CoopStatus.new())   # the team column / lives heart / revive panel, as in an online run
+			_arena.add_child(PlayerMarkers.new())   # rings, nameplates, revive circles and the teammate arrows
 		_bot_run(seed_arg)
 	elif _vfxbench:
 		_vfx_bench()
@@ -545,6 +558,8 @@ func _die_at_check(at: float) -> void:
 	if pl != null and pl.alive and Sim.run_time() >= at:
 		Sim.ticked.disconnect(_die_at_check)
 		pl.invulnerable = false
+		if Sim.players.size() > 1:
+			pl.second_wind_left = 0   # co-op: a real fall (a teammate has to revive it), not a Second Wind
 		Sim.enemies.hurt_player(pl, 9999.0, 0, pl.pos + Vector2(2.5, 1.0))
 
 func _top_up_stress() -> void:
@@ -1210,8 +1225,12 @@ func _parse_mmss(t: String) -> float:
 
 ## Plays the whole run with an AutoBot. The sim is ticked straight from this loop (many ticks per frame), so a 20 min
 ## run takes about a minute headless. Prints one BOT summary line (plus a BOTLOG line every 2 sim minutes).
+## Co-op bots: walk to the nearest downed teammate and stand in the revive circle until they are back (the bar needs a helper inside).
 func _bot_revive_walk(b: AutoBot) -> void:
-	b.override_dir = Vector2.INF   # co-op lives (2026-12-18): nobody to revive any more, a fallen wizard drops back in by itself
+	b.override_dir = Vector2.INF
+	var to := AutoBot.revive_dir(b.player_id)
+	if to != Vector2.INF:
+		b.override_dir = to
 
 func _bot_run(seed_arg: int) -> void:
 	var skilled := _bot != "careless"   # "stationary" / "wander" pick upgrades like the skilled bot
@@ -1220,18 +1239,27 @@ func _bot_run(seed_arg: int) -> void:
 	var bot := AutoBot.new(skilled, Sim.run_seed if seed_arg < 0 else seed_arg)
 	if _bot == "stationary" or _bot == "wander":
 		bot.mode = _bot
-	var extra_bots: Array = []   # --bot-players=N: one more bot per extra wizard (2026-12-18: lives, no reviving)
+	var extra_bots: Array = []   # --bot-players=N: one more bot per extra wizard (they walk to a downed teammate and revive them)
 	for i in range(1, _bot_players):
 		var xb := AutoBot.new(skilled, (Sim.run_seed if seed_arg < 0 else seed_arg) + i * 101)
 		xb.player_id = i
 		extra_bots.append(xb)
 	bot.override_dir = Vector2.INF
+	var coop_log := {"downs": 0, "revives": 0, "events": []}   # BOTCOOP: how often a wizard went down / was brought back (co-op bot runs)
+	Sim.player_downed.connect(func(i, _p): coop_log["downs"] += 1; coop_log["events"].append("down%d@%d" % [i, roundi(Sim.run_time())]))
+	Sim.player_revived.connect(func(i, _p): coop_log["revives"] += 1; coop_log["events"].append("up%d@%d" % [i, roundi(Sim.run_time())]))
 	Sim.set_physics_process(false)
 	var wall := Time.get_ticks_msec()
 	var shot_done := false
 	var fps_done := false
 	var fps_line := ""
 	var next_log := 60.0
+	var milestones := {}   # pacing probes: first time each wizard could fuse / had everything maxed (BOTPACE line)
+	Sim.spell_fused.connect(func(pid: int, _at: Vector2, _rid: String, _parents: PackedStringArray) -> void:   # a chest fuses on the spot: "available" and "taken" are one tick
+		var m: Dictionary = milestones.get(pid, {})
+		if not m.has("fusion"):
+			m["fusion"] = Sim.run_time()
+		milestones[pid] = m)
 	while Sim.run_state == Sim.RunState.RUNNING and Sim.run_time() < _bot_until * 60.0:
 		for _k in per_frame:
 			bot.resolve_pauses()
@@ -1242,6 +1270,8 @@ func _bot_run(seed_arg: int) -> void:
 				_bot_revive_walk(xb)
 				xb.step()
 			Sim._physics_process(Sim.tick_dt)
+			if Sim.tick % 30 == 0:
+				_bot_milestones(milestones)
 			if Sim.run_state != Sim.RunState.RUNNING or Sim.run_time() >= _bot_until * 60.0:
 				break
 			if _bot_fps_at >= 0.0 and not fps_done and Sim.run_time() >= _bot_fps_at:
@@ -1312,6 +1342,7 @@ func _bot_run(seed_arg: int) -> void:
 	print("BOTHPM seed=%d lost_by_min=%s" % [Sim.run_seed, ",".join(hpm)])
 	print("BOTCHEST seed=%d summons=%d elite=%d map=%d champion=%d" % [Sim.run_seed, Sim.altars.total_summons, Sim.chests_by_source.get("elite", 0),
 		Sim.chests_by_source.get("map", 0), Sim.chests_by_source.get("champion", 0)])
+	print("BOTCOOP seed=%d players=%d downs=%d revives=%d lives_left=%d events=%s" % [Sim.run_seed, Sim.run_players, coop_log["downs"], coop_log["revives"], Sim.lives, ",".join(coop_log["events"])])
 	print("BOTTAKEN seed=%d %s" % [Sim.run_seed, " ".join(taken)])
 	print("BOTMOVE seed=%d walked=%.0fm flee_share=%.0f%% walked_per_min=%.0fm hp30=%.0f%% hp60=%.0f%% hp120=%.0f%% first_hit=%.0fs first_close=%.0fs" % [Sim.run_seed, bot.distance,
 		100.0 * bot.flee_ticks / maxf(bot.decide_ticks, 1), bot.distance / maxf(tdie / 60.0, 0.1),
@@ -1321,6 +1352,7 @@ func _bot_run(seed_arg: int) -> void:
 		Sim.run_seed, pl.wizard_id, roundi(sk.get("healed", 0.0)), int(sk.get("chain_best", 0)), int(sk.get("glaive_best", 0)), int(sk.get("echoes", 0)),
 		int(sk.get("max_burning", 0)), int(sk.get("max_chilled", 0)), roundi(sk.get("quickstep_t", 0.0)), roundi(sk.get("fire_pick_t", -1.0)),
 		sk.get("min_hp_frac", 1.0), int(sk.get("boss_hits", 0))])
+	print(_bot_pace_line(milestones))
 	print("BOTBUILD seed=%d %s gold_left=%d chests_bought=%d objectives=%d" % [Sim.run_seed, bot.build_text(pl), Sim.gold,
 		Sim.chests.opened_count, Sim.objectives.won_count])
 	print("BOTDMG seed=%d top_share=%.0f%% total=%.0f shares: %s wall_s=%.0f" % [Sim.run_seed, top_share * 100.0, total,
@@ -1328,6 +1360,58 @@ func _bot_run(seed_arg: int) -> void:
 	if fps_line != "":
 		print(fps_line)
 	get_tree().quit()
+
+## Pacing probes (2026-12-18 progression pass): per wizard the first run time at which a fusion was available, every held spell was at its
+## maximum with the spell slots full, every tome slot was full of maxed tomes, and both at once. Called twice a sim second.
+func _bot_milestones(ms: Dictionary) -> void:
+	var t := Sim.run_time()
+	for id in Sim.players:
+		var pl: PlayerState = Sim.players[id]
+		var m: Dictionary = ms.get(id, {})
+		if not m.has("fusion") and not Sim.fusion_options(pl).is_empty():
+			m["fusion"] = t
+		var spells_ok: bool = pl.spells.size() >= Sim.PROGRESSION.spell_slots
+		var at_max := 0
+		for sp in pl.spells:
+			if sp.level < sp.def.max_level:
+				spells_ok = false
+			else:
+				at_max += 1
+		if at_max >= 2 and not m.has("two"):   # recipe-independent stand-in for "a fusion pair is ready"
+			m["two"] = t
+		if spells_ok and not m.has("spells"):
+			m["spells"] = t
+		var tomes: Array = pl.tome_ids()
+		var tomes_ok: bool = tomes.size() >= Sim.PROGRESSION.tome_slots
+		for tid in tomes:
+			if pl.stat_levels[tid] < Sim.stat_def(tid).max_level:
+				tomes_ok = false
+		if tomes_ok and not m.has("tomes"):
+			m["tomes"] = t
+		if spells_ok and tomes_ok and not m.has("all"):
+			m["all"] = t
+		ms[id] = m
+
+static func _mmss(t: float) -> String:
+	return "-" if t < 0.0 else "%d:%02d" % [int(t) / 60, int(t) % 60]
+
+func _bot_pace_line(ms: Dictionary) -> String:
+	var first := -1.0
+	var two := -1.0
+	var parts: Array = []
+	for id in ms:
+		var m: Dictionary = ms[id]
+		var tw: float = m.get("two", -1.0)
+		if tw >= 0.0 and (two < 0.0 or tw < two):
+			two = tw
+		var f: float = m.get("fusion", -1.0)
+		if f >= 0.0 and (first < 0.0 or f < first):
+			first = f
+		parts.append("p%d=%s" % [id, _mmss(f)])
+	var p0: Dictionary = ms.get(0, {})
+	return "BOTPACE seed=%d players=%d first_fusion_s=%d first fusion available at %s per_player=[%s] all_spells_maxed=%s all_tomes_maxed=%s all_slots_maxed=%s two_spells_maxed=%s level_end=%d" % [
+		Sim.run_seed, Sim.run_players, int(first), _mmss(first), ",".join(parts), _mmss(p0.get("spells", -1.0)), _mmss(p0.get("tomes", -1.0)),
+		_mmss(p0.get("all", -1.0)), _mmss(two), Sim.progress.level]
 
 ## Real-time window for the FPS check: the engine runs the sim one tick per physics step again, the bot keeps playing.
 func _bot_fps_window(bot: AutoBot, secs: float) -> String:
@@ -1368,6 +1452,9 @@ var _netbot: AutoBot
 var _pick_delay := 0.0
 var _net_tome1 := ""
 var _nt_blinks := 0
+var _nt_drop_ids := {}       # player ids whose run-start sky-drop (player_drop event) this peer saw
+var _nt_rev_peak := 0.0      # highest revive_progress (0..1) this peer saw on any downed wizard
+var _nt_slams := 0           # landing slams seen (the drop's landing, and a revive's)
 var _nt_emotes := 0          # player_emote events seen (every wizard sends one at 20 s of a --net-test run)
 var _nt_emote_sent := false
 var _head_since := {}            # sid -> msec first seen (pick delay)
@@ -1377,6 +1464,9 @@ var _down_slot := 1
 var _endless_at := -1.0          # --endless-at=S (host): at S sim seconds the final boss "falls" and the prompt opens; 3 s later the host keeps going
 var _net_test := 0.0
 var _netshots := ""
+var _coopshots := ""     # --coopshots=<dir>:<spec,...>  both peers save <role>_<spec>.png; spec rN = N real s after the arena loaded, sN = N sim s
+var _coopshot_specs: Array = []
+var _coopshot_t0 := 0
 var _lootshot := ""      # --lootshot=<dir> (two rendered instances: the shared chest reel, one shot per peer)
 var _shots_done := {}
 var _shot_busy := false
@@ -1428,6 +1518,11 @@ func _net_setup() -> void:
 			_netshots = a.substr(11)
 		elif a.begins_with("--lootshot="):
 			_lootshot = a.substr(11)
+		elif a.begins_with("--coopshots="):
+			var cs := a.substr(12).rsplit(":", true, 1)
+			_coopshots = cs[0]
+			_coopshot_specs = Array(cs[1].split(",")) if cs.size() > 1 else []
+			_coopshot_t0 = Time.get_ticks_msec()
 	if Net.netbot:
 		_netbot = AutoBot.new(true, Net.run_seed + Net.my_slot * 101)
 		_netbot.player_id = Net.my_slot
@@ -1438,6 +1533,8 @@ func _net_setup() -> void:
 	Sim.player_revived.connect(_nt_revived)
 	Sim.player_blink.connect(func(_i, _f, _t): _nt_blinks += 1)
 	Sim.player_emote.connect(func(_i, _e): _nt_emotes += 1)
+	Sim.player_drop.connect(func(i, _p, _d): _nt_drop_ids[i] = true)
+	Sim.landing_slam.connect(func(_p, _r): _nt_slams += 1)
 	if Net.is_host():
 		if god:
 			for id in Sim.players:
@@ -1484,7 +1581,7 @@ func _physics_process(_delta: float) -> void:
 		var tp := _net_tome1.split(":")
 		_net_tome1 = ""
 		Sim.dev_give_tome(Sim.players[1], tp[0], int(tp[1]) if tp.size() > 1 else 1)
-	if _net_test > 0.0 or _netshots != "" or _lootshot != "":
+	if _net_test > 0.0 or _netshots != "" or _lootshot != "" or _coopshots != "":
 		_net_checks()
 
 func _net_bot_step() -> void:
@@ -1507,8 +1604,8 @@ func _net_bot_step() -> void:
 	if Sim.paused_for_levelup or Sim.run_state != Sim.RunState.RUNNING:
 		return
 	# walk to a downed teammate, or (--follow) stay near the host's wizard
-	_netbot.override_dir = Vector2.INF
-	if me.alive:
+	_netbot.override_dir = AutoBot.revive_dir(Net.my_slot)
+	if me.alive and _netbot.override_dir == Vector2.INF:
 		if _follow and Net.my_slot != 0:
 			var lead: PlayerState = Sim.players.get(0)
 			if lead and lead.alive:
@@ -1532,12 +1629,16 @@ func _net_checks() -> void:
 		_nt["max_diff"] = maxi(_nt["max_diff"], diff)
 		if diff > maxi(10, int(host_n * 0.15)):
 			_nt["enemy_bad"] += 1
+	for pid in Sim.players:
+		_nt_rev_peak = maxf(_nt_rev_peak, Sim.players[pid].revive_progress)
 	if _net_fx:
 		_net_fx_step(t)
 	if _netshots != "" and Net.is_client() and not _shot_busy:
 		_net_shots(t)
 	if _lootshot != "":
 		_loot_shots(t)
+	if _coopshots != "":
+		_coop_shots(t)
 	if _net_test > 0.0 and (t >= _net_test or Sim.run_state != Sim.RunState.RUNNING):
 		_net_test = 0.0
 		_net_finish()
@@ -1559,9 +1660,23 @@ func _net_shots(t: float) -> void:
 		_take_net_shot("wait", "net_levelup_waiting.png", 0.8)
 	if not _shots_done.has("down"):
 		for id in Sim.players:
-			if Sim.players[id].downed and Sim.players[id].bleed_left < 3.0:
+			if Sim.players[id].downed and Sim.players[id].revive_progress > 0.3:
 				_take_net_shot("down", "net_downed.png", 0.1)
 				break
+
+## --coopshots=<dir>:<spec,...> (both peers): one screenshot per spec, <role>_<spec>.png. rN = N real seconds after the arena
+## loaded (the run-start drop), sN = N seconds of run clock.
+func _coop_shots(t: float) -> void:
+	if _shot_busy or _coopshot_specs.is_empty():
+		return
+	var spec: String = _coopshot_specs[0]
+	var v := float(spec.substr(1))
+	var real := float(Time.get_ticks_msec() - _coopshot_t0) / 1000.0
+	if (spec.begins_with("r") and real >= v) or (spec.begins_with("s") and t >= v):
+		_coopshot_specs.pop_front()
+		_shot_busy = true
+		await _save(_coopshots.path_join("%s_%s.png" % ["host" if Net.is_host() else "client", spec]))
+		_shot_busy = false
 
 ## --lootshot: the host opens one chest; every peer's own reel is captured while it spins and again on the result view.
 func _loot_shots(t: float) -> void:
@@ -1669,7 +1784,7 @@ func _net_finish() -> void:
 	var line := "NETTEST %s slot=%d t=%.0f players=%d enemies=%d picks=%d downed=%d revived=%d" % [
 		"host" if Net.is_host() else "client", Net.my_slot, Sim.run_time(), Sim.players.size(), Sim.enemies.count,
 		_nt.picks, _nt.downed, _nt.revived]
-	line += " blinks=%d emotes=%d" % [_nt_blinks, _nt_emotes]
+	line += " blinks=%d emotes=%d drops=%d slams=%d rev_peak=%.2f" % [_nt_blinks, _nt_emotes, _nt_drop_ids.size(), _nt_slams, _nt_rev_peak]
 	line += " vwait=%d endless=%d boss_won=%d" % [_nt.get("vwait", 0), 1 if Sim.endless else 0, 1 if Sim.boss_won else 0]
 	var skin_ids: Array = []
 	for pid in Sim.players:

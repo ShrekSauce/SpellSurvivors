@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "luck"
 display_name = "Gambler Die"
-amount = 0.15
+amount = 0.1
 desc_format = "+%d luck: rarer upgrades"
 color = Color(0.5, 1, 0.55, 1)
 icon_shape = "die"

@@ -6,13 +6,26 @@ extends CanvasLayer
 ## Under the cards: REROLL (R), SKIP (X) and BANISH (B, removes the highlighted card from the pool for the run).
 ## WASD: A/D move between the cards, W/S hop between the cards and these buttons, Space takes (core/kbd_nav.gd).
 ## Gamepad: D-pad / left stick walk the cards, A takes, X = reroll, Y = skip, right bumper = banish the highlighted card.
+## Out of free rerolls / banishes, the button shows a gold price and buys one from the team's gold (Sim.reroll_price / banish_price).
+## Every fusion the wizard qualifies for is an extra card beside the normal hand: 4+ cards shrink to fit the width (8+ use two rows).
+## "+N MORE" beside the title counts the level-ups still queued behind this one; they open back to back.
 
 const THEME := preload("res://scenes/ui/chunky_theme.tres")
 const NAVY := Color("#202340")
 const INPUT_GRACE_MS := 350 # ignore picks right after showing, so mashing keys can't skip it
+const GOLD := Color("#ffd23f")
+const SIDE_MARGIN := 40.0    # a bigger hand keeps this much space at the screen edges
+const ROW2_FROM := 8         # this many cards or more: two rows
 
 var _root: Control
 var _row: HBoxContainer
+var _row2: HBoxContainer       # second row of a very big hand (7+ cards)
+var _more: PanelContainer      # "+N MORE" pill beside the title
+var _more_label: Label
+var _gold_label: Label         # team gold under the buttons (what a bought reroll / banish spends)
+var _bar: HBoxContainer
+var _per_row := 99
+var _card_scale := 1.0
 var _title: Label
 var _subtitle: HintLine
 var _cards: Array[CardView] = []
@@ -67,7 +80,34 @@ func _ready() -> void:
 	_row.offset_bottom = CardView.CARD_SIZE.y
 	_root.add_child(_row)
 
+	_row2 = HBoxContainer.new()
+	_row2.alignment = BoxContainer.ALIGNMENT_CENTER
+	_row2.anchor_right = 1.0
+	_row2.anchor_top = 0.26
+	_row2.anchor_bottom = 0.26
+	_root.add_child(_row2)
+
+	_more = PanelContainer.new()
+	_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_more.anchor_left = 0.5
+	_more.anchor_right = 0.5
+	_more.anchor_top = 0.05
+	_more.anchor_bottom = 0.05
+	_more.offset_top = 24.0
+	_more.offset_left = 190.0    # right of the "LEVEL UP" title (about 280 px wide, centred)
+	_more.offset_right = 190.0
+	_more.add_theme_stylebox_override("panel", _pill(NAVY, GOLD, 3, true, 18))
+	_more_label = Label.new()
+	_more_label.add_theme_font_size_override("font_size", 26)
+	_more_label.add_theme_color_override("font_color", GOLD)
+	_more_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_more_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_more.add_child(_more_label)
+	_more.visible = false
+	_root.add_child(_more)
+
 	var bar := HBoxContainer.new()
+	_bar = bar
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	bar.add_theme_constant_override("separation", 18)
 	bar.anchor_right = 1.0
@@ -84,7 +124,23 @@ func _ready() -> void:
 		_buttons[spec[0]] = b
 		b.set_meta("label", spec[1])
 		b.set_meta("key", spec[2])
+		b.set_meta("accent", spec[3])
 	_buttons["banish"].tooltip_text = "Remove the highlighted card from the pool for the rest of the run"
+	_gold_label = Label.new()
+	_gold_label.anchor_left = 0.5   # at the right end of the button row
+	_gold_label.anchor_right = 0.5
+	_gold_label.anchor_top = 0.26
+	_gold_label.anchor_bottom = 0.26
+	_gold_label.offset_left = 402.0
+	_gold_label.offset_right = 402.0
+	_gold_label.offset_top = CardView.CARD_SIZE.y + 38.0
+	_gold_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_gold_label.add_theme_font_size_override("font_size", 18)
+	_gold_label.add_theme_color_override("font_color", GOLD)
+	_gold_label.add_theme_color_override("font_outline_color", NAVY)
+	_gold_label.add_theme_constant_override("outline_size", 6)
+	_gold_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_gold_label)
 
 	Sim.level_up.connect(_on_level_up)
 	Sim.cards_changed.connect(_on_cards_changed)
@@ -128,10 +184,11 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 	_cards.clear()
 	if not redraw:
 		KbdNav.arm()   # a WASD / Space still held from walking or the last pick must be released and pressed again
+	_layout_rows(cards.size())
 	for i in cards.size():
 		var cv := CardView.new()
-		_row.add_child(cv)
-		cv.setup(i, cards[i], Sim.card_visual(cards[i]))
+		(_row if i < _per_row else _row2).add_child(cv)
+		cv.setup(i, cards[i], Sim.card_visual(cards[i]), _card_scale)
 		cv.picked.connect(_on_picked)
 		cv.focus_entered.connect(func():
 			_focus_idx = i
@@ -143,6 +200,9 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 		who + "{DPAD_H} choose  ·  {A} select  ·  {X} reroll  ·  {Y} skip  ·  {RB} banish",
 		who + "Tap a card to select it, tap it again to take it")
 	visible = true
+	var more := Sim.more_levelups(player_id)
+	_more.visible = more > 0
+	_more_label.text = "+%d MORE" % more
 	_shown_at = Time.get_ticks_msec()
 	if not redraw:
 		_title.scale = Vector2.ONE * 0.5
@@ -158,25 +218,60 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 			_cards[_focus_idx].grab_focus()
 	_refresh_buttons()
 
-## Keyboard focus map: A/D (left/right) walk the cards, W/S hop between the cards and the charge buttons.
+## Sizes and places the card rows for a hand of `n` cards: up to 3 at full size (as always), more shrink to fit the width
+## (a gap of 28 shrinks with them), 8 or more go into two rows. The rows stay centred where the 3-card row sits.
+func _layout_rows(n: int) -> void:
+	var w := _root.size.x if _root.size.x > 0.0 else 1280.0
+	var cw := CardView.CARD_SIZE.x
+	var ch := CardView.CARD_SIZE.y
+	var rows := 2 if n >= ROW2_FROM else 1
+	_per_row = n if rows == 1 else ceili(n / 2.0)
+	var s := 1.0
+	if n > 3:
+		var avail := w - SIDE_MARGIN * 2.0
+		s = minf(1.0, avail / (_per_row * cw + (_per_row - 1) * 28.0))   # the 28 px gap shrinks with the cards
+		if rows == 2:
+			s = minf(s, 440.0 / (2.0 * ch + 12.0))
+	_card_scale = s
+	var gap := 28.0 if n <= 3 else clampf(28.0 * s, 8.0, 28.0)
+	_row.add_theme_constant_override("separation", int(gap))
+	_row2.add_theme_constant_override("separation", int(gap))
+	var slot_h := ch * s
+	var block_h := slot_h * rows + (12.0 if rows == 2 else 0.0)
+	var top := (ch - block_h) / 2.0 if rows == 1 else -ch * 0.07   # one row: centred on the 3-card position; two rows: start a little higher
+	_row.offset_top = top
+	_row.offset_bottom = top + slot_h
+	_row2.offset_top = top + slot_h + 12.0
+	_row2.offset_bottom = _row2.offset_top + slot_h
+	_row2.visible = rows == 2
+
+## Keyboard focus map: A/D (left/right) walk the cards (through the second row too), W/S hop between the rows and the charge buttons.
 func _wire_focus() -> void:
 	var n := _cards.size()
 	var live: Array[Button] = []
 	for k in ["reroll", "skip", "banish"]:
 		if not (_buttons[k] as Button).disabled:
 			live.append(_buttons[k])
+	var per := mini(_per_row, n)
 	for i in n:
 		var c := _cards[i]
 		c.focus_neighbor_left = _cards[maxi(i - 1, 0)].get_path()
 		c.focus_neighbor_right = _cards[mini(i + 1, n - 1)].get_path()
-		c.focus_neighbor_top = c.get_path()
-		c.focus_neighbor_bottom = (live[mini(i, live.size() - 1)] if not live.is_empty() else c).get_path()
+		if i >= per and per > 0:   # second row: up goes to the card above
+			c.focus_neighbor_top = _cards[i - per].get_path()
+			c.focus_neighbor_bottom = (live[mini(i - per, live.size() - 1)] if not live.is_empty() else c).get_path()
+		else:
+			c.focus_neighbor_top = c.get_path()
+			if i + per < n:
+				c.focus_neighbor_bottom = _cards[i + per].get_path()
+			else:
+				c.focus_neighbor_bottom = (live[mini(i, live.size() - 1)] if not live.is_empty() else c).get_path()
 	for j in live.size():
 		var b := live[j]
 		b.focus_neighbor_left = live[maxi(j - 1, 0)].get_path()
 		b.focus_neighbor_right = live[mini(j + 1, live.size() - 1)].get_path()
 		b.focus_neighbor_bottom = b.get_path()
-		b.focus_neighbor_top = _cards[clampi(_focus_idx, 0, n - 1)].get_path() if n > 0 else b.get_path()
+		b.focus_neighbor_top = _cards[clampi(_focus_idx if _focus_idx >= 0 else 0, 0, n - 1)].get_path() if n > 0 else b.get_path()
 
 ## Dev (--mixhand): fixed mixed hand for screenshots. Display only; picks still go to the sim.
 func _dev_mixed_hand() -> Array:
@@ -191,6 +286,7 @@ func _dev_mixed_hand() -> Array:
 
 func _force_hide() -> void:
 	visible = false
+	_more.visible = false
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()
@@ -199,6 +295,7 @@ func _hide() -> void:
 	if not Sim.current_levelup(Sim.local_player_id).is_empty():
 		return # the next queued level-up already took over
 	visible = false
+	_more.visible = false
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()
@@ -224,7 +321,7 @@ func _play_pick_fx(index: int, card: Dictionary) -> void:
 ## A charge button in the Faceted gem style: dark navy pill, coloured outline, a small glyph, the key hint and a count badge.
 func _make_action_button(id: String, label: String, key: String, accent: Color, pad_key := "") -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(214, 64 if TouchMode.enabled() else 54)
+	b.custom_minimum_size = Vector2(244, 64 if TouchMode.enabled() else 54)
 	b.focus_mode = Control.FOCUS_ALL # W/S (or up/down) from the cards reaches these; the focus look is the hover look, brighter
 	b.add_theme_stylebox_override("normal", _pill(NAVY, accent, 3))
 	b.add_theme_stylebox_override("hover", _pill(Color("#2d3262"), accent.lightened(0.25), 4))
@@ -315,21 +412,53 @@ class Glyph extends Control:
 				draw_arc(c, 10.5, 0.0, TAU, 28, color, 3.5)
 				draw_line(c + Vector2(-7.5, 7.5), c + Vector2(7.5, -7.5), color, 3.5)
 
-## Button captions carry the charges left in the badge; a spent charge greys the button out.
+## Button captions carry the charges left in the badge; a spent charge greys the button out. Reroll and banish with no charge
+## left show their gold price instead (gold badge) and stay usable while the team gold covers it.
 func _refresh_buttons() -> void:
 	var pl: PlayerState = Sim.players.get(_player_id)
 	if pl == null:
 		return
 	var left := {"reroll": pl.rerolls_left, "skip": pl.skips_left, "banish": pl.banishes_left}
+	var price := {"reroll": Sim.reroll_price(pl) if Sim.PROGRESSION.reroll_buy_cost > 0 else 0,
+		"banish": Sim.banish_price(pl) if Sim.PROGRESSION.banish_buy_cost > 0 else 0}
+	var buying := false
 	for k in _buttons:
 		var b: Button = _buttons[k]
-		(b.get_node("Badge/Count") as Label).text = "x%d" % left[k]
-		b.disabled = left[k] <= 0
+		var badge := b.get_node("Badge") as PanelContainer
+		var count := b.get_node("Badge/Count") as Label
+		var accent: Color = b.get_meta("accent")
+		var pay: bool = left[k] <= 0 and price.get(k, 0) > 0
+		if pay:
+			buying = true
+			count.text = "%sg" % _thousands(price[k])
+			b.disabled = Sim.gold < price[k]
+			badge.add_theme_stylebox_override("panel", _pill(GOLD if not b.disabled else GOLD.darkened(0.45), NAVY, 2, false, 12))
+			badge.offset_left = -(22.0 + 10.0 * count.text.length())
+			b.tooltip_text = "No free %s left: buy one for %d gold (team gold %d)" % [k, price[k], Sim.gold]
+		else:
+			count.text = "x%d" % left[k]
+			b.disabled = left[k] <= 0
+			badge.add_theme_stylebox_override("panel", _pill(accent, NAVY, 2, false, 12))
+			badge.offset_left = -50.0
+			if k != "banish":
+				b.tooltip_text = ""
 		b.modulate.a = 0.5 if b.disabled else 1.0
+	_gold_label.text = "Gold  %s" % _thousands(Sim.gold)
+	_gold_label.visible = buying or Sim.gold > 0
 	_wire_focus()
+
+static func _thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
 
 func _on_action(what: String) -> void:
 	if _locked or Time.get_ticks_msec() - _shown_at < INPUT_GRACE_MS:
+		return
+	if (_buttons[what] as Button).disabled:
 		return
 	_locked = Sim.net_client   # a network client waits for the host's new hand before the next action
 	match what:

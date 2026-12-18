@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "alarm_bell"
 display_name = "Alarm Bell"
-amount = 0.08
+amount = 0.052
 desc_format = "+%d%% move speed for 2s after a hit"
 color = Color(1, 0.8, 0.3, 1)
 icon_shape = "bell"

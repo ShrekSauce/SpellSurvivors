@@ -30,6 +30,22 @@ var player_id := 0               # the wizard it drives (co-op: --netbot drives 
 var _answered_sid := -1          # resolve_own: the pending entry already answered (a network answer is not instant)
 ## Co-op: a direction that replaces the bot's own choice this tick (walk to a downed teammate); INF = none.
 var override_dir := Vector2.INF
+
+## Co-op: the direction wizard `id` should walk to help the nearest downed teammate (ZERO once inside the revive circle), INF when
+## nobody needs help or this wizard cannot (down itself, still falling in).
+static func revive_dir(id: int) -> Vector2:
+	var me: PlayerState = Sim.players.get(id)
+	if me == null or not me.alive or me.drop_left > 0.0:
+		return Vector2.INF
+	var best: PlayerState = null
+	for oid in Sim.players:
+		var o: PlayerState = Sim.players[oid]
+		if oid != id and o.downed and o.bleed_left <= 0.0 and (best == null or o.pos.distance_squared_to(me.pos) < best.pos.distance_squared_to(me.pos)):
+			best = o
+	if best == null:
+		return Vector2.INF
+	var d := best.pos - me.pos
+	return d.normalized() if d.length() > PlayerState.CONFIG.coop_revive_radius * 0.4 else Vector2.ZERO
 ## Co-op client: decide on an own tick counter (a client's Sim.tick follows the snapshots, not one per step).
 var own_clock := false
 var _own_tick := 0
@@ -526,17 +542,37 @@ func _pick_index(cards: Array, pl: PlayerState) -> int:
 
 func _card_score(c: Dictionary, pl: PlayerState) -> float:
 	match c["type"]:
-		"fusion", "evolution":
+		"fusion":
+			return 1000.0
+		"evolution":
+			# a skilled player holds an evolution back while its spell is half of a fusion pair he is building (2026-12-18 pacing pass)
+			var ed: SpellDef = Sim.spell_def(c["id"])
+			if ed != null:
+				for other in pl.spells:
+					if other.def.id != ed.evolves_from and Sim.fusion_for(ed.evolves_from, other.def.id) != null:
+						return 20.0
 			return 1000.0
 		"spell_level":
 			var s := 60.0 + float(c.get("gain", 1)) * 3.0
 			var sp := pl.find_spell(c["id"])
 			if sp != null and sp.level >= 6:
 				s += 6.0
+			if sp != null:   # a skilled player levels a fusion pair first
+				for other in pl.spells:
+					if other != sp and Sim.fusion_for(sp.def.id, other.def.id) != null:
+						s += 8.0
+						break
 			return s
 		"spell_new":
 			var n := pl.spells.size()
-			return 66.0 if n < 3 else (40.0 if n < 4 else 0.0)
+			var base_score := 66.0 if n < 3 else (40.0 if n < 4 else 0.0)
+			if base_score > 0.0:   # a skilled player aims at a fusion: a new spell that pairs with one already held is worth more
+				for sp in pl.spells:
+					if Sim.fusion_for(sp.def.id, c["id"]) != null:
+						return base_score + 30.0
+			return base_score
+		"boost":   # endless basic boosts: only ever on offer when nothing else fills the slot
+			return {"damage": 14.0, "max_hp": 12.0, "armor": 11.0, "regen": 10.0, "move_speed": 9.0, "magnet": 8.0}.get(String(c["stat"]), 5.0)
 		"stat":
 			var id: String = c["id"]
 			var base: float = {"damage": 52.0, "cooldown": 44.0, "projectiles": 44.0, "area": 42.0, "crit": 38.0, "max_hp": 38.0,

@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "damage"
 display_name = "Brute Tome"
-amount = 0.1
+amount = 0.065
 desc_format = "+%d%% spell damage"
 color = Color(1, 0.4, 0.35, 1)
 icon_shape = "fist"

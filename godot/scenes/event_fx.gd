@@ -219,9 +219,10 @@ func _update_shards(dt: float) -> void:
 		var basis := Basis.looking_at(fwd, up)
 		var len := k * (3.2 if s.streak and s.v.length() > 1.5 else 1.0)
 		basis = basis.scaled(Vector3(k, k, len))
-		_shard_mm.set_instance_transform(n, Transform3D(basis, s.p))
-		_shard_mm.set_instance_color(n, Color(s.col.r, s.col.g, s.col.b, 1.0))
-		n += 1
+		if n < SHARD_CAP:   # a burst can push the list past the pool; the extras are simply not drawn
+			_shard_mm.set_instance_transform(n, Transform3D(basis, s.p))
+			_shard_mm.set_instance_color(n, Color(s.col.r, s.col.g, s.col.b, 1.0))
+			n += 1
 		i += 1
 	_shard_mm.visible_instance_count = n
 

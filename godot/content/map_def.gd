@@ -43,6 +43,11 @@ extends Resource
 ## are not scaled). Per-map balance knob: the graveyard's fog and mist make its ranged enemies harder to read.
 @export var ranged_damage_mult := 1.0
 
+## Team objectives must be found (HUD and co-op pass, 2026-12-18): this long after an objective appears, a player has to reach it
+## (nothing on the screen points to it until then) or it fades. The task's own timer starts when a player arrives. About 90 s on the
+## small maps; the big maps (4x the area) set 180 s in their resource / build tool.
+@export var objective_search_s := 90.0
+
 ## Summoning altars (2026-12-18, core/altar_manager.gd): stand in the ring to summon an elite (altar_spots) or a champion
 ## mini-boss (champion_altar_spots). Open ground, clear of chests / shrines / water / blockers (tools/place_altars.gd picks
 ## them). Big maps just fill these two arrays; empty = no altars on that map.

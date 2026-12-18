@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "dodge"
 display_name = "Drifting Feather"
-amount = 0.04
+amount = 0.026
 desc_format = "+%d%% chance to dodge a hit"
 color = Color(0.78, 0.68, 1, 1)
 icon_shape = "feather"

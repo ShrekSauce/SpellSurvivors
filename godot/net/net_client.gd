@@ -63,6 +63,14 @@ func _ready() -> void:
 	# The menu's add_player ran the opening (enemies of the local sim): the host's snapshot replaces them.
 	Sim.enemies.clear()
 	Sim.pickups.count = 0
+	_announce_ready.call_deferred()
+
+## Tell the host this arena is built, so its run-start drop (held until every client is here) plays for us too.
+func _announce_ready() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if Net.is_client() and Net.multiplayer.multiplayer_peer:
+		Net.c_arena_ready.rpc_id(1)
 
 func _exit_tree() -> void:
 	if Net.client_node == self:
@@ -144,6 +152,7 @@ func on_head(h: Dictionary) -> void:
 		_:
 			e["level"] = h["level"]
 			e["cards"] = h["cards"]
+			e["more"] = int(h.get("more", 0))
 	var same := sid == _head_sid
 	_head_sid = sid
 	Sim._pending = [e]
@@ -382,7 +391,7 @@ func _apply_now(s: Dictionary) -> void:
 		pl.hurt_flash = r.hurt_flash
 		pl.wind_invuln = r.wind_invuln
 		pl.bleed_left = r.bleed
-		pl.revive_progress = r.revive * Sim.REVIVE_TIME
+		pl.revive_progress = r.revive
 		if (r.flags & NetCodec.PF_CHOOSING) != 0:
 			status[id] = float(r.pick_left)
 	Net.pick_status = status

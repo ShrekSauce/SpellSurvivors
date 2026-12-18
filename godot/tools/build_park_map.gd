@@ -21,7 +21,9 @@ const BRIDGES := [
 	[73, 57, 5, 7, -12, 75, 60],
 ]
 # Tree clumps: the SVG <use #t> centres (circle r 2.6, solid footprint slightly smaller).
-const CLUMPS := [[26, 36], [30, 32], [76, 78], [80, 82], [104, 80], [100, 86], [80, 38], [84, 34], [20, 82], [66, 44]]
+# Pairs (26/30, 76/80, 80/84) sit 5.1 apart centre to centre: two 2.4 canopies leave a 0.9 slit that looks like a way
+# through but is narrower than the wizard. They are spread to 6.4 so the slit is a clear 2.3 wide walkway.
+const CLUMPS := [[25.5, 36.5], [30.5, 31.5], [75.5, 77.5], [80.5, 82.5], [104, 80], [100, 86], [79.5, 38.5], [84.5, 33.5], [20, 82], [66, 44]]
 const CLUMP_R := 2.4
 # Rock outcrops: the SVG quads.
 const OUTCROPS := [

@@ -25,7 +25,7 @@ func _ready() -> void:
 	var b: RunBanner = hud._banner
 	var cases := [
 		["fused", "Fused: Satellite Battery", "A spell slot is free again", Color("#ffd23f"), "fuse", 2],
-		["evolved", "Evolved: Starfall Volley", "The tome stays with you", Color("#9fe8ff"), "evolve", 2],
+		["evolved", "Evolved: Starfall Volley", "It keeps its slot", Color("#9fe8ff"), "evolve", 2],
 		["secondwind", "Second wind", "Back on your feet", Color("#8ff3ff"), "core", 2],
 		["king", "The Brute King wakes", "", Color("#ff6a3d"), "crown", 3],
 		["sexton", "The Hollow Sexton rings his bell", "", Color("#ff6a3d"), "bell", 3],

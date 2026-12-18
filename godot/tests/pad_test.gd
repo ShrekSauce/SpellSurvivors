@@ -339,6 +339,18 @@ func _menu_flow() -> void:
 	await _tap(JOY_BUTTON_A)
 	_check(sp._juice["pad_vibration"] == true and Pad.rumble_count == rc0 + 1, "ON is pending and buzzes once")
 	_check(GameSettings.pad_vibration == false, "nothing is applied before APPLY (vibration still off)")
+	# the screen shake slider is a normal focusable row: the D-pad reaches it and left/right move it
+	var shake0: float = sp._p_shake
+	var shake_ok: bool = await _goto(sp._shake_slider, JOY_BUTTON_DPAD_UP, 30) or await _goto(sp._shake_slider, JOY_BUTTON_DPAD_DOWN, 30)
+	_check(shake_ok, "D-pad reaches the screen shake slider (%s)" % _focus())
+	await _tap(JOY_BUTTON_DPAD_LEFT)
+	await _tap(JOY_BUTTON_DPAD_LEFT)
+	_check(sp._p_shake < shake0 - 0.04, "D-pad left lowers the shake strength (%.2f -> %.2f)" % [shake0, sp._p_shake])
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	_check(sp._p_shake > 0.0 and sp._p_shake <= 1.0, "D-pad right raises it again (%.2f)" % sp._p_shake)
+	_check(is_equal_approx(GameSettings.shake_strength, GameSettings.JUICE.shake_default), "shake strength is not applied before APPLY")
+	await _wait(0.3)
+	await _shot("settings_shake")
 	await _wait(0.3)
 	await _shot("settings_pad")
 	await _tap(JOY_BUTTON_B)

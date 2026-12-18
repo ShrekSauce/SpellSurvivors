@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "max_hp"
 display_name = "Hearty Robes"
-amount = 20.0
+amount = 13.0
 desc_format = "+%d max HP, healed by the same"
 display_scale = 1.0
 color = Color(1, 0.42, 0.42, 1)

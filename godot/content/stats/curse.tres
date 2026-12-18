@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "curse"
 display_name = "Hex Mask"
-amount = 0.1
+amount = 0.065
 desc_format = "+%d%% harder foes, more XP and gold"
 color = Color(0.75, 0.35, 0.95, 1)
 icon_shape = "mask"

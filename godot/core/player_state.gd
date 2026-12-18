@@ -77,13 +77,16 @@ var armor: float = 0.0               # tome "armor": flat damage reduction per h
 var rerolls_left := 0
 var skips_left := 0
 var banishes_left := 0
+var rerolls_bought := 0              # rerolls / banishes bought with gold at the level-up screen (sets the next price)
+var banishes_bought := 0
+var boosts: Dictionary = {}          # basic boost id -> times taken (slotless endless boosts, Sim._apply_boost)
 var banished: Dictionary = {}        # card id -> true: removed from this player's pool for the run
 var stat_levels: Dictionary = {}   # stat card id -> times taken
 var alive: bool = true
-## Co-op: down but not out (alive is false meanwhile). A teammate revives them within Sim.DOWN_BLEED seconds.
+## Co-op: down but not out (alive is false meanwhile). A teammate fills the revive circle on this spot (Sim._tick_lives).
 var downed: bool = false
-var bleed_left: float = 0.0        # seconds until a downed player bleeds out
-var revive_progress: float = 0.0   # seconds a teammate has stood next to them (Sim.REVIVE_TIME revives)
+var bleed_left: float = 0.0        # 0 while the circle is being filled; once it is full, the seconds left until the landing
+var revive_progress: float = 0.0   # the revive bar, 0..1 (filled by helpers in the circle, drains slowly when nobody is in it)
 var hurt_flash: float = 0.0        # seconds of red feedback left
 var stats := PlayerStats.new()
 var second_wind_left: int = 1      # revive cores left (one free per run + the meta Revive extras; see Sim._second_wind)

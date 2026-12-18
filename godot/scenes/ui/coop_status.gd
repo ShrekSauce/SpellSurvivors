@@ -1,7 +1,10 @@
 class_name CoopStatus
 extends CanvasLayer
 ## Co-op HUD extras (M2), added by main.gd only in a network game:
-##   - teammates' HP bars down the left side (colour chip, name, HP, or DOWNED / DEAD / LEFT);
+##   - top right, under the gold pill: the shared-lives heart and one small pill per teammate (colour chip, name, a short HP bar,
+##     or Down / Landing / Left). Small on purpose: they must not cover the Tab stats panel on the left, the timer in the middle
+##     or the touch buttons (touch mode starts the column below the pause button);
+##   - the local wizard's own "you are down" panel with the revive bar, while it lies in its revive circle;
 ##   - while the team is paused on picks: a row of "Choosing... / Ready" chips at the top, and when this player has
 ##     already answered, a "WAITING FOR TEAMMATES" banner with the slowest timer.
 ## Reads Sim, Net.pick_status and the roster; writes nothing.
@@ -9,6 +12,11 @@ extends CanvasLayer
 const THEME := preload("res://scenes/ui/chunky_theme.tres")
 const NAVY := Color("#202340")
 const READY := Color("#8fd16a")
+const COLUMN_TOP := 100.0          # the column's top edge: under the gold pill (the HP bar is at 26, the pill at 58)
+const COLUMN_RIGHT := 20.0
+const TOUCH_BUTTONS_BOTTOM := 166.0 + 52.0   # the touch pause button (TouchControls._pause_rect(), y 104) and the touch emote button under it (EmoteLayer, y 166) end here
+const BAR_W := 58.0
+const BAR_H := 8.0
 
 var _root: Control
 var _team: VBoxContainer
@@ -25,6 +33,11 @@ var _lives_sub: Label
 var _lives_pulse := 0.0
 var _lives_dir := 0
 var _lives_seen := -1
+# The local wizard's own down panel (revive bar).
+var _down: PanelContainer
+var _down_title: Label
+var _down_sub: Label
+var _down_bar: ProgressBar
 
 func _ready() -> void:
 	layer = 11   # over the level-up cards (10), so the chips stay visible while choosing
@@ -35,11 +48,16 @@ func _ready() -> void:
 	add_child(_root)
 	TouchMode.apply_safe(_root)
 	_team = VBoxContainer.new()
-	_team.position = Vector2(20, 186)
-	_team.add_theme_constant_override("separation", 6)
+	_team.anchor_left = 1.0
+	_team.anchor_right = 1.0
+	_team.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_team.offset_right = -COLUMN_RIGHT
+	_team.offset_top = COLUMN_TOP
+	_team.add_theme_constant_override("separation", 4)
 	_team.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_team)
 	_build_lives()
+	_build_down()
 	Sim.lives_changed.connect(_on_lives_changed)
 	_chips = HBoxContainer.new()
 	_chips.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -66,37 +84,103 @@ func _ready() -> void:
 	_root.add_child(_wait)
 	_wait.visible = false
 
+var _prog_prev := 0.0
+var _prog_up := 0.0   # seconds left of "somebody is reviving you" after the bar last rose (a helper on the circle's rim must not flicker the text)
+
 func _process(delta: float) -> void:
+	_team.offset_top = (TOUCH_BUTTONS_BOTTOM + 10.0) if TouchMode.enabled() else COLUMN_TOP
+	_prog_up = maxf(0.0, _prog_up - delta)
 	_update_lives(delta)
 	_update_team()
+	_update_down()
 	_update_chips()
 
+## A slim dark pill for the top-right column (smaller than the theme's HudPill, which is sized for the big readouts).
+func _slim_pill() -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(NAVY, 0.78)
+	sb.set_corner_radius_all(9)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	p.add_theme_stylebox_override("panel", sb)
+	p.size_flags_horizontal = Control.SIZE_SHRINK_END
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
 func _build_lives() -> void:
-	_lives_panel = PanelContainer.new()
-	_lives_panel.theme_type_variation = "HudPill"
-	_lives_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lives_panel = _slim_pill()
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 6)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lives_panel.add_child(row)
 	_lives_heart = Control.new()
-	_lives_heart.custom_minimum_size = Vector2(28, 24)
+	_lives_heart.custom_minimum_size = Vector2(20, 17)
 	_lives_heart.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lives_heart.draw.connect(_draw_heart)
 	row.add_child(_lives_heart)
 	_lives_num = Label.new()
-	_lives_num.add_theme_font_size_override("font_size", 26)
+	_lives_num.add_theme_font_size_override("font_size", 20)
 	_lives_num.add_theme_color_override("font_color", Color.WHITE)
 	_lives_num.add_theme_color_override("font_outline_color", NAVY)
-	_lives_num.add_theme_constant_override("outline_size", 8)
+	_lives_num.add_theme_constant_override("outline_size", 6)
 	_lives_num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_lives_num)
 	_lives_sub = Label.new()
-	_lives_sub.add_theme_font_size_override("font_size", 14)
+	_lives_sub.add_theme_font_size_override("font_size", 12)
 	_lives_sub.add_theme_color_override("font_color", Color("#cfd2f5"))
 	_lives_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_lives_sub)
 	_team.add_child(_lives_panel)
+
+## The green fill of a revive bar (the HP bar's own fill is red, so a colour tint would turn it brown).
+func _revive_fill() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#6fe08c")
+	sb.set_corner_radius_all(5)
+	return sb
+
+func _build_down() -> void:
+	_down = PanelContainer.new()
+	_down.theme_type_variation = "HudPill"
+	_down.anchor_left = 0.5
+	_down.anchor_right = 0.5
+	_down.anchor_top = 0.74
+	_down.anchor_bottom = 0.74
+	_down.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_down.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_down.add_child(box)
+	_down_title = Label.new()
+	_down_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_down_title.add_theme_font_size_override("font_size", 28)
+	_down_title.add_theme_color_override("font_color", Color.WHITE)
+	_down_title.add_theme_color_override("font_outline_color", NAVY)
+	_down_title.add_theme_constant_override("outline_size", 8)
+	_down_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_down_title)
+	_down_bar = ProgressBar.new()
+	_down_bar.theme_type_variation = "HpBar"
+	_down_bar.show_percentage = false
+	_down_bar.min_value = 0.0
+	_down_bar.max_value = 1.0
+	_down_bar.custom_minimum_size = Vector2(300, 14)
+	_down_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_down_bar.add_theme_stylebox_override("fill", _revive_fill())
+	_down_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_down_bar)
+	_down_sub = Label.new()
+	_down_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_down_sub.add_theme_font_size_override("font_size", 16)
+	_down_sub.add_theme_color_override("font_color", Color("#cfd2f5"))
+	_down_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_down_sub)
+	_root.add_child(_down)
+	_down.visible = false
 
 func _on_lives_changed(_n: int, delta: int) -> void:
 	if delta != 0:
@@ -124,17 +208,17 @@ func _update_lives(delta: float) -> void:
 	_lives_heart.queue_redraw()
 
 func _draw_heart() -> void:
-	var c := Vector2(14, 12)
+	var c := Vector2(10, 8.5)
 	var pts := PackedVector2Array()
-	for k in 28:   # the classic parametric heart, scaled to the 28 x 24 box
+	for k in 28:   # the classic parametric heart, scaled to the 20 x 17 box
 		var a := TAU * k / 28.0
 		var x := 16.0 * pow(sin(a), 3.0)
 		var y := -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
-		pts.append(c + Vector2(x, y) * 0.72)
+		pts.append(c + Vector2(x, y) * 0.5)
 	var col := Color("#ff4a5e") if Sim.lives > 0 else Color("#6b6f86")
 	_lives_heart.draw_colored_polygon(pts, col)
 	pts.append(pts[0])
-	_lives_heart.draw_polyline(pts, NAVY, 2.0)
+	_lives_heart.draw_polyline(pts, NAVY, 1.5)
 
 func _update_team() -> void:
 	for id in Sim.players:
@@ -147,21 +231,33 @@ func _update_team() -> void:
 			_team_rows[id] = r
 		var bar: ProgressBar = r[2]
 		var st: Label = r[3]
-		bar.max_value = maxf(pl.max_hp, 1.0)
-		bar.value = pl.hp
-		var connected: bool = not Net.entry_for_slot(id).is_empty() and Net.entry_for_slot(id).get("connected", true)
+		var entry := Net.entry_for_slot(id)
+		var connected: bool = entry.is_empty() or entry.get("connected", true)   # (no roster entry: an offline run with bot wizards)
 		if pl.downed:
-			st.text = "BACK IN %ds" % ceili(pl.bleed_left)
-			st.add_theme_color_override("font_color", Color("#ff9a8a"))
+			# the bar becomes the revive bar (green) while the wizard lies in the circle
+			bar.max_value = 1.0
+			bar.value = 1.0 if pl.bleed_left > 0.0 else pl.revive_progress
+			bar.add_theme_stylebox_override("fill", _revive_fill())
+			st.text = "Landing" if pl.bleed_left > 0.0 else "Down"
+			st.add_theme_color_override("font_color", Color("#ff9a8a") if pl.bleed_left <= 0.0 else Color("#b8ffc6"))
 		elif not pl.alive:
-			st.text = "DEAD"
+			bar.max_value = 1.0
+			bar.value = 0.0
+			bar.remove_theme_stylebox_override("fill")
+			st.text = "Dead"
 			st.add_theme_color_override("font_color", Color("#c9c9d9"))
 		elif not connected:
-			st.text = "LEFT"
+			bar.max_value = maxf(pl.max_hp, 1.0)
+			bar.value = pl.hp
+			bar.remove_theme_stylebox_override("fill")
+			st.text = "Left"
 			st.add_theme_color_override("font_color", Color("#c9c9d9"))
 		else:
-			st.text = "%d" % ceili(pl.hp)
-			st.add_theme_color_override("font_color", Color.WHITE)
+			bar.max_value = maxf(pl.max_hp, 1.0)
+			bar.value = pl.hp
+			bar.remove_theme_stylebox_override("fill")
+			st.text = ""
+		st.visible = st.text != ""
 		(r[0] as Control).modulate.a = 1.0 if pl.alive or pl.downed else 0.55
 	for id in _team_rows.keys():
 		if not Sim.players.has(id):
@@ -169,40 +265,66 @@ func _update_team() -> void:
 			_team_rows.erase(id)
 
 func _make_row(id: int) -> Array:
-	var panel := PanelContainer.new()
-	panel.theme_type_variation = "HudPill"
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := _slim_pill()
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 6)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(row)
 	var chip := ColorRect.new()
 	chip.color = Net.color_of(id)
-	chip.custom_minimum_size = Vector2(12, 22)
+	chip.custom_minimum_size = Vector2(5, 14)
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(chip)
 	var name := Label.new()
 	name.text = Net.name_of(id)
-	name.custom_minimum_size = Vector2(120, 0)
+	name.custom_minimum_size = Vector2(70, 0)
 	name.clip_text = true
-	name.add_theme_font_size_override("font_size", 16)
+	name.add_theme_font_size_override("font_size", 13)
 	name.add_theme_color_override("font_color", Net.color_of(id))
 	name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(name)
 	var bar := ProgressBar.new()
 	bar.theme_type_variation = "HpBar"
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(130, 14)
+	bar.custom_minimum_size = Vector2(BAR_W, BAR_H)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(bar)
 	var st := Label.new()
-	st.custom_minimum_size = Vector2(84, 0)
-	st.add_theme_font_size_override("font_size", 15)
+	st.add_theme_font_size_override("font_size", 12)
 	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	st.visible = false
 	row.add_child(st)
 	_team.add_child(panel)
 	return [panel, name, bar, st]
+
+## The local wizard's own panel while it lies in its revive circle: the bar and what is happening.
+func _update_down() -> void:
+	var me: PlayerState = Sim.players.get(Sim.local_player_id)
+	var show := me != null and me.downed and Sim.run_state == Sim.RunState.RUNNING and not Sim.paused_for_levelup
+	_down.visible = show
+	if not show:
+		return
+	if me.bleed_left > 0.0:
+		_down_title.text = "Dropping back in"
+		_down_bar.value = 1.0
+		_down_sub.text = ""
+		return
+	var helpers := Sim.revive_helpers(me)
+	_down_title.text = "You are down"
+	_down_bar.value = me.revive_progress
+	if me.revive_progress > _prog_prev + 0.0005:
+		_prog_up = 0.6
+	_prog_prev = me.revive_progress
+	if helpers > 1:
+		_down_sub.text = "%d helping" % helpers
+	elif helpers > 0 or _prog_up > 0.0:
+		_down_sub.text = "A teammate is reviving you"
+	else:
+		_down_sub.text = "A teammate has to stand in your circle"
+	if CameraRig.following >= 0 and CameraRig.following != Sim.local_player_id:
+		_down_sub.text += "  ·  watching %s" % Net.name_of(CameraRig.following)
 
 func _update_chips() -> void:
 	var show := Sim.paused_for_levelup and Sim.players.size() > 1 and Sim.run_state == Sim.RunState.RUNNING

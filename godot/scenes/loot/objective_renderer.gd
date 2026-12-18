@@ -144,7 +144,8 @@ func _process(_delta: float) -> void:
 		_hp_mat.set_shader_parameter("dim", 0.12)
 		var c := TEAL.lerp(Color("#ff9f43"), 1.0 - frac)
 		_hp_mat.set_shader_parameter("tint", Color(c.r, c.g, c.b, 1.0))
-	_beam_mat.albedo_color = Color(1.0, 0.82, 0.25, (0.06 + 0.03 * sin(t * 2.5)) if waiting else 0.1)
+	_beam.visible = not waiting   # nothing marks an objective from afar until somebody has found it (the ring on the ground is all there is)
+	_beam_mat.albedo_color = Color(1.0, 0.82, 0.25, 0.1)
 	# totems
 	var n := om.totem_pos.size() if k == ObjectiveManager.Kind.TOTEMS and not waiting else 0
 	for i in maxi(n, _totem_rings.size()):

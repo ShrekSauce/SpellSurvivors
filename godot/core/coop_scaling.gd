@@ -14,7 +14,10 @@ const HP := [1.0, 1.8, 2.6, 3.4]         # ordinary enemy HP, x(1 + 0.8 (n-1)); 
 const ELITE_HP := [1.0, 1.8, 2.6, 3.4]   # elite HP, x(1 + 0.8 (n-1))
 const BOSS_HP := [1.0, 1.75, 2.5, 3.25]  # boss HP, x(1 + 0.75 (n-1)): below x n, since a spread-out team never all hits it
 const SPAWN := [1.0, 1.5, 2.0, 2.5]      # alive quota, spawn rate and ambush pack size, x(1 + 0.5 (n-1)); was 1.35 / 1.7 / 2.05
-const XP := [1.0, 0.75, 0.6, 0.5]        # XP per gem, x1/(1 + 0.33 (n-1)): keeps the shared level pace near solo
+const XP := [1.0, 0.68, 0.52, 0.42]       # XP per gem, x1/(1 + 0.33 (n-1)): keeps the shared level pace near solo
+## Items per chest, x this (never below 1 item). A co-op team opens about 2.6x the chests of a solo run at 4 players (more elites,
+## more gold) and every wizard gets the full reward, so without it the first fusion came at 3:30 instead of ~9:30 (pacing pass 2026-12-18).
+const CHEST := [1.0, 0.6, 0.4, 0.33]
 
 static func _at(table: Array, n: int) -> float:
 	return table[clampi(n, 1, MAX_PLAYERS) - 1]
@@ -33,6 +36,9 @@ static func spawn(n: int) -> float:
 
 static func xp(n: int) -> float:
 	return _at(XP, n)
+
+static func chest(n: int) -> float:
+	return _at(CHEST, n)
 
 ## The count multiplier actually applied at a solo quota of `quota`: the full SPAWN factor, less when the scaled quota
 ## would pass COUNT_CAP (never below 1, so a solo quota already above the cap is left alone).

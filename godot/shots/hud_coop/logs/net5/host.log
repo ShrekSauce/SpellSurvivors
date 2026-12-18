@@ -1,0 +1,69 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SETTINGS loaded size=(1920, 1080) fullscreen=false volume=0.05 bus_db=-26.02
+NET hosting on port 24690  code 60N00-H2R3J  ip 192.168.1.17
+NET peer 684144213 connected
+NET slot 1 -> peer 684144213 (orbit)
+NET roster names: Sam, Sam (2)
+NET drop released after 1.50s (all clients ready)
+NETSTATS host t=0 clients=1 enemies=22 snap_avg=434B snap_max=434B payload=9.9KB/s/client wire=7.5KB/s/client events=0.0KB/s sim_ms=0.66 encode_ms=0.19 fps=135 rtt=662ms
+NETTEST pick answered by player 0 (levelup)
+NETSTATS host t=1 clients=1 enemies=5 snap_avg=360B snap_max=434B payload=11.0KB/s/client wire=5.8KB/s/client events=0.2KB/s sim_ms=0.61 encode_ms=0.23 fps=145 rtt=78ms
+NETSTATS host t=3 clients=1 enemies=12 snap_avg=317B snap_max=374B payload=11.1KB/s/client wire=5.8KB/s/client events=0.2KB/s sim_ms=0.79 encode_ms=0.14 fps=145 rtt=19ms
+NETSTATS host t=5 clients=1 enemies=15 snap_avg=358B snap_max=394B payload=7.1KB/s/client wire=4.2KB/s/client events=0.0KB/s sim_ms=0.83 encode_ms=0.14 fps=145 rtt=18ms
+NETSTATS host t=7 clients=1 enemies=18 snap_avg=380B snap_max=404B payload=8.3KB/s/client wire=5.0KB/s/client events=0.1KB/s sim_ms=0.98 encode_ms=0.19 fps=145 rtt=16ms
+NETTEST pick answered by player 0 (shrine)
+NETSTATS host t=9 clients=1 enemies=21 snap_avg=401B snap_max=424B payload=10.4KB/s/client wire=5.9KB/s/client events=0.0KB/s sim_ms=0.88 encode_ms=0.17 fps=145 rtt=12ms
+NETSTATS host t=11 clients=1 enemies=21 snap_avg=426B snap_max=444B payload=8.4KB/s/client wire=5.3KB/s/client events=0.0KB/s sim_ms=0.86 encode_ms=0.20 fps=145 rtt=11ms
+NETSTATS host t=13 clients=1 enemies=21 snap_avg=423B snap_max=444B payload=10.4KB/s/client wire=6.2KB/s/client events=0.1KB/s sim_ms=0.91 encode_ms=0.16 fps=144 rtt=10ms
+NETSTATS host t=15 clients=1 enemies=21 snap_avg=432B snap_max=470B payload=9.3KB/s/client wire=5.8KB/s/client events=0.1KB/s sim_ms=1.00 encode_ms=0.18 fps=145 rtt=8ms
+NETSTATS host t=17 clients=1 enemies=25 snap_avg=459B snap_max=464B payload=9.1KB/s/client wire=5.8KB/s/client events=0.0KB/s sim_ms=1.11 encode_ms=0.25 fps=144 rtt=8ms
+NETSTATS host t=19 clients=1 enemies=25 snap_avg=464B snap_max=464B payload=9.1KB/s/client wire=5.8KB/s/client events=0.0KB/s sim_ms=0.91 encode_ms=0.19 fps=144 rtt=8ms
+NETSTATS host t=21 clients=1 enemies=25 snap_avg=464B snap_max=464B payload=9.2KB/s/client wire=5.9KB/s/client events=0.0KB/s sim_ms=0.99 encode_ms=0.19 fps=144 rtt=8ms
+NETSTATS host t=23 clients=1 enemies=25 snap_avg=464B snap_max=464B payload=9.1KB/s/client wire=5.9KB/s/client events=0.0KB/s sim_ms=1.00 encode_ms=0.30 fps=145 rtt=8ms
+NETTEST pick answered by player 0 (shrine)
+NETSTATS host t=25 clients=1 enemies=25 snap_avg=464B snap_max=464B payload=11.6KB/s/client wire=6.9KB/s/client events=0.0KB/s sim_ms=1.05 encode_ms=0.19 fps=145 rtt=8ms
+NETSTATS host t=27 clients=1 enemies=20 snap_avg=447B snap_max=464B payload=15.6KB/s/client wire=9.0KB/s/client events=0.3KB/s sim_ms=0.87 encode_ms=0.19 fps=145 rtt=8ms
+NETSTATS host t=29 clients=1 enemies=23 snap_avg=412B snap_max=476B payload=13.0KB/s/client wire=7.7KB/s/client events=0.3KB/s sim_ms=0.89 encode_ms=0.18 fps=145 rtt=8ms
+NETSTATS host t=31 clients=1 enemies=30 snap_avg=478B snap_max=554B payload=10.9KB/s/client wire=6.9KB/s/client events=0.1KB/s sim_ms=1.00 encode_ms=0.21 fps=145 rtt=8ms
+NETSTATS host t=33 clients=1 enemies=27 snap_avg=525B snap_max=554B payload=13.8KB/s/client wire=9.1KB/s/client events=0.2KB/s sim_ms=1.19 encode_ms=0.22 fps=138 rtt=13ms
+NETTEST pick answered by player 0 (levelup)
+NETSTATS host t=35 clients=1 enemies=30 snap_avg=560B snap_max=612B payload=22.2KB/s/client wire=12.9KB/s/client events=0.3KB/s sim_ms=1.55 encode_ms=0.53 fps=134 rtt=13ms
+NETSTATS host t=37 clients=1 enemies=28 snap_avg=549B snap_max=582B payload=33.8KB/s/client wire=18.5KB/s/client events=0.5KB/s sim_ms=1.45 encode_ms=0.31 fps=142 rtt=10ms
+NETSTATS host t=39 clients=1 enemies=27 snap_avg=499B snap_max=538B payload=25.5KB/s/client wire=14.2KB/s/client events=0.3KB/s sim_ms=1.24 encode_ms=0.27 fps=143 rtt=8ms
+NETTEST downed player 1
+NETSTATS host t=41 clients=1 enemies=37 snap_avg=534B snap_max=584B payload=11.2KB/s/client wire=7.3KB/s/client events=0.0KB/s sim_ms=1.39 encode_ms=0.43 fps=145 rtt=8ms
+NETSTATS host t=43 clients=1 enemies=45 snap_avg=641B snap_max=724B payload=14.7KB/s/client wire=9.7KB/s/client events=0.1KB/s sim_ms=1.07 encode_ms=0.29 fps=145 rtt=9ms
+NETSTATS host t=45 clients=1 enemies=45 snap_avg=664B snap_max=664B payload=13.1KB/s/client wire=9.0KB/s/client events=0.0KB/s sim_ms=1.13 encode_ms=0.33 fps=143 rtt=8ms
+NETTEST revived player 1
+NETSTATS host t=47 clients=1 enemies=42 snap_avg=678B snap_max=700B payload=20.3KB/s/client wire=12.8KB/s/client events=0.2KB/s sim_ms=1.45 encode_ms=0.47 fps=144 rtt=10ms
+NETSTATS host t=49 clients=1 enemies=37 snap_avg=644B snap_max=690B payload=22.7KB/s/client wire=14.0KB/s/client events=0.7KB/s sim_ms=1.35 encode_ms=0.28 fps=142 rtt=10ms
+NETSTATS host t=51 clients=1 enemies=43 snap_avg=626B snap_max=716B payload=22.9KB/s/client wire=14.0KB/s/client events=0.6KB/s sim_ms=1.27 encode_ms=0.30 fps=145 rtt=10ms
+NETSTATS host t=53 clients=1 enemies=23 snap_avg=597B snap_max=688B payload=36.3KB/s/client wire=19.9KB/s/client events=0.6KB/s sim_ms=1.29 encode_ms=0.34 fps=145 rtt=10ms
+NETSTATS host t=55 clients=1 enemies=28 snap_avg=507B snap_max=548B payload=40.2KB/s/client wire=21.1KB/s/client events=0.2KB/s sim_ms=1.21 encode_ms=0.23 fps=144 rtt=9ms
+NETSTATS host t=57 clients=1 enemies=30 snap_avg=476B snap_max=514B payload=12.2KB/s/client wire=7.6KB/s/client events=0.1KB/s sim_ms=1.25 encode_ms=0.23 fps=146 rtt=13ms
+NETSTATS host t=59 clients=1 enemies=32 snap_avg=533B snap_max=569B payload=12.0KB/s/client wire=8.0KB/s/client events=0.1KB/s sim_ms=1.36 encode_ms=0.45 fps=144 rtt=12ms
+NETSTATS host t=60 clients=1 enemies=32 snap_avg=569B snap_max=595B payload=15.4KB/s/client wire=10.0KB/s/client events=0.1KB/s sim_ms=1.80 encode_ms=0.33 fps=144 rtt=8ms
+NETSTATS host t=60 clients=1 enemies=32 snap_avg=566B snap_max=567B payload=16.6KB/s/client wire=10.5KB/s/client events=0.0KB/s sim_ms=1.50 encode_ms=0.29 fps=144 rtt=8ms
+NETTEST pick answered by player 0 (levelup)
+NETSTATS host t=62 clients=1 enemies=37 snap_avg=621B snap_max=700B payload=28.6KB/s/client wire=16.7KB/s/client events=0.5KB/s sim_ms=1.64 encode_ms=0.30 fps=143 rtt=8ms
+NETSTATS host t=64 clients=1 enemies=28 snap_avg=571B snap_max=630B payload=19.5KB/s/client wire=12.3KB/s/client events=0.5KB/s sim_ms=1.74 encode_ms=0.28 fps=140 rtt=10ms
+NETTEST pick answered by player 0 (levelup)
+NETSTATS host t=66 clients=1 enemies=26 snap_avg=492B snap_max=566B payload=15.5KB/s/client wire=9.9KB/s/client events=0.4KB/s sim_ms=1.56 encode_ms=0.26 fps=144 rtt=10ms
+NETSTATS host t=68 clients=1 enemies=30 snap_avg=496B snap_max=526B payload=10.7KB/s/client wire=7.4KB/s/client events=0.2KB/s sim_ms=1.50 encode_ms=0.22 fps=144 rtt=8ms
+NETSTATS host t=70 clients=1 enemies=39 snap_avg=617B snap_max=688B payload=16.0KB/s/client wire=9.9KB/s/client events=0.3KB/s sim_ms=2.34 encode_ms=0.34 fps=120 rtt=17ms
+NETSTATS host t=72 clients=1 enemies=36 snap_avg=625B snap_max=666B payload=18.3KB/s/client wire=11.8KB/s/client events=0.3KB/s sim_ms=1.89 encode_ms=0.34 fps=137 rtt=10ms
+NETSTATS host t=74 clients=1 enemies=48 snap_avg=694B snap_max=752B payload=19.6KB/s/client wire=12.8KB/s/client events=0.3KB/s sim_ms=2.02 encode_ms=0.69 fps=137 rtt=12ms
+NETSTATS host t=76 clients=1 enemies=45 snap_avg=708B snap_max=752B payload=21.9KB/s/client wire=14.6KB/s/client events=0.3KB/s sim_ms=2.00 encode_ms=0.72 fps=127 rtt=12ms
+NETSTATS host t=79 clients=1 enemies=46 snap_avg=687B snap_max=715B payload=22.6KB/s/client wire=14.4KB/s/client events=0.5KB/s sim_ms=1.81 encode_ms=0.76 fps=142 rtt=9ms
+NETSTATS host t=81 clients=1 enemies=37 snap_avg=682B snap_max=702B payload=50.1KB/s/client wire=28.5KB/s/client events=0.6KB/s sim_ms=1.82 encode_ms=0.35 fps=138 rtt=11ms
+NETSTATS host t=83 clients=1 enemies=50 snap_avg=714B snap_max=744B payload=14.1KB/s/client wire=10.3KB/s/client events=0.2KB/s sim_ms=2.02 encode_ms=0.34 fps=136 rtt=10ms
+NETSTATS host t=85 clients=1 enemies=48 snap_avg=747B snap_max=827B payload=42.8KB/s/client wire=25.5KB/s/client events=0.6KB/s sim_ms=1.99 encode_ms=0.48 fps=125 rtt=16ms
+NETSTATS host t=87 clients=1 enemies=54 snap_avg=740B snap_max=835B payload=54.6KB/s/client wire=30.3KB/s/client events=0.7KB/s sim_ms=2.26 encode_ms=0.46 fps=136 rtt=9ms
+NETSTATS host t=89 clients=1 enemies=59 snap_avg=808B snap_max=875B payload=32.8KB/s/client wire=20.0KB/s/client events=0.3KB/s sim_ms=2.21 encode_ms=0.40 fps=137 rtt=8ms
+NETTEST wizards ["orbit", "orbit"]
+NETTEST skins host 0:orbit_librarian,1:orbit_stargazer
+NETTEST host slot=0 t=90 players=2 enemies=60 picks=6 downed=1 revived=1 blinks=0 emotes=2 drops=2 slams=3 rev_peak=1.00 vwait=181 endless=1 boss_won=1 p1_maxhp=195 p1_armor=4 level=5 kills=255 snap_avg=808 wire_kbs=20.0 sim_ms=2.21
+NET peer 684144213 (slot 1) left
+NET roster names: Sam, Sam (2)
+NETSTATS host t=91 clients=0 enemies=56 snap_avg=835B snap_max=885B payload=22.7KB/s/client wire=15.4KB/s/client events=0.5KB/s sim_ms=2.36 encode_ms=0.46 fps=126 rtt=0ms

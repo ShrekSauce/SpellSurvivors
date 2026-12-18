@@ -1,0 +1,22 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SETTINGS loaded size=(1920, 1080) fullscreen=false volume=0.05 bus_db=-26.02
+NET joining 127.0.0.1:24692
+NET connected, my peer id 1398360901
+NET roster names: Sam, Kay
+NET roster names: Sam, Kay
+NETTEST pick answered by player 1 (shrine)
+NETTEST pick answered by player 1 (chest)
+NETTEST pick answered by player 1 (chest)
+NETTEST pick answered by player 1 (shrine)
+NETTEST pick answered by player 1 (shrine)
+NETTEST pick answered by player 1 (shrine)
+NETTEST pick answered by player 1 (levelup)
+NETTEST pick answered by player 1 (chest)
+NETTEST pick answered by player 1 (chest)
+NETTEST pick answered by player 1 (chest)
+NETTEST pick answered by player 1 (levelup)
+NETEVENTS client {"burst_0":24,"burst_1":1,"burst_2":1,"chest_clientchest":1,"chest_elite":1,"chest_hostchest":1,"chest_items_clientchest":3,"chest_items_elite":1,"chest_items_hostchest":3,"chest_items_map":1,"chest_map":2,"ended_1_2":1,"goblin_seen":1,"gold_peak":796,"hp_healed_seen":1,"hp_low_seen":1,"mite_seen":1,"pick_shrine":4,"seg_max":11,"started_0":1,"started_1":1}
+NETTEST wizards ["orbit", "orbit"]
+NETTEST skins client 0:,1:
+NETTEST client slot=1 t=70 players=2 enemies=24 picks=11 downed=0 revived=0 blinks=0 emotes=2 drops=2 slams=2 rev_peak=0.00 vwait=0 endless=0 boss_won=0 p1_maxhp=130 p1_armor=0 snaps=1445 events=1883 enemy_checks=68 enemy_mismatch=1 max_enemy_diff=11 corrections_smooth=30 corrections_snap=0 stats_rx=145 stats_rows=4 stats_team=2 stats_dealt=2220

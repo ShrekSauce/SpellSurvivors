@@ -28,7 +28,8 @@ const BRIDGES := [
 	[73, 57, 5, 7, -12, 75, 60],
 ]
 # Tree clumps: the SVG <use #t> centres (circle r 2.6, solid footprint slightly smaller).
-const CLUMPS := [[26, 36], [30, 32], [76, 78], [80, 82], [104, 80], [100, 86], [80, 38], [84, 34], [20, 82], [66, 44]]
+# Three of the pairs sat 5.1 apart (0.86 slit between the canopies: looks passable, is not). Spread to 6.4 apart = a clear walkway.
+const CLUMPS := [[25.33, 36.67], [30, 32], [75.33, 77.33], [80, 82], [104, 80], [100, 86], [79.33, 38.67], [84, 34], [20, 82], [66, 44]]
 const CLUMP_R := 2.4
 # Rock outcrops: the SVG quads.
 const OUTCROPS := [
@@ -369,6 +370,7 @@ func _finish_big(def: MapDef) -> void:
 	def.altar_spots = PackedVector2Array([Vector2(117, 48), Vector2(-57, -35), Vector2(60, -16), Vector2(-53, 39), Vector2(51, 52),
 		Vector2(5, -46), Vector2(74, -77), Vector2(120, -20), Vector2(-27, 0), Vector2(-13, 58)])
 	def.champion_altar_spots = PackedVector2Array([Vector2(126, -137), Vector2(66, -140), Vector2(137, -78), Vector2(12, -109)])
+	def.objective_search_s = 180.0   # objectives must be found: the big map gets twice the small map's search window
 	var want := def.spawn
 	def.spawn = MapBuildUtil.find_clear(col, want, 12.0)
 	print("spawn %s -> %s (12 u clear disc)" % [want, def.spawn])

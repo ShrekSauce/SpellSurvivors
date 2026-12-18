@@ -13,8 +13,10 @@ extends RefCounted
 ##   SHARDS  eight shards lie scattered over a wide area around the clearing: collect them all before the timer
 ##   BRAZIERS  4-5 braziers flash in an order; light them in that order, a wrong one puts them all out (and replays the order)
 ##
-## An objective is WAITING until a player takes part (steps into the circle, or comes within ENGAGE_RADIUS of the
-## clearing); if nobody does within IDLE_TIMEOUT seconds it fades away (no reward, no penalty). It only starts in a
+## An objective is WAITING (the search phase) until a player finds it (steps into the circle, or comes within ENGAGE_RADIUS of the
+## clearing); nothing on the HUD or the map points to it meanwhile, and the task's own timer has not started. If nobody finds it
+## within MapDef.objective_search_s seconds (90 on the small maps, 180 on the big ones) it fades away (no reward, no penalty).
+## Once found, the pointers to its own parts (rifts, shards, orb and pedestal, the braziers' clearing) stay. It only starts in a
 ## quiet window (no swarm, ambush, ring or boss close by), and while it runs scheduled swarms and ambushes wait.
 ## Sim-only: no nodes. The HUD and ObjectiveRenderer read the public fields.
 
@@ -40,10 +42,10 @@ const FIRST_AT := 150.0          # 2:30
 const GAP_MIN := 150.0           # next start comes 2.5 to 3 minutes after the previous start
 const GAP_MAX := 180.0
 const LAST_START := 1000.0       # no new objective after 16:40 (the 19:00 King gets a clear stage)
-const IDLE_TIMEOUT := 60.0       # a waiting objective fades after this long without anyone joining in
+const IDLE_TIMEOUT := 90.0       # fallback search window when the map does not set one (MapDef.objective_search_s)
 const QUIET_BEFORE := 10.0       # start only if no scheduled event fell this many seconds ago ...
 const QUIET_AFTER := 22.0        # ... or falls within this many seconds from now
-const ENGAGE_RADIUS := 24.0      # TOTEMS / DEFEND start when a player comes this close to the clearing
+const ENGAGE_RADIUS := 16.0      # TOTEMS / DEFEND / RIFTS / ORB / SHARDS are found when a player comes this close to the clearing
 const CHECK_EVERY := 0.5
 
 const HOLD_RADIUS := 4.0
@@ -225,7 +227,7 @@ static func banner_won(k: int, grave := false) -> String:
 ## Failure line for `reason` ("time" | "ignored" | "crystal" | "light").
 static func banner_lost(k: int, reason: String, grave := false) -> String:
 	match reason:
-		"ignored": return "The marker faded"
+		"ignored": return "Nobody found it in time"
 		"crystal": return "The crystal shattered"
 		"light": return "The lantern spirit drifted off" if grave else "The moonlight slipped away"
 	return TEXT[k].lost
@@ -256,7 +258,7 @@ func progress() -> float:
 ## One line of progress text for the banner.
 func detail() -> String:
 	if state == State.WAITING:
-		return "Head to the marker  (%d s)" % ceili(idle_left)
+		return "Go and look for it  (%d:%02d)" % [ceili(idle_left) / 60, ceili(idle_left) % 60]
 	match kind:
 		Kind.HOLD:
 			return "%.1f / %d s in the circle" % [held, int(HOLD_NEED)]
@@ -409,8 +411,14 @@ func _start(k: int, run_time: float, players: Dictionary, at := -1) -> void:
 	elif k == Kind.ORB:
 		_place_orb()
 	state = State.WAITING
-	idle_left = IDLE_TIMEOUT
+	idle_left = search_window()
 	started.emit(kind, center)
+
+## Seconds a player has to find a new objective (the map's own value).
+func search_window() -> float:
+	if _map != null and _map.def != null and _map.def.objective_search_s > 0.0:
+		return _map.def.objective_search_s
+	return IDLE_TIMEOUT
 
 ## Chests stand at the clearings; slide the objective's centre away from any chest so the two do not overlap.
 ## The objective centre used for clearing `i` (the clearing, nudged off any chest).
@@ -992,12 +1000,11 @@ func _tick_braziers(dt: float, players: Dictionary) -> void:
 
 ## Where the HUD should point when the thing is off screen: Array of [Vector2 world pos, String tag] (tags: main, rift, orb,
 ## pedestal, shard). Nearest first and capped, so a scatter of shards does not fill the screen edge.
+## Nothing at all until a player has found the objective (state ACTIVE): the search is the point.
 func pointer_targets(from: Vector2, local_id: int) -> Array:
 	var out: Array = []
-	if state == State.NONE:
+	if state != State.ACTIVE:
 		return out
-	if state == State.WAITING:
-		return [[center, "main"]]
 	match kind:
 		Kind.RIFTS:
 			for i in pts.size():

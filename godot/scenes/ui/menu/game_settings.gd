@@ -19,7 +19,8 @@ var music_volume := DEFAULT_MUSIC_VOLUME # 0..1, the Music bus (core/audio.gd)
 var sfx_volume := DEFAULT_SFX_VOLUME     # 0..1, the SFX and UI buses
 var muted := false                       # mutes Master without losing the slider values
 var damage_numbers := true  # floating damage numbers (scenes/damage_numbers.gd)
-var screen_shake := true    # light camera shake on hits, bombs and big blasts
+const JUICE := preload("res://content/juice_config.tres")
+var shake_strength: float = JUICE.shake_default   # camera shake on hits, bombs and big blasts: 0..1 of the old full strength (Settings slider; 0 = off)
 var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
 var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
 var intro_enabled := true   # opening cutscene at launch (scenes/intro/intro.gd; --intro forces it, --no-intro suppresses it)
@@ -73,6 +74,12 @@ func set_map(id: String) -> void:
 		map = id
 		save_settings()
 
+## The saved shake strength, 0..1. New saves hold a number; older ones hold the on / off toggle ("screen_shake": off = 0, on = the new default).
+static func shake_from_config(cfg: ConfigFile) -> float:
+	if cfg.has_section_key("juice", "shake_strength"):
+		return clampf(float(cfg.get_value("juice", "shake_strength", JUICE.shake_default)), 0.0, 1.0)
+	return JUICE.shake_default if bool(cfg.get_value("juice", "screen_shake", true)) else 0.0
+
 ## Returns true if a settings file existed.
 func load_settings() -> bool:
 	var cfg := ConfigFile.new()
@@ -86,7 +93,7 @@ func load_settings() -> bool:
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx", DEFAULT_SFX_VOLUME)), 0.0, 1.0)
 	muted = bool(cfg.get_value("audio", "muted", false))
 	damage_numbers = bool(cfg.get_value("juice", "damage_numbers", true))
-	screen_shake = bool(cfg.get_value("juice", "screen_shake", true))
+	shake_strength = shake_from_config(cfg)
 	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
 	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
 	intro_enabled = bool(cfg.get_value("game", "intro", true))
@@ -120,7 +127,7 @@ func save_settings() -> int:
 	cfg.set_value("game", "wizard", wizard)
 	cfg.set_value("game", "map", map)
 	cfg.set_value("juice", "damage_numbers", damage_numbers)
-	cfg.set_value("juice", "screen_shake", screen_shake)
+	cfg.set_value("juice", "shake_strength", shake_strength)
 	cfg.set_value("juice", "hit_stop", hit_stop)
 	return cfg.save(PATH)
 

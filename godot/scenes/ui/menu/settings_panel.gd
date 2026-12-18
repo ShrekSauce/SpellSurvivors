@@ -41,7 +41,10 @@ var _dz_pct: Label
 var _p_dz := 0.2
 var _scroll: ScrollContainer
 var _rows: VBoxContainer
-var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true, "pad_vibration": false}   # pending values of the juice toggles
+var _shake_slider: HSlider
+var _shake_pct: Label
+var _p_shake := 0.5
+var _juice := {"damage_numbers": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true, "pad_vibration": false}   # pending values of the juice toggles
 var _juice_btns: Dictionary = {}   # key -> [NO button, YES button]
 
 func _ready() -> void:
@@ -150,6 +153,12 @@ func _ready() -> void:
 	rows.add_child(_row("Effects", sfx[2]))
 
 	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["intro_enabled", "Intro cutscene"], ["tips_enabled", "Tips"]]:
+		if spec[0] == "screen_shake":   # a 0..100% slider (the old on / off toggle made some players queasy: lower it, or switch it off at 0)
+			var shk := _vol_slider(_on_shake)
+			_shake_slider = shk[0]
+			_shake_pct = shk[1]
+			rows.add_child(_row(spec[1], shk[2], true))
+			continue
 		var jseg := HBoxContainer.new()
 		jseg.add_theme_constant_override("separation", 0)
 		var off := _seg_button("OFF", true)
@@ -234,7 +243,7 @@ func _wire_rows() -> void:
 	table.append([_music_slider])
 	table.append([_sfx_slider])
 	for k in ["damage_numbers", "screen_shake", "hit_stop", "intro_enabled", "tips_enabled"]:
-		table.append(_juice_btns[k])
+		table.append([_shake_slider] if k == "screen_shake" else _juice_btns[k])
 	table.append([_tips_reset])
 	table.append([_gfx_lo, _gfx_hi])
 	table.append([_dz_slider])
@@ -285,6 +294,9 @@ func open() -> void:
 	_sfx_slider.set_value_no_signal(roundf(_p_sfx * 100.0))
 	_sfx_pct.text = "%d%%" % roundi(_p_sfx * 100.0)
 	_mute_btn.set_pressed_no_signal(_p_mute)
+	_p_shake = gs.shake_strength
+	_shake_slider.set_value_no_signal(roundf(_p_shake * 100.0))
+	_shake_pct.text = "%d%%" % roundi(_p_shake * 100.0)
 	_p_dz = gs.pad_deadzone
 	_dz_slider.set_value_no_signal(roundf(_p_dz * 100.0))
 	_dz_pct.text = "%d%%" % roundi(_p_dz * 100.0)
@@ -319,6 +331,7 @@ func _on_apply() -> void:
 	gs.muted = _p_mute
 	gs.graphics_low = _p_low
 	gs.pad_deadzone = _p_dz
+	gs.shake_strength = _p_shake
 	for k in _juice:
 		gs.set(k, _juice[k])
 	var nm := PlayerName.clean(_name_edit.text)
@@ -363,6 +376,10 @@ func _on_volume(v: float) -> void:
 	_p_vol = v / 100.0
 	_pct.text = "%d%%" % roundi(v)
 	_preview()
+
+func _on_shake(v: float) -> void:
+	_p_shake = v / 100.0
+	_shake_pct.text = "%d%%" % roundi(v)
 
 func _on_deadzone(v: float) -> void:
 	_p_dz = v / 100.0

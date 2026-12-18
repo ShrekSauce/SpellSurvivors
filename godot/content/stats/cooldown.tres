@@ -8,7 +8,7 @@
 script = ExtResource("1")
 id = "cooldown"
 display_name = "Quick Hands"
-amount = 0.08
+amount = 0.057
 desc_format = "Spells recharge %d%% faster"
 color = Color(0.85, 0.7, 1, 1)
 icon_shape = "clock"

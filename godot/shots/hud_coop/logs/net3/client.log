@@ -1,0 +1,28 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SETTINGS loaded size=(1920, 1080) fullscreen=false volume=0.05 bus_db=-26.02
+NET joining 127.0.0.1:24750
+NET connected, my peer id 790196055
+NET roster names: Sam, Sam (2)
+NET roster names: Sam, Sam (2)
+NETSTATS client1 t=0 in=14.4KB/s snaps/s=34.0 rtt=1767ms corrections smooth=7 snap=0 enemies=4 events=34 fps=143 delay=100ms
+NETTEST pick answered by player 1 (levelup)
+NETSTATS client1 t=2 in=5.8KB/s snaps/s=20.0 rtt=914ms corrections smooth=7 snap=0 enemies=13 events=111 fps=145 delay=100ms
+NETSTATS client1 t=4 in=7.3KB/s snaps/s=20.0 rtt=543ms corrections smooth=7 snap=0 enemies=17 events=139 fps=145 delay=100ms
+NETSTATS client1 t=6 in=8.4KB/s snaps/s=20.0 rtt=325ms corrections smooth=7 snap=0 enemies=18 events=177 fps=145 delay=100ms
+NETTEST pick answered by player 1 (shrine)
+NETSTATS client1 t=8 in=8.1KB/s snaps/s=19.9 rtt=173ms corrections smooth=7 snap=0 enemies=15 events=212 fps=145 delay=100ms
+NETSTATS client1 t=10 in=8.0KB/s snaps/s=20.0 rtt=120ms corrections smooth=7 snap=0 enemies=18 events=241 fps=145 delay=100ms
+NETSTATS client1 t=12 in=8.6KB/s snaps/s=20.0 rtt=75ms corrections smooth=7 snap=0 enemies=20 events=269 fps=145 delay=100ms
+NETSTATS client1 t=14 in=8.2KB/s snaps/s=20.0 rtt=50ms corrections smooth=7 snap=0 enemies=22 events=304 fps=145 delay=100ms
+NETSTATS client1 t=16 in=8.8KB/s snaps/s=20.0 rtt=36ms corrections smooth=7 snap=0 enemies=20 events=334 fps=145 delay=100ms
+NETSTATS client1 t=18 in=8.7KB/s snaps/s=20.0 rtt=26ms corrections smooth=7 snap=0 enemies=20 events=372 fps=144 delay=100ms
+NETSTATS client1 t=20 in=8.9KB/s snaps/s=20.5 rtt=19ms corrections smooth=7 snap=0 enemies=17 events=424 fps=145 delay=100ms
+NETSTATS client1 t=22 in=8.8KB/s snaps/s=20.0 rtt=16ms corrections smooth=7 snap=0 enemies=22 events=451 fps=142 delay=100ms
+NETSTATS client1 t=24 in=9.4KB/s snaps/s=20.0 rtt=14ms corrections smooth=7 snap=0 enemies=26 events=499 fps=143 delay=100ms
+NETSTATS client1 t=26 in=9.7KB/s snaps/s=20.0 rtt=13ms corrections smooth=7 snap=0 enemies=27 events=552 fps=145 delay=100ms
+NETSTATS client1 t=28 in=9.8KB/s snaps/s=20.0 rtt=13ms corrections smooth=7 snap=0 enemies=23 events=590 fps=144 delay=100ms
+NETSTATS client1 t=30 in=10.0KB/s snaps/s=19.9 rtt=13ms corrections smooth=7 snap=0 enemies=22 events=648 fps=144 delay=100ms
+NETTEST wizards ["orbit", "orbit"]
+NETTEST skins client 0:orbit_librarian,1:orbit_stargazer
+NETTEST client slot=1 t=30 players=2 enemies=31 picks=2 downed=0 revived=0 blinks=0 emotes=2 drops=2 slams=2 vwait=0 endless=0 boss_won=0 p1_maxhp=195 p1_armor=4 snaps=670 events=654 enemy_checks=27 enemy_mismatch=0 max_enemy_diff=1 corrections_smooth=7 corrections_snap=0 stats_rx=67 stats_rows=2 stats_team=2 stats_dealt=319
