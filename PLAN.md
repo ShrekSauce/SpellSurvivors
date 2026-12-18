@@ -10,7 +10,7 @@ A 3D co-op "survivors-like" game: 1–4 wizards auto-cast spells against huge en
 
 ## Core loop
 1. Pick a wizard. Each wizard has a starting spell and a passive.
-2. Drop into the arena. Spells cast automatically and you only move (plus one dash).
+2. Drop into the arena. Spells cast automatically and you only move (the dash was cut 2026-12-17; the sim keeps a per-player `can_dash` flag for a future upgrade).
 3. Kill enemies, and they drop XP gems. Each level-up offers a choice of 3 cards: a new spell, a spell upgrade, or a stat boost.
 4. Waves grow over about 15 min, with elites every few minutes and a boss at the end.
 5. Win or die, then spend meta currency on permanent unlocks.

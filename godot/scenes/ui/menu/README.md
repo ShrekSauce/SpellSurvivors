@@ -60,3 +60,9 @@ The pedestal hero is the last-picked wizard's model (`hero_scene` still override
   Esc / gamepad B discards (volume previews live and is reverted on close).
 - Volume maps 0..100% to the Master bus via `linear_to_db`, with 0% muting the bus.
 - With no settings file, the startup apply leaves the window untouched (volume is still applied).
+
+## Shop and locked wizards (meta progression)
+`shop_panel.gd` (`ShopPanel`, mockup art/ui_mockups/shop_A.html) is the SHOP entry of the main menu: 12 permanent upgrades, wallet,
+REFUND ALL (two taps). Tile background: `shop_tile.gdshader`. Data: `content/meta_defs.gd`, state + save: `core/meta_progress.gd` (autoload `Meta`).
+`wizard_select.gd` shows locked wizards as silhouettes with a "TO UNLOCK" plate and refuses START RUN for them.
+Dev flags: `--shop`, `--shop-demo` (fake profile, not saved), `--unlock-all`, `--win=1280x720`, `--touch`.

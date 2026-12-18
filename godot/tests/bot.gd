@@ -13,6 +13,19 @@ const NEAR := 10.0               # enemies closer than this count for kiting
 const MAX_NEAR := 56
 
 var skilled := true
+## "" = by `skilled`. "stationary": never moves or dashes (picks upgrades like the skilled bot); "wander": walks one
+## straight line at a time straight through whatever is in the way (turns only at the map edge), picks like skilled.
+## Balance probes for "the waves must force movement" (docs/DECISIONS.md, Playtest pass 2026-12-17).
+var mode := ""
+## Movement stats (all modes): metres walked, decision ticks spent fleeing (nearest enemy < 3.5), decision ticks total.
+var distance := 0.0
+var flee_ticks := 0
+var decide_ticks := 0
+var _last_pos := Vector2.INF
+## Early-game pressure probes: hp fraction at 0:30 / 1:00 / 2:00, first time hp dropped, first time an enemy got within 3.5.
+var hp_at := {}
+var first_hit_at := -1.0
+var first_flee_at := -1.0
 var player_id := 0               # the wizard it drives (co-op: --netbot drives the local player)
 var _answered_sid := -1          # resolve_own: the pending entry already answered (a network answer is not instant)
 ## Co-op: a direction that replaces the bot's own choice this tick (walk to a downed teammate); INF = none.
@@ -61,6 +74,11 @@ func step() -> void:
 		min_hp_by_minute.append(1.0)
 	var f := pl.hp / pl.max_hp
 	min_hp_by_minute[m] = minf(min_hp_by_minute[m], f)
+	for mark in [30, 60, 120]:
+		if t >= mark and not hp_at.has(mark):
+			hp_at[mark] = f
+	if f < 0.999 and t > 0.0 and first_hit_at < 0.0:
+		first_hit_at = t
 	if f < hp_low:
 		hp_low = f
 		hp_low_at = t
@@ -68,15 +86,40 @@ func step() -> void:
 		second_wind_at = t
 	if boss_seen_at < 0.0 and not Sim.enemies.boss_info.is_empty():
 		boss_seen_at = t
+	if _last_pos != Vector2.INF:
+		distance += pl.pos.distance_to(_last_pos)
+	_last_pos = pl.pos
 	_own_tick += 1
 	if (_own_tick if own_clock else Sim.tick) % DECIDE_EVERY == 0:
-		if skilled:
+		decide_ticks += 1
+		if mode == "stationary":
+			_dir = Vector2.ZERO
+		elif mode == "wander":
+			_decide_wander(pl)
+		elif skilled:
 			_decide_skilled(pl, t)
 		else:
 			_decide_careless(pl, t)
 	Sim.submit_input(player_id, InputCommand.make(_dir if override_dir == Vector2.INF else override_dir,
 		_dash_next and override_dir == Vector2.INF))
 	_dash_next = false
+
+# ------------------------------------------------------------------ stationary / wander probes
+
+func _decide_wander(pl: PlayerState) -> void:
+	_wander_left -= DECIDE_EVERY / 60.0
+	if _wander_left <= 0.0 or not Sim.map.inside(pl.pos + _dir * 3.0):
+		_wander_left = rng.randf_range(6.0, 12.0)
+		_dir = Vector2.from_angle(rng.randf() * TAU)
+		for k in 12:
+			if Sim.map.inside(pl.pos + _dir * 8.0):
+				break
+			_dir = Vector2.from_angle(rng.randf() * TAU)
+	var near := Sim.enemies.nearest(pl.pos, 3.5)
+	if near >= 0:
+		flee_ticks += 1
+		if first_flee_at < 0.0:
+			first_flee_at = Sim.run_time()
 
 # ------------------------------------------------------------------ careless
 
@@ -91,7 +134,6 @@ func _decide_careless(pl: PlayerState, _t: float) -> void:
 			_dir = Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.5, 1.0)
 	if not Sim.map.inside(pl.pos + _dir * 2.0):
 		_dir = (Sim.map.def.spawn - pl.pos).normalized()
-	_dash_next = rng.randf() < 0.01
 
 # ------------------------------------------------------------------ skilled
 
@@ -124,6 +166,10 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 		closest = minf(closest, d)
 		if d < 2.6:
 			close_n += 1
+	if closest < 3.5:
+		flee_ticks += 1
+		if first_flee_at < 0.0:
+			first_flee_at = t
 	# goal selection (only while the crowd is not on top of us)
 	_pick_goal(pl, t, closest, ep.size())
 	var goal_dir := Vector2.ZERO
@@ -155,12 +201,7 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 	if best_d != Vector2.ZERO:
 		_last_dir = best_d
 	_dir = best_d
-	# dash out of trouble: enemies on top of us, or standing in a hazard about to fire
-	if pl.dash_cd_left <= 0.0 and not pl.is_dashing():
-		var in_haz := _hazard_pen(p, hz, 0.0) > 3.0
-		if (close_n >= 4 and pl.hp < pl.max_hp * 0.7) or in_haz or (close_n >= 2 and pl.hp < pl.max_hp * 0.35):
-			if best_d != Vector2.ZERO:
-				_dash_next = true
+	# (no dash: removed from the game 2026-12-17)
 	crowd_danger = float(close_n)
 
 func _score_dir(p: Vector2, d: Vector2, ep: PackedVector2Array, ew: PackedFloat32Array, hz: Array,

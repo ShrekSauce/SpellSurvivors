@@ -6,11 +6,11 @@ extends Node3D
 ## --zoom=<factor> multiplies camera distance (use <1 to get closer)
 ## --dist=<units> absolute camera distance for a single-model view (22 = game camera); --close frames a model tightly
 
-const P4 := ["ghoul", "bloater", "spitter", "splitter_small", "splitter", "burrower", "hexer", "totem", "warden", "brute", "brute_king"]
-const P4_X := [-7.2, -5.7, -4.2, -3.0, -2.0, -0.4, 1.4, 3.0, 4.7, 6.8, 9.2]
+const P4 := ["ghoul", "bloater", "spitter", "splitter_small", "splitter", "burrower", "hexer", "totem", "warden", "brute", "brute_king", "hollow_sexton"]
+const P4_X := [-7.2, -5.7, -4.2, -3.0, -2.0, -0.4, 1.4, 3.0, 4.7, 6.8, 9.2, 13.0]
 const WIZARDS := ["orbit", "kiln", "rime", "clover", "volt", "dusk"]
 const ENEMIES := ["imp", "ghoul", "brute", "caster", "charger", "brute_boss"]
-const HEIGHTS := {"wizard_orbit": 1.0, "wizard_kiln": 1.1, "wizard_rime": 1.25, "wizard_clover": 1.0, "wizard_volt": 1.1, "wizard_dusk": 1.3, "imp": 0.65, "ghoul": 0.85, "brute": 1.6, "caster": 1.0, "charger": 0.8, "brute_boss": 2.9, "bloater": 1.0, "spitter": 0.75, "hexer": 1.5, "splitter": 0.8, "splitter_small": 0.45, "warden": 1.9, "burrower": 0.8, "totem": 1.8, "brute_king": 3.6}
+const HEIGHTS := {"wizard_orbit": 1.0, "wizard_kiln": 1.1, "wizard_rime": 1.25, "wizard_clover": 1.0, "wizard_volt": 1.1, "wizard_dusk": 1.3, "imp": 0.65, "ghoul": 0.85, "brute": 1.6, "caster": 1.0, "charger": 0.8, "brute_boss": 2.9, "bloater": 1.0, "spitter": 0.75, "hexer": 1.5, "splitter": 0.8, "splitter_small": 0.45, "warden": 1.9, "burrower": 0.8, "totem": 1.8, "brute_king": 3.6, "hollow_sexton": 4.5}
 
 var _args := {}
 var _yaw := 150.0

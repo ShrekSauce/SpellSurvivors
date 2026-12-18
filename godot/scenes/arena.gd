@@ -9,10 +9,13 @@ var rig: CameraRig
 func _ready() -> void:
 	_build_environment()
 	_build_ground()
-	park = GraveyardMap.new() if Sim.map_id == "graveyard" else ParkMap.new()
-	park.name = "GraveyardMap" if Sim.map_id == "graveyard" else "ParkMap"
+	var gy := Sim.map_id.begins_with("graveyard")
+	park = (GraveyardBigMap.new() if Sim.map_id == "graveyard_big" else GraveyardMap.new()) if gy else ParkMap.new()
+	park.name = "GraveyardMap" if gy else "ParkMap"
 	add_child(park)
 	_spawn_local_player()
+	if Sim.map.def.boss_arena.z > 0.0:
+		add_child(BossBeacon.new())   # big maps: fixed boss arena marker + screen-edge arrow
 	add_child(EnemyRenderer.new())
 	add_child(VfxDirector.new())
 	add_child(SpellRenderer.new())
@@ -28,6 +31,10 @@ func _ready() -> void:
 	var juice := Juice.new()
 	juice.rig = rig
 	add_child(juice)
+	var drop_fx := DropFx.new()
+	drop_fx.rig = rig
+	drop_fx.juice = juice
+	add_child(drop_fx)
 	# Approved camera look (2026-12-15). LookPost goes on layer 0 so HUD/menus (layer >= 1) stay ungraded.
 	LookPresets.apply(self, "grounded")
 	var post := get_node_or_null("LookPost") as CanvasLayer
@@ -84,7 +91,7 @@ func _spawn_local_player() -> void:
 	if Net.is_active() and Net.in_run:
 		_spawn_coop()
 		return
-	Sim.add_player(0, GameSettings.wizard) # the id is the join data a client would send the host
+	Sim.add_player(0, Meta.resolve_wizard(GameSettings.wizard), Vector2.INF, Meta.loadout()) # the join data a client would send the host
 	var view := PlayerView.new()
 	view.player_id = 0
 	add_child(view)
@@ -108,7 +115,7 @@ func _spawn_coop() -> void:
 	var entries: Array = Net.roster.duplicate()
 	entries.sort_custom(func(a, b): return a.slot < b.slot)
 	for e in entries:
-		Sim.add_player(e.slot, e.wizard)
+		Sim.add_player(e.slot, e.wizard, Vector2.INF, e.get("meta", {}))
 		var view := PlayerView.new()
 		view.player_id = e.slot
 		add_child(view)

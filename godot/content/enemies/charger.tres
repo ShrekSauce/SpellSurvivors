@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Charger"
 max_hp = 45.0
-speed = 1.5
+speed = 1.575
 radius = 0.55
 contact_damage = 12.0
 color = Color(0.95, 0.3, 0.75, 1)
@@ -18,7 +18,7 @@ mix_from = 420.0
 mix_fade = 90.0
 charge_trigger_range = 4.5
 telegraph_time = 0.6
-charge_speed = 7.0
+charge_speed = 7.35
 charge_time = 0.7
 recover_time = 0.9
 can_be_elite = false

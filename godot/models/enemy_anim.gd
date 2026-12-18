@@ -21,6 +21,7 @@ const PARAMS := {
 	"warden":     {"step_hz": 0.7, "waddle_amp": 0.04, "bob_amp": 0.03,  "squash_amp": 0.06, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 1.98},  # measured march
 	"burrower":   {"step_hz": 1.6, "waddle_amp": 0.16, "bob_amp": 0.02,  "squash_amp": 0.05, "lag_amp": 0.14, "lean_amp": 0.08, "body_h": 0.8},   # slither
 	"totem":      {},  # static
+	"hollow_sexton": {"step_hz": 0.4, "waddle_amp": 0.02, "bob_amp": 0.10, "squash_amp": 0.0, "lag_amp": 0.05, "lean_amp": 0.02, "float_mix": 1.0, "body_h": 3.8},   # drifts
 	"brute_king": {"step_hz": 0.5, "waddle_amp": 0.04, "bob_amp": 0.05,  "squash_amp": 0.10, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 3.7},
 }
 
@@ -29,4 +30,7 @@ static func material_for(model: String, base: ShaderMaterial) -> ShaderMaterial:
 	var p: Dictionary = PARAMS.get(model, {})
 	for k in p:
 		m.set_shader_parameter(k, p[k])
+	if model == "hollow_sexton" and float(m.get_shader_parameter("rim_strength")) > 0.0:
+		m.set_shader_parameter("rim_color", Vector3(0.8, 0.55, 1.0))   # lilac rim on the boss layer instead of the pink elite glow (keeps the plum coat)
+		m.set_shader_parameter("rim_strength", 0.3)
 	return m

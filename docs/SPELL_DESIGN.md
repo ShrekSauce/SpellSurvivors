@@ -1,6 +1,6 @@
 # Spell Design — Fusion & Attack Styles (design doc, not yet scheduled)
 
-Status: **fusions, evolutions and the Grimoire are implemented** (phase 6, 2026-12-16); the rest (Doubling, Duo fusions, map loot) is still design. See "Implemented in phase 6" at the end.
+Status: **fusions (all 18), evolutions and the Grimoire are implemented** (phase 6, 2026-12-16; the last five fusions in the content pass, 2026-12-17); the rest (Doubling, Duo fusions, map loot) is still design. See "Implemented in phase 6" at the end.
 
 ## Inspirations (what we take — mechanics only, no names/content copied)
 | Game | What we borrow |
@@ -73,7 +73,7 @@ Projectile · orbit · burst/aura · lobbed AoE · chain · line/trail · beam �
 ## Open questions (answered in phase 6)
 - Should fusion need a rune/drop, or only "both at max"? **Only both at Lv 8.** No drop. (The Twin Rune stays reserved for Doubling.)
 - Does fusing free a slot immediately? **Yes, immediately:** both parents are removed and one fused spell (Lv 1) takes the first parent's slot, so you end with one free slot.
-- How many fusions ship in M3? **13 now** (10 of the table + 3 for the newer spells); the other 5 table rows (Shatter Shot, Seed Shot, Sun Wheel, Bramble Guard, Living Conduit) are still open.
+- How many fusions ship in M3? **18**: 10 table rows + 3 for the newer spells in phase 6, and the last 5 table rows (Shatter Shot, Seed Shot, Sun Wheel, Bramble Guard, Living Conduit) in the content pass.
 
 ## Implemented in phase 6
 Data: `content/fusions/*.tres` and `content/evolutions/*.tres` are ordinary `SpellDef`s (`fusion_parents`, or `evolves_from` + `evolve_tome`, plus `ability` and `fx_*` numbers). They are listed in `ProgressionConfig.fusion_pool` / `evolution_pool`, not in the card pool. Code: `Sim.fusion_options / evolution_options / _insert_special_cards / _apply_fusion / _apply_evolution`, the abilities in `SpellSystem`, `Grimoire` (`user://grimoire.json`).
@@ -84,7 +84,7 @@ Data: `content/fusions/*.tres` and `content/evolutions/*.tres` are ordinary `Spe
 - Evolved spells can't fuse (no recipe uses them). Taking a fusion/evolution doesn't use a reroll/skip/banish; banishing the card removes that recipe for the run.
 - HUD: a recipe that is ready pulses gold (fusion) or pale cyan (evolution) around the slot icons (spells, and the matching tome); one level short glows softly. Fused spells have a gold slot border, evolved ones a cyan border.
 
-### Fusions (13; all level 1-5, tuned to ~1.7x the summed damage of the two Lv 8 parents at fused Lv 1)
+### Fusions (18; all level 1-5; the first 13 were tuned to ~1.7x the summed damage of the two Lv 8 parents at fused Lv 1, the last 5 to ~1.2x: see `tests/dps_probe.gd`)
 | Fusion | Parents | What it does |
 |---|---|---|
 | Satellite Battery | Bolt + Orbit | 4 shards orbit and every second each fires a bolt at the nearest foe |
@@ -100,8 +100,13 @@ Data: `content/fusions/*.tres` and `content/evolutions/*.tres` are ordinary `Spe
 | Prism Pulse | Spirit Beam + Nova | a frost pulse that also fires 6 piercing beams outward (the beams rotate every cast) |
 | Crescent Halo | Moon Glaive + Orbit | moon-blade shards that are also hurled (2 at a time) and curve home |
 | Ember Sprites | Wisp + Fireball | the wisps lob small fireballs that burst and burn |
+| Shatter Shot | Bolt + Nova | 2 piercing bolts; every hit bursts into a small frost nova (half the bolt's damage, chills the crowd around the foe) |
+| Seed Shot | Bolt + Thornline | 2 bolts that plant a thorn bush where they end; each bush roots and cuts whatever stands in it for 3.5 s |
+| Sun Wheel | Orbit + Fireball | 4 flaming shards that spiral out to 2.4x the ring and boomerang back, burning what they touch and dropping fire patches every 1.6 s |
+| Bramble Guard | Orbit + Thornline | 5 thorn shards that knock foes back on every hit; every 2.5 s the shell bursts (r 4.2): damage, a 0.7 s root and a shove |
+| Living Conduit | Chain Spark + Thornline | the chain roots instead of stunning, then every rooted foe near you (also ones still held from earlier casts, up to 8) arcs to its 2 nearest neighbours: damage and a new root |
 
-Not built yet: Shatter Shot (Bolt+Nova), Seed Shot (Bolt+Thorn), Sun Wheel (Orbit+Fireball), Bramble Guard (Orbit+Thorn), Living Conduit (Chain+Thorn); and pairs with the three newer spells beyond the three above.
+Not built: pairs with the three newer spells (Spirit Beam, Moon Glaive, Wisp) beyond the three above. The new five reuse the existing kinds (`ability` ids `shatter`, `seed_shot`, `sun_wheel`, `bramble_shell`, `conduit`); Shatter and Seed hook the projectile manager (`F_SHATTER` / `F_SEED` flags, `shattered` / `seeded` signals), the rest live in `SpellSystem`. Their icons are **placeholders** (the two parent icons overlapped; `tools/make_placeholder_icons.py`) until real art arrives.
 
 ### Evolutions (9; Lv 1-3, tuned to ~2.3x the Lv 8 base)
 | Base | Tome | Evolution | What changes |

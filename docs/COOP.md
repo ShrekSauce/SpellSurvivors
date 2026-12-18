@@ -1,9 +1,14 @@
 # How to play co-op
 
-Online co-op for 2–4 players over direct ENet connections, with no Steam yet. One player hosts and the others join.
+Co-op for 2–4 players. One player hosts and the others join, either **online with a room code** (through a Cloudflare relay, no port forwarding, see `docs/ONLINE.md`) or **over LAN / direct IP** (ENet).
 
-## Host
-1. Main menu, then **MULTIPLAYER**, then **HOST GAME**.
+## Online (room code)
+1. Host: **MULTIPLAYER**, then **HOST ONLINE**. The lobby shows a 5-character **room code** (with **COPY CODE**) and your ping.
+2. Friends: **MULTIPLAYER**, type the code, **JOIN**. Messages explain what went wrong (room not found, room full, update the game, host left).
+3. Everything else is the same as below. The relay has to be deployed once, see `docs/ONLINE.md`.
+
+## Host (LAN / direct)
+1. Main menu, then **MULTIPLAYER**, then **HOST LAN**.
 2. The lobby shows a **join code** (for example `60N00-H2R38`) and your address (`192.168.x.x : 24680`). Send either one to your friends.
 3. Pick your wizard with **WIZARD** and the map with **MAP** (host only; the others see it in the lobby). When everyone shows **READY ✓**, press **START**.
 
@@ -12,11 +17,16 @@ Online co-op for 2–4 players over direct ENet connections, with no Steam yet. 
    - You can type an IP on its own (`192.168.1.17`) or with a port (`192.168.1.17:24680`).
 2. Pick a wizard, then press **READY**.
 
-## Over the internet
+## Over the internet without the relay
 - The join code only packs the host's **local** IP and port. On the same Wi-Fi or LAN it just works.
 - Over the internet, the host must **forward UDP port 24680** on their router to their PC. Friends then join using the host's **public** IP (search "what is my ip"), not the code.
 - A VPN LAN tool (Tailscale, ZeroTier, Radmin VPN) also works without port forwarding: join with the host's VPN IP.
-- Steam lobbies and relay (no port forwarding at all) are planned for later in M2.
+- The online relay (HOST ONLINE) needs none of this.
+
+## Names
+- Every player has a name (max 16 characters, no brackets or control characters; default `Player` plus 3 random digits). Change it in **Settings** (Co-op name, applied with APPLY) or in the multiplayer panel (the "Your name" field at the top, applied when you leave the field or press Enter). It is saved with the other settings.
+- The client sends its name in `c_hello`; the host cleans it again, makes it unique ("Sam", "Sam (2)") and puts it in the roster, which is the single source for names everywhere (lobby, name tags, HUD bars, Choosing chips, "REVIVING Sam", team stats, end screen). Works the same over ENet and the relay.
+- Dev: `--name=Foo` sets the name for one run (not saved).
 
 ## During a run
 - **Each player has a coloured ring and nameplate.** Teammates' HP bars sit on the left of the HUD.
@@ -30,8 +40,14 @@ Online co-op for 2–4 players over direct ENet connections, with no Steam yet. 
 - **Downed:** at 0 HP you go down instead of dying.
   - A teammate standing within about 2 m of you for **3 s** revives you at 40% HP.
   - If nobody revives you within **30 s**, you are dead for the rest of the run.
+- **Difficulty scales with the number of players** who started the run: more and tougher enemies (bosses and elites most), and a little less XP per gem. It is fixed at the start, so a disconnect does not make the run easier. Numbers: `godot/core/coop_scaling.gd`.
 - The run ends when every player is down or dead (or when the boss falls).
 - Pause (Esc) opens the menu for you only. The game keeps running for everyone else.
+
+## Run-start drop (2026-12-17)
+- All wizards drop in together: the host's sim holds the run clock at 0 while the opening crowd converges on the landing spot, then each wizard lands (`DROP_STAGGER` = 0.15 s apart, so the blasts overlap) and kills the ordinary enemies within `Sim.LANDING_RADIUS`. The run clock starts at the first landing.
+- Wire: one new event `player_drop(player, pos, delay)` (end of `NetCodec.EVENTS`) and the existing `landing_slam`. Clients keep their own input lock from `player_drop` (`Sim.drop_locked`) and draw the fall in `PlayerView` / `DropFx`. Revive / respawn don't use it. `--no-drop` skips it.
+- The dash is gone from the base game (the input byte stays on the wire for compatibility; `PlayerState.can_dash` is off).
 
 ## Disconnects
 - If a client drops mid-run, their wizard stays for **10 s**. After that, any pending pick is auto-answered and the wizard is removed.
@@ -47,6 +63,9 @@ These go after `--` on the Godot command line. Always add `--position -10000,-10
 | flag | effect |
 |---|---|
 | `--host` / `--join=<code or ip[:port]>` | open the lobby and host or join right away |
+| `--host-online` / `--join=<ROOMCODE>` | host / join through the relay (the host prints `NET room CODE`) |
+| `--relay=ws://127.0.0.1:8787` | relay address for this run (local `wrangler dev`) |
+| `--name=Foo` | co-op display name for this run |
 | `--port=N` | port to host on (default 24680) |
 | `--autostart=N` | host: start as soon as N players are ready |
 | `--netbot` | a bot plays the local wizard (it also answers picks and revives teammates) |
@@ -55,4 +74,10 @@ These go after `--` on the Godot command line. Always add `--position -10000,-10
 | `--map=<park\|graveyard>` | map the host starts with (also the solo dev flag) |
 | `--follow`, `--pick-delay=S`, `--down-at=S[:slot]`, `--netgod`, `--stress=N`, `--net-test=S`, `--netshots=<dir>`, `--lobbyshot=<png>` | test helpers (see the header of `scenes/main.gd`) |
 
-Automated check: `bash godot/tools/net_test.sh` runs a headless host and client with bots for 90 s and prints `NET TEST PASS` or `NET TEST FAIL`.
+Automated checks: `bash godot/tools/net_test.sh` runs a headless host and client with bots for 90 s over ENet and prints `NET TEST PASS` or `NET TEST FAIL`. `bash godot/tools/relay_test.sh` does the same through a local relay (two rooms at once, plus room full / wrong code / host leaves), optionally with simulated latency and 600 enemies.
+
+## Meta upgrades and unlocks
+- Every machine has its own profile (`user://meta.json`): gold wallet, permanent upgrade ranks, wizard unlocks.
+- On join a client sends its ranks with `c_hello`; the host sanitizes them (known upgrades, 0..max) into the roster entry (`meta`), the roster goes to everyone, and every peer passes `e.meta` to `Sim.add_player`. Each player's upgrades apply to their own wizard only, in the sim (host-authoritative). The host does not verify ownership.
+- At run end each player banks the run's gold (the end-screen "Gold earned" figure, team total) and updates their own unlock counters from the host's summary. Nothing else is shared.
+- A wizard locked on a player's machine cannot be picked there (the lobby's WIZARD screen is the normal select). Dev: `--meta-loadout=hp:5,armor:4` fakes a loadout (used by `tools/net_test.sh` for the client).

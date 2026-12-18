@@ -17,6 +17,14 @@ var _fs_off: Button
 var _fs_on: Button
 var _slider: HSlider
 var _pct: Label
+var _music_slider: HSlider
+var _music_pct: Label
+var _sfx_slider: HSlider
+var _sfx_pct: Label
+var _mute_btn: Button
+var _p_music := 0.0
+var _p_sfx := 0.0
+var _p_mute := false
 var _apply: LiftButton
 var _back: LiftButton
 var _sizes: Array[Vector2i] = []
@@ -26,7 +34,8 @@ var _p_vol := 0.0
 var _p_low := false
 var _gfx_hi: Button
 var _gfx_lo: Button
-var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true}   # pending values of the juice toggles
+var _name_edit: LineEdit
+var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true}   # pending values of the juice toggles
 var _juice_btns: Dictionary = {}   # key -> [NO button, YES button]
 
 func _ready() -> void:
@@ -83,27 +92,41 @@ func _ready() -> void:
 		size_row.visible = false
 		full_row.visible = false
 
-	var vol := HBoxContainer.new()
-	vol.add_theme_constant_override("separation", 12)
-	_slider = HSlider.new()
-	_slider.min_value = 0
-	_slider.max_value = 100
-	_slider.step = 5
-	_slider.custom_minimum_size = Vector2(260, 34)
-	_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_slider.focus_mode = Control.FOCUS_ALL
-	_style_slider(_slider)
-	_slider.value_changed.connect(_on_volume)
-	vol.add_child(_slider)
-	_pct = Label.new()
-	_pct.custom_minimum_size = Vector2(64, 0)
-	_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_pct.add_theme_font_size_override("font_size", 24)
-	_pct.add_theme_color_override("font_color", INK)
-	vol.add_child(_pct)
-	box.add_child(_row("Master volume", vol))
+	_name_edit = LineEdit.new()   # co-op name (also editable in the lobby); applied with APPLY like the rest
+	_name_edit.max_length = PlayerName.MAX_LEN
+	_name_edit.custom_minimum_size = Vector2(260, 52 if TouchMode.enabled() else 40)
+	_name_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	_name_edit.add_theme_font_size_override("font_size", 22)
+	_name_edit.add_theme_color_override("font_color", INK)
+	box.add_child(_row("Co-op name", _name_edit))
 
-	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"]]:
+	var vol := _vol_slider(_on_volume)
+	_slider = vol[0]
+	_pct = vol[1]
+	_mute_btn = Button.new()   # MUTE sits in the master row (keeps the panel short)
+	_mute_btn.text = "MUTE"
+	_mute_btn.toggle_mode = true
+	_mute_btn.focus_mode = Control.FOCUS_ALL
+	_mute_btn.custom_minimum_size = Vector2(96, 56 if TouchMode.enabled() else 40)
+	_mute_btn.add_theme_font_size_override("font_size", 20)
+	for st in ["normal", "hover", "pressed", "hover_pressed"]:
+		_mute_btn.add_theme_stylebox_override(st, _flat(Color("#ffb3a6") if st.ends_with("pressed") else Color("#f4f4f4"), 20, 3, true, Vector4(12, 2, 12, 4)))
+	_mute_btn.add_theme_stylebox_override("focus", _focus_ring(22))
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		_mute_btn.add_theme_color_override(c, INK)
+	_mute_btn.toggled.connect(_on_mute)
+	vol[2].add_child(_mute_btn)
+	box.add_child(_row("Master volume", vol[2]))
+	var mus := _vol_slider(_on_music_volume)
+	_music_slider = mus[0]
+	_music_pct = mus[1]
+	box.add_child(_row("Music", mus[2]))
+	var sfx := _vol_slider(_on_sfx_volume)
+	_sfx_slider = sfx[0]
+	_sfx_pct = sfx[1]
+	box.add_child(_row("Effects", sfx[2]))
+
+	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["intro_enabled", "Intro cutscene"]]:
 		var jseg := HBoxContainer.new()
 		jseg.add_theme_constant_override("separation", 0)
 		var off := _seg_button("OFF", true)
@@ -159,7 +182,11 @@ func open() -> void:
 		_p_size = _sizes[_sizes.size() - 1]
 	_p_full = gs.fullscreen
 	_p_vol = gs.volume
+	_p_music = gs.music_volume
+	_p_sfx = gs.sfx_volume
+	_p_mute = gs.muted
 	_p_low = gs.graphics_low
+	_name_edit.text = gs.player_name
 	_refresh_gfx()
 	for k in _juice:
 		_juice[k] = gs.get(k)
@@ -171,13 +198,18 @@ func open() -> void:
 	_refresh_toggle()
 	_slider.set_value_no_signal(roundf(_p_vol * 100.0))
 	_pct.text = "%d%%" % roundi(_p_vol * 100.0)
+	_music_slider.set_value_no_signal(roundf(_p_music * 100.0))
+	_music_pct.text = "%d%%" % roundi(_p_music * 100.0)
+	_sfx_slider.set_value_no_signal(roundf(_p_sfx * 100.0))
+	_sfx_pct.text = "%d%%" % roundi(_p_sfx * 100.0)
+	_mute_btn.set_pressed_no_signal(_p_mute)
 	visible = true
 	_apply.grab()
 
 func close() -> void:
 	if not visible:
 		return
-	GameSettings.apply_volume(GameSettings.volume) # drop any unapplied live preview
+	Audio.apply_settings() # drop any unapplied live preview
 	visible = false
 	closed.emit()
 
@@ -191,9 +223,16 @@ func _on_apply() -> void:
 	gs.window_size = _p_size
 	gs.fullscreen = _p_full
 	gs.volume = _p_vol
+	gs.music_volume = _p_music
+	gs.sfx_volume = _p_sfx
+	gs.muted = _p_mute
 	gs.graphics_low = _p_low
 	for k in _juice:
 		gs.set(k, _juice[k])
+	var nm := PlayerName.clean(_name_edit.text)
+	if nm != "":
+		gs.player_name = nm
+		Net.name_changed()
 	gs.apply()
 	var err: int = gs.save_settings()
 	if err != OK:
@@ -232,7 +271,52 @@ func _refresh_toggle() -> void:
 func _on_volume(v: float) -> void:
 	_p_vol = v / 100.0
 	_pct.text = "%d%%" % roundi(v)
-	GameSettings.apply_volume(_p_vol) # live preview; reverted on BACK
+	_preview()
+
+func _on_music_volume(v: float) -> void:
+	_p_music = v / 100.0
+	_music_pct.text = "%d%%" % roundi(v)
+	_preview()
+
+func _on_sfx_volume(v: float) -> void:
+	_p_sfx = v / 100.0
+	_sfx_pct.text = "%d%%" % roundi(v)
+	_preview()
+
+func _on_mute(on: bool) -> void:
+	_p_mute = on
+	_preview()
+
+## Live preview of the pending sound settings; BACK reverts (Audio.apply_settings re-reads the saved ones).
+func _preview() -> void:
+	var m := AudioServer.get_bus_index("Master")
+	AudioServer.set_bus_mute(m, _p_mute or _p_vol <= 0.001)
+	AudioServer.set_bus_volume_db(m, linear_to_db(maxf(_p_vol, 0.0001)))
+	Audio.set_bus_linear("Music", _p_music, Audio.MUSIC_TRIM_DB)
+	Audio.set_bus_linear("SFX", _p_sfx, Audio.SFX_TRIM_DB)
+	Audio.set_bus_linear("UI", _p_sfx, Audio.SFX_TRIM_DB + 1.0)
+
+## A 0..100 slider with its percent label: returns [slider, label, row].
+func _vol_slider(cb: Callable) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var sl := HSlider.new()
+	sl.min_value = 0
+	sl.max_value = 100
+	sl.step = 5
+	sl.custom_minimum_size = Vector2(260, 34)
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sl.focus_mode = Control.FOCUS_ALL
+	_style_slider(sl)
+	sl.value_changed.connect(cb)
+	row.add_child(sl)
+	var pct := Label.new()
+	pct.custom_minimum_size = Vector2(64, 0)
+	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pct.add_theme_font_size_override("font_size", 24)
+	pct.add_theme_color_override("font_color", INK)
+	row.add_child(pct)
+	return [sl, pct, row]
 
 # --- widgets -------------------------------------------------------------------------
 
@@ -240,7 +324,7 @@ func _row(label: String, ctrl: Control, divider := true) -> Control:
 	var wrap := VBoxContainer.new()
 	wrap.add_theme_constant_override("separation", 0)
 	var row := HBoxContainer.new()
-	row.custom_minimum_size = Vector2(0, 66 if TouchMode.enabled() else 58)
+	row.custom_minimum_size = Vector2(0, 58 if TouchMode.enabled() else 46)
 	var l := Label.new()
 	l.text = label
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL

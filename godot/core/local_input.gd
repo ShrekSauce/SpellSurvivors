@@ -5,19 +5,14 @@ extends Node
 
 @export var player_id: int = 0
 var camera: Camera3D
-var _dash_pressed := false
 
 static func ensure_actions() -> void:
 	_key("move_left", KEY_A); _key("move_left", KEY_LEFT)
 	_key("move_right", KEY_D); _key("move_right", KEY_RIGHT)
 	_key("move_up", KEY_W); _key("move_up", KEY_UP)
 	_key("move_down", KEY_S); _key("move_down", KEY_DOWN)
-	_key("dash", KEY_SPACE)
 	_axis("move_left", JOY_AXIS_LEFT_X, -1.0); _axis("move_right", JOY_AXIS_LEFT_X, 1.0)
 	_axis("move_up", JOY_AXIS_LEFT_Y, -1.0); _axis("move_down", JOY_AXIS_LEFT_Y, 1.0)
-	var b := InputEventJoypadButton.new()
-	b.button_index = JOY_BUTTON_A
-	_add("dash", b)
 
 static func _add(action: String, ev: InputEvent) -> void:
 	if not InputMap.has_action(action):
@@ -38,21 +33,13 @@ static func _axis(action: String, axis: JoyAxis, value: float) -> void:
 func _ready() -> void:
 	ensure_actions()
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("dash"):
-		_dash_pressed = true
-
 func _physics_process(_delta: float) -> void:
 	var raw := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if TouchMode.move != Vector2.ZERO:   # on-screen joystick (scenes/ui/touch_controls.gd); keyboard / pad win when it is idle
 		raw = TouchMode.move
-	if TouchMode.dash_queued:
-		_dash_pressed = true
-		TouchMode.dash_queued = false
 	var world := raw
 	if camera:
 		# Rotate by camera yaw so "up" is away from the camera on screen.
 		var yaw := camera.global_rotation.y
 		world = raw.rotated(-yaw)
-	Sim.submit_input(player_id, InputCommand.make(world, _dash_pressed))
-	_dash_pressed = false
+	Sim.submit_input(player_id, InputCommand.make(world))

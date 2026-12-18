@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_shatter_shot.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "shatter_shot"
+display_name = "Shatter Shot"
+kind = 0
+color = Color(0.6, 0.88, 1.0, 1)
+icon_shape = "shatter_shot"
+cooldown = 0.6
+damage = 106.0
+speed = 16.0
+count = 2
+radius = 0.4
+range = 10.0
+pierce = 1
+duration = 0.9
+count_every = 3
+pierce_every = 3
+radius_per_level = 0.04
+damage_per_level = 0.3
+status_time = 1.5
+status_power = 0.35
+fx_radius = 2.4
+ability = "shatter"
+blurb = "Bolts burst into a small frost nova on every hit, chilling the crowd around the foe."
+max_level = 5
+fusion_parents = PackedStringArray("bolt", "nova")
+icon = ExtResource("2")

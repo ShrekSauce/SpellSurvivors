@@ -38,6 +38,10 @@ var legacy := false
 var map: MapCollision   # set by Sim: spawns land inside the boundary and clear of blockers
 ## While true, scheduled swarm lines and elite ambushes wait (a team objective is running); they fire when it ends.
 var hold_events := false
+## Players in the run when it started (CoopScaling table index); set by Sim. 1 = solo, no scaling.
+var coop_n := 1
+## The map's own final boss (MapDef.boss), spawned where the table schedules its boss; null = the table's boss.
+var boss_override: EnemyDef
 
 var _cfg: WaveConfig
 var _table: WaveTable
@@ -68,6 +72,7 @@ func tick(dt: float, players: Dictionary) -> void:
 		return
 	elapsed += dt
 	if not legacy:
+		_enemies.contact_damage_mult = 1.0 + _cfg.damage_growth_per_min * elapsed / 60.0
 		_enemies.speed_mult = _cfg.speed_mult(elapsed) * (1.0 + curse * 0.5)
 	_enqueue_rows()
 	_fire_pending(players)
@@ -76,6 +81,8 @@ func tick(dt: float, players: Dictionary) -> void:
 	_tick_encircle_warning(dt, players)
 	var row := _table.row_at(elapsed)
 	var interval := maxf(row.interval, 0.05)
+	if coop_n > 1:
+		interval /= _count_ratio()
 	_spawn_timer += dt
 	var guard := 0
 	while _spawn_timer >= interval and guard < 4:
@@ -87,7 +94,7 @@ func tick(dt: float, players: Dictionary) -> void:
 ## One spawn tick of the table rule.
 func _interval_tick(row: WaveRow, players: Dictionary) -> void:
 	var room := _cfg.max_alive - _enemies.count
-	var quota := roundi(_table.minimum_at(elapsed) * (1.0 + curse))
+	var quota := roundi(_table.minimum_at(elapsed) * (1.0 + curse) * _count_ratio())
 	var n_alive := _enemies.count
 	if room > 0:
 		if n_alive < quota:
@@ -189,7 +196,7 @@ func _fire_pending(players: Dictionary) -> void:
 			WaveRow.Event.ELITE_AMBUSH:
 				done = _spawn_ambush(row, players)
 			EV_BOSS:
-				done = _spawn_in_ring(_ids[row.boss], 2, players)
+				done = _spawn_boss(_ids[boss_override if boss_override != null else row.boss], players)
 		if done:
 			event_fired.emit(ev["kind"])
 			_pending.remove_at(i)
@@ -356,7 +363,8 @@ func _spawn_ambush(row: WaveRow, players: Dictionary) -> bool:
 	if p == Vector2.INF:
 		return false
 	var n := row.event_count if row.event_count > 0 else _cfg.ambush_default_count
-	var hp_mult := _hp_mult()
+	n = roundi(n * CoopScaling.spawn(coop_n))
+	var hp_mult := _hp_mult(1)
 	for k in n:
 		var tid := _pick_elite_type(row)
 		if tid < 0 or _enemies.count >= _cfg.max_alive:
@@ -434,8 +442,24 @@ func spawn_burst(n: int, center: Vector2, r_min: float, r_max: float) -> void:
 				_enemies.spawn(tid, p, 0, _hp_mult(), _roll_flank(tid))
 				break
 
-func _hp_mult() -> float:
-	return (1.0 + _cfg.hp_growth_per_min * elapsed / 60.0) * (1.0 + curse)
+## kind: 0 normal, 1 elite, 2 boss (picks the co-op HP row). Solo (coop_n 1) multiplies by exactly 1.0.
+func _hp_mult(kind := 0) -> float:
+	var base := (1.0 + _cfg.hp_growth_per_min * elapsed / 60.0) * (1.0 + curse)
+	if coop_n <= 1:
+		return base
+	match kind:
+		2:
+			return base * CoopScaling.boss_hp(coop_n)
+		1:
+			return base * CoopScaling.elite_hp(coop_n)
+	# Ordinary enemies: when the quota is capped, the count we could not add comes back as HP.
+	return base * CoopScaling.hp(coop_n) * CoopScaling.spawn(coop_n) / _count_ratio()
+
+## Quota / spawn-rate factor for the current minute (1.0 solo; less than the table value near the enemy cap).
+func _count_ratio() -> float:
+	if coop_n <= 1:
+		return 1.0
+	return CoopScaling.count_ratio(coop_n, roundi(_table.minimum_at(elapsed) * (1.0 + curse)))
 
 ## A valid point on the spawn ring around `target` (ahead of a moving player some of the time), or
 ## Vector2.INF. Points outside the map boundary or inside a blocker are re-rolled, never clamped.
@@ -459,13 +483,25 @@ func _ring_point(target: PlayerState) -> Vector2:
 			return p
 	return Vector2.INF
 
+## Boss: on the map's fixed arena (MapDef.boss_arena, big maps) - it then walks toward the players like any enemy - else on
+## the usual ring around a player.
+func _spawn_boss(type_id: int, players: Dictionary) -> bool:
+	if map == null or map.def.boss_arena.z <= 0.0:
+		return _spawn_in_ring(type_id, 2, players)
+	var target := _random_alive(players)
+	if target == null:
+		return false
+	var a := map.def.boss_arena
+	_spawn_group(type_id, 2, Vector2(a.x, a.y), target.pos, 1, _hp_mult(2) * _cfg.boss_hp_mult)
+	return true
+
 ## Spawns a group of `group` enemies at a ring point around a random living player.
 ## kind: 0 normal, 1 elite, 2 boss.
 func _spawn_in_ring(type_id: int, kind: int, players: Dictionary, group := 1) -> bool:
 	var target := _random_alive(players)
 	if target == null:
 		return false
-	var hp_mult := _hp_mult() * (_cfg.boss_hp_mult if kind == 2 else 1.0)
+	var hp_mult := _hp_mult(kind) * (_cfg.boss_hp_mult if kind == 2 else 1.0)
 	var p := _ring_point(target)
 	if p == Vector2.INF:
 		return false
@@ -486,18 +522,22 @@ func _spawn_group(type_id: int, kind: int, p: Vector2, toward: Vector2, n: int, 
 		var si := _enemies.spawn(type_id, q, kind, hp_mult, _roll_flank(type_id), heading)
 		_decorate(si, kind)
 
-## Run start: a few groups already walking in (the last one close, for the landing slam).
+## Run start: the crowd already on screen before the wizard drops in (see WaveConfig.opening_groups).
 func opening(center: Vector2) -> void:
 	var a0 := _rng.randf() * TAU
 	var spec := _cfg.opening_groups
 	for g in spec.size() / 2:
 		var n := int(spec[g * 2])
 		var dist := spec[g * 2 + 1]
-		var a := a0 + g * (TAU / 3.0) + _rng.randf_range(-0.4, 0.4)
+		var a := a0 + g * (TAU * 0.382) + _rng.randf_range(-0.4, 0.4)
 		for attempt in 10:
 			var p := center + Vector2.from_angle(a + attempt * 0.5) * dist
 			if map == null or map.spawn_ok(p, SPAWN_CLEARANCE):
-				_spawn_group(_pick_type(_table.rows[0]), 0, p, center, n, 1.0)
+				var row0 := _table.rows[0]
+				var tid := _pick_type(row0)
+				if dist >= _cfg.opening_fast_from and row0.types.size() > 1:
+					tid = _ids[row0.types[1]]   # imps: fast closers reach the wizard within seconds of the landing
+				_spawn_group(tid, 0, p, center, n, 1.0)
 				break
 
 # ---- final pressure ---------------------------------------------------------------------------------------------

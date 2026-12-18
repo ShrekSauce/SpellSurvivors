@@ -83,7 +83,7 @@ extends Resource
 
 @export_group("Gems")
 @export var max_gems := 800
-@export var gem_fly_speed := 11.0
+@export var gem_fly_speed := 11.55
 
 ## Rarity tier index for `u` in [0, 1) at `minutes` of run time. `luck` is the player's Luck stat: it adds
 ## luck_minutes_per_point "minutes" per point, so the Luck tome shifts the roll on top of the time-based drift.

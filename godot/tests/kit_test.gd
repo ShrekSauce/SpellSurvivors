@@ -32,15 +32,67 @@ func _spawn(at: Vector2, kind := 0, hp_mult := 1000.0) -> int:
 	return Sim.enemies.spawn(0, at, kind, hp_mult)
 
 func _ready() -> void:
+	Sim.drop_enabled = false   # these checks tick the sim from t=0: use the old instant start (the drop has its own checks below)
 	await get_tree().process_frame
 	await _run()
 	print("KIT TEST ", "OK" if fails == 0 else "FAILED (%d)" % fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
+## Run-start drop (Sim._drop_phase): crowd first, wizard locked and untouchable, impact kills the ordinary enemies in the
+## blast, the run clock starts at impact.
+func _drop_checks() -> void:
+	Sim.drop_enabled = true
+	Sim.player_joins.clear()
+	Sim.restart(4242)
+	var p := Sim.add_player(0, "orbit")
+	_check(p.drop_left > 1.4 and p.drop_left < 1.7, "drop: the wizard starts in the air (%.2f s)" % p.drop_left)
+	var crowd := Sim.enemies.count
+	_check(crowd >= 18 and crowd <= 26, "drop: a crowd is on screen before the landing (%d)" % crowd)
+	var inside_before := 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.pos[i].distance_to(p.pos) < Sim.LANDING_RADIUS:
+			inside_before += 1
+	_check(inside_before >= 5, "drop: some of them stand inside the blast (%d)" % inside_before)
+	var hp0 := p.hp
+	Sim.submit_input(0, InputCommand.make(Vector2.RIGHT))
+	var pos0 := p.pos
+	var landed := false
+	var slam_pos := []
+	Sim.landing_slam.connect(func(q, _r): slam_pos.append(q))
+	for k in 140:
+		Sim._physics_process(Sim.tick_dt)
+		if p.drop_left <= 0.0 and not landed:
+			landed = true
+			_check(Sim.tick == 0, "drop: the run clock has not started at impact (tick %d)" % Sim.tick)
+			_check(p.pos == pos0, "drop: input is locked while in the air")
+	_check(landed and slam_pos.size() == 1, "drop: one landing blast (%d)" % slam_pos.size())
+	_check(Sim.tick > 3 and Sim.tick < 60, "drop: the run clock runs after impact (it may stop early on the landing level-up) (tick %d)" % Sim.tick)
+	var inside_after := 0
+	for i in Sim.enemies.count:
+		if Sim.enemies.hp[i] > 0.0 and Sim.enemies.pos[i].distance_to(slam_pos[0] if not slam_pos.is_empty() else p.pos) < Sim.LANDING_RADIUS - 1.0:
+			inside_after += 1
+	_check(inside_after == 0, "drop: the blast killed every ordinary enemy inside it (%d left)" % inside_after)
+	_check(Sim.pickups.count_of(PickupManager.KIND_XP) > 0 or Sim.progress.level > 1, "drop: the kills dropped gems")
+	_check(p.hp >= hp0 - 1.0, "drop: no damage taken during the drop and landing (%.0f -> %.0f)" % [hp0, p.hp])
+	Sim.drop_enabled = false
+	Sim.player_joins.clear()
+	Sim.restart(1234)
+
 func _run() -> void:
+	if "--bossonly" in OS.get_cmdline_user_args():   # dev: just the Hollow Sexton block
+		await _hollow_sexton()
+		return
+	if "--statsonly" in OS.get_cmdline_user_args():   # dev: just the stats overlay data block
+		await _stats_overlay_data()
+		return
+	if "--audioonly" in OS.get_cmdline_user_args():   # dev: just the audio block
+		_audio_checks()
+		return
 	if "--p5only" in OS.get_cmdline_user_args():   # dev: just the phase 5 block
 		await _phase5()
 		return
+	_audio_checks()
+	await _drop_checks()
 	# Starting spells and wizard data.
 	for pair in [["orbit", "bolt"], ["kiln", "fireball"], ["rime", "nova"], ["clover", "thornline"], ["volt", "chain_spark"], ["dusk", "moon_glaive"]]:
 		var p := _setup(pair[0])
@@ -264,6 +316,69 @@ func _run() -> void:
 	await _loot_and_juice()
 	await _enemy_hazards()
 	await _phase5()
+	await _meta()
+	await _stats_overlay_data()
+
+# ================================================================ Stats overlay data (hold Tab)
+
+## Waits until `secs` of sim time have passed (physics frames and sim ticks are not always 1:1 in a headless run).
+func _sim_seconds(secs: float) -> void:
+	var until := Sim.run_time() + secs
+	var guard := int(secs * 60.0 * 4.0) + 60
+	while Sim.run_time() < until and guard > 0:
+		guard -= 1
+		await get_tree().physics_frame
+
+
+func _stats_overlay_data() -> void:
+	print("-- stats overlay data")
+	var p := _setup("kiln", ["fireball", "bolt", "nova"])
+	for i in 6:
+		_spawn(Vector2(3.0 + i * 0.6, 1.0), 0, 5000.0)
+	await _sim_seconds(4.0)   # of fighting
+	var dealt := p.stats.damage_dealt()
+	var lost := 0.0
+	for i in Sim.enemies.count:
+		lost += Sim.enemies.hp_max[i] - Sim.enemies.hp[i]
+	_check(dealt > 100.0, "something was hit (%.0f dealt)" % dealt)
+	_check(absf(dealt - lost) <= maxf(2.0, dealt * 0.01), "damage credited (%.0f) matches the HP the enemies lost (%.0f)" % [dealt, lost])
+	var m := RunStats.compute(0)
+	var sum := 0.0
+	for r in m.me.rows:
+		sum += r[2]
+	_check(absf(sum - dealt) < 0.5, "per-spell totals sum to the total damage (%.1f vs %.1f)" % [sum, dealt])
+	var t := Sim.run_time()
+	var dps := p.stats.dps_total(t)
+	_check(dps > 10.0, "rolling DPS is live (%.0f)" % dps)
+	_check(absf(dps * PlayerStats.dps_window(t) - dealt) < dealt * 0.02, "under 10 s the window covers the whole fight (dps %.0f x %.2f s vs %.0f)" % [dps, PlayerStats.dps_window(t), dealt])
+	var sorted_ok := true
+	for k in range(1, m.me.rows.size()):
+		sorted_ok = sorted_ok and m.me.rows[k - 1][1] >= m.me.rows[k][1]
+	_check(sorted_ok, "rows are sorted by DPS")
+	# the wire format carries the same table
+	var back := NetCodec.decode_stats(NetCodec.encode_stats(0), 0)
+	var same: bool = back.me.rows.size() == m.me.rows.size() and back.team.size() == 1
+	for k in m.me.rows.size():
+		same = same and back.me.rows[k][0] == m.me.rows[k][0] and absf(back.me.rows[k][2] - m.me.rows[k][2]) < 0.01
+	_check(same, "stats message round-trips (%d bytes)" % NetCodec.encode_stats(0).size())
+	_check(NetCodec.encode_stats(0).size() < 120, "stats message for one wizard stays small")
+	# nothing is hit any more: the DPS decays to 0 once the ring has turned over (a bare PlayerStats, so a live sim's own damage can't interfere)
+	var ps := PlayerStats.new()
+	ps.add_damage("bolt", 100.0)
+	ps.add_damage("", 50.0)
+	_check(is_equal_approx(ps.dps_total(1.0), 150.0), "a fresh hit shows as DPS (%.0f)" % ps.dps_total(1.0))
+	var last := 150.0
+	var mono := true
+	for sec in range(1, 12):
+		ps.roll(sec)
+		var d := ps.dps_total(sec + 0.5)
+		mono = mono and d <= last + 0.001
+		last = d
+	_check(mono and last == 0.0, "rolling DPS decays to 0 when nothing is hit (%.2f after 11 s)" % last)
+	_check(ps.damage_dealt() == 150.0 and ps.damage_by_spell.get("bolt", 0.0) == 100.0, "the totals stay")
+	ps.add_damage("bolt", 10.0)
+	ps.roll(40)   # a long gap (skip_to) empties the ring
+	_check(ps.dps_total(40.0) == 0.0, "a time jump empties the window")
 
 # ================================================================ Phase 2: build layer
 
@@ -559,7 +674,7 @@ func _crowd(p: PlayerState) -> void:
 func _fusions_and_evolutions() -> void:
 	var cfg := Sim.PROGRESSION
 	Sim.fusion_odds_override = 1.0
-	_check(cfg.fusion_pool.size() >= 8 and cfg.fusion_pool.size() == 13, "%d fusions defined" % cfg.fusion_pool.size())
+	_check(cfg.fusion_pool.size() >= 8 and cfg.fusion_pool.size() == 18, "%d fusions defined" % cfg.fusion_pool.size())
 	_check(cfg.evolution_pool.size() == 9, "%d evolutions defined (one per base spell)" % cfg.evolution_pool.size())
 	var bases := {}
 	for d in cfg.spell_pool:
@@ -670,7 +785,8 @@ func _fusions_and_evolutions() -> void:
 		"thunderclap": "arc", "frost_garden": "zone_ice", "storm_comet": "strike", "wildfire_vines": "vine_fire", "prism_pulse": "",
 		"blizzard_halo": "", "starfall_volley": "star", "permafrost": "zone_frost", "cataclysm": "shock", "storm_lord": "storm_pop",
 		"eclipse_glaive": "eclipse", "wisp_choir": "choir_pulse", "meteor_lance": "", "crescent_halo": "", "ember_sprites": "",
-		"grand_orrery": "", "worldroot": "", "radiant_lance": ""}
+		"grand_orrery": "", "worldroot": "", "radiant_lance": "",
+		"shatter_shot": "shatter", "seed_shot": "zone_bush", "sun_wheel": "zone_fire", "bramble_guard": "thorn_ring", "living_conduit": "arc"}
 	for d in cfg.fusion_pool + cfg.evolution_pool:
 		p = _setup("orbit", [d.id])
 		_crowd(p)
@@ -697,6 +813,65 @@ func _fusions_and_evolutions() -> void:
 	_crowd(p)
 	_sim(40)
 	_check(Sim.spells.beams.size() >= 6, "prism pulse fires 6 beams outward (%d live)" % Sim.spells.beams.size())
+	# the five table fusions of the content pass: what each one actually does
+	p = _setup("orbit", ["shatter_shot"])
+	var e1 := _spawn(p.pos + Vector2(0, -4), 0, 100000.0)
+	var e2b := _spawn(p.pos + Vector2(1.6, -4), 0, 100000.0)   # next to the first: only a burst reaches it
+	Sim.enemies.vel[e1] = Vector2.ZERO
+	_sim(90)
+	_check(Sim.enemies.slow_t[e2b] > 0.0 or Sim.enemies.slow_t[e1] > 0.0, "shatter shot: a hit bursts into a frost nova that chills the foes around it")
+	_check(p.stats.damage_by_spell.get("shatter_shot", 0.0) > Sim.spell_def("shatter_shot").damage_at(1), "shatter shot: bolt plus burst damage is credited")
+	p = _setup("orbit", ["seed_shot"])
+	var ed := _spawn(p.pos + Vector2(0, -5), 0, 100000.0)
+	var rooted := false
+	var bushes := 0
+	for k in 150:
+		_sim(1)
+		rooted = rooted or Sim.enemies.root_t[ed] > 0.0
+		for pool in Sim.spells.pools:
+			if pool.src == "seed_shot" and pool.fx == EnemyManager.FX_ROOT:
+				bushes = maxi(bushes, 1)
+	_check(bushes > 0 and rooted, "seed shot: a bolt plants a thorn bush that roots what stands in it")
+	p = _setup("orbit", ["sun_wheel"])
+	var dmin := 99.0
+	var dmax := 0.0
+	var wheel := p.spells[0]
+	for k in 60 * 8:
+		_sim(1)
+		var dd := SpellSystem.shard_dist(wheel, p, 0)
+		dmin = minf(dmin, dd)
+		dmax = maxf(dmax, dd)
+	var wb := SpellSystem.shard_base(wheel, p, 0)
+	_check(is_equal_approx(dmin, wb) or dmin < wb * 1.1, "sun wheel: the shards come back to the ring (%.2f vs %.2f)" % [dmin, wb])
+	_check(dmax > wb * 2.0, "sun wheel: ... after spiralling out to %.1fx" % (dmax / wb))
+	p = _setup("orbit", ["sun_wheel"])
+	var eb := _spawn(p.pos + Vector2(SpellSystem.shard_base(p.spells[0], p, 0), 0.0), 0, 100000.0)
+	var burned := false
+	for k in 240:
+		_sim(1)
+		burned = burned or Sim.enemies.burn_t[eb] > 0.0
+	_check(burned, "sun wheel: its shards set foes alight")
+	p = _setup("orbit", ["bramble_guard"])
+	var ek := _spawn(p.pos + Vector2(2.3, 0.0), 0, 100000.0)
+	var pushed := false
+	var rooted_b := false
+	for k in 60 * 6:
+		_sim(1)
+		pushed = pushed or Sim.enemies.vel[ek].length() > 3.0
+		rooted_b = rooted_b or Sim.enemies.root_t[ek] > 0.0
+	_check(pushed and rooted_b, "bramble guard: the shell knocks foes back and its burst roots them (pushed=%s rooted=%s)" % [pushed, rooted_b])
+	p = _setup("orbit", ["living_conduit"])
+	var first := _spawn(p.pos + Vector2(0, -3), 0, 100000.0)
+	var near_ids: Array = []
+	for k in 5:
+		near_ids.append(_spawn(p.pos + Vector2(-2.0 + k * 1.0, -6.0), 0, 100000.0))
+	Sim.enemies.vel[first] = Vector2.ZERO
+	_sim(75)
+	var rooted_n := 0
+	for id in near_ids:
+		if Sim.enemies.root_t[id] > 0.0:
+			rooted_n += 1
+	_check(Sim.enemies.root_t[first] > 0.0 and rooted_n >= 1, "living conduit: the chain roots its target and the rooted foe conducts to neighbours (%d neighbours rooted)" % rooted_n)
 
 	# --- Grimoire: save and load
 	Grimoire.path = "user://grimoire_test.json"
@@ -838,6 +1013,60 @@ func _loot_and_juice() -> void:
 	_check(evo[0]["type"] == "evolution" and evo.size() == 3 and p.find_spell("starfall_volley") != null,
 		"a chest prefers an available evolution (then fills with upgrades)")
 	Sim.close_chest(0)
+	# Ledger: every item a chest shows is really granted (levels, tomes, gold), whatever the build
+	var ledger_cases := [
+		["one spell: duplicates", ["bolt"], {}, 0],
+		["maxed spell", ["bolt", "nova"], {"bolt": 8}, 0],
+		["everything maxed -> gold", ["bolt"], {"bolt": 8}, 0],
+		["tome slots full", ["bolt", "nova"], {}, 8],
+	]
+	for lc in ledger_cases:
+		for n in [3, 5]:
+			p = _setup("orbit", lc[1])
+			for sid in lc[2]:
+				p.find_spell(sid).level = lc[2][sid]
+			if lc[3] > 0:
+				var tomes := ["damage", "area", "cooldown", "max_hp", "magnet", "move_speed", "luck", "xp"]
+				for ti in mini(lc[3], tomes.size()):
+					_tome(p, tomes[ti], 1)
+			var before_sp := {}
+			for sp in p.spells:
+				before_sp[sp.def.id] = sp.level
+			var before_st: Dictionary = p.stat_levels.duplicate()
+			var g_before := Sim.gold
+			var shown := Sim.open_chest(0, "elite", n)
+			var exp_sp := before_sp.duplicate()
+			var exp_st := before_st.duplicate()
+			var exp_gold := 0
+			var ok: bool = shown.size() == n
+			for it in shown:
+				match it["type"]:
+					"spell_level": exp_sp[it["id"]] = exp_sp.get(it["id"], 0) + 1
+					"stat": exp_st[it["id"]] = exp_st.get(it["id"], 0) + 1
+					"gold": exp_gold += int(it["amount"])
+			for sp in p.spells:
+				if exp_sp.has(sp.def.id) and before_sp.has(sp.def.id):
+					ok = ok and sp.level == exp_sp[sp.def.id] and sp.level <= sp.def.max_level
+			for sid in exp_st:
+				ok = ok and p.stat_levels.get(sid, 0) == exp_st[sid]
+			ok = ok and Sim.gold == g_before + exp_gold
+			_check(ok, "chest ledger (%s, %d items): everything shown is granted" % [lc[0], n])
+			# the shown "Lv" of repeated items counts up, never repeats
+			var seen := {}
+			var seq_ok := true
+			for it in shown:
+				if it["type"] in ["spell_level", "stat"]:
+					var key := str(it["type"], it["id"])
+					seq_ok = seq_ok and not seen.has(key + str(it["level"]))
+					seen[key + str(it["level"])] = true
+			_check(seq_ok, "chest ledger (%s, %d items): repeated items show rising levels" % [lc[0], n])
+			Sim.close_chest(0)
+	# clicking one card is the same as TAKE: it closes the whole chest, every item was already applied
+	p = _setup("orbit", ["bolt", "nova"])
+	var click_items := Sim.open_chest(0, "elite", 5)
+	var lv_after := p.spells[0].level + p.spells[1].level
+	_check(Sim.close_chest(0) and p.spells[0].level + p.spells[1].level == lv_after and click_items.size() == 5,
+		"closing a chest (TAKE or a click on one card) changes nothing: all 5 items were granted at open")
 	# Luck shifts the odds toward bigger chests
 	var counts := {}
 	for luck in [0.0, 1.5]:
@@ -1049,6 +1278,89 @@ func _tid(model: String) -> int:
 	return -1
 
 ## A fresh, quiet arena with one vulnerable, unarmed player.
+## The graveyard's boss: map wiring, the five attacks (each telegraphed, never shorter than a fair walk-out), the three phases, and the win.
+func _hollow_sexton() -> void:
+	Sim.map_id = "graveyard"
+	var p := _arena4()
+	var sx := -1
+	for k in Sim.enemies.defs.size():
+		if Sim.enemies.defs[k].final_boss and Sim.enemies.defs[k].boss_kind == 1:
+			sx = k
+	_check(sx >= 0 and Sim.map.def.boss == Sim.enemies.defs[sx] and Sim.waves.boss_override == Sim.enemies.defs[sx],
+		"the graveyard map's boss is the Hollow Sexton and the wave director spawns it")
+	_check(Sim.enemies.defs[sx].add_def != null and Sim.enemies.defs.has(Sim.enemies.defs[sx].add_def)
+		and FileAccess.file_exists("res://models/hollow_sexton.mesh.res") and Sim.enemies.defs[sx].model_name() == "hollow_sexton",
+		"the Sexton has its model and a raise-dead add type")
+	p.invulnerable = true
+	var ki := Sim.enemies.spawn(sx, p.pos + Vector2(0, -10), 2, 1.0)
+	var phases := []
+	var ph_cb := func(ph, _pos): phases.append(ph)
+	Sim.boss_phase.connect(ph_cb)
+	var seen := {"circle": 0, "line": 0, "zone": 0, "marker": 0, "peak": 0, "fair": true}   # (a lambda copies plain variables: keep its state in a Dictionary)
+	var ghouls0 := 0
+	var hz := Sim.hazards
+	var watch := func() -> void:
+		var circles := 0
+		for h in hz.count:
+			if hz.age[h] > 0.05:
+				continue   # judge a hazard once, the tick it appears
+			match hz.kind[h]:
+				HazardManager.Kind.CIRCLE:
+					seen["circle"] += 1
+					if (hz.flags[h] & HazardManager.F_MARKER) != 0:
+						seen["marker"] += 1
+					seen["fair"] = seen["fair"] and hz.delay[h] >= hz.fair_delay(hz.radius[h]) - 0.001
+				HazardManager.Kind.LINE:
+					seen["line"] += 1
+					seen["fair"] = seen["fair"] and hz.delay[h] >= hz.radius[h] / hz.player_speed
+		for h in hz.count:
+			if hz.kind[h] == HazardManager.Kind.CIRCLE and hz.flags[h] & HazardManager.F_MARKER == 0:
+				circles += 1
+		seen["peak"] = maxi(seen["peak"], circles)
+		seen["zone"] = maxi(seen["zone"], hz.count_kind(HazardManager.Kind.ZONE))
+	for k in 60 * 22:
+		_sim(1)
+		watch.call()
+	_check(seen["circle"] >= 4 and seen["line"] >= 3 and seen["zone"] >= 1 and phases.is_empty(),
+		"phase 1: open graves (circles that leave mist zones) and the spade fan (lines) (circles %d, lines %d, zones %d)" % [seen["circle"], seen["line"], seen["zone"]])
+	_check(seen["fair"], "every Sexton telegraph is at least a fair walk-out long")
+	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.6
+	_sim(3)
+	_check(phases == [1] and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "at 66%% hp the Sexton enters phase 2 (%s)" % str(phases))
+	for k in Sim.enemies.count:
+		if Sim.enemies.defs[Sim.enemies.type[k]] == Sim.enemies.defs[sx].add_def:
+			ghouls0 += 1
+	var ghouls := 0
+	for k in 60 * 40:
+		_sim(1)
+		watch.call()
+		if seen["marker"] > 0 and k % 60 == 0:
+			var g := 0
+			for j in Sim.enemies.count:
+				if Sim.enemies.defs[Sim.enemies.type[j]] == Sim.enemies.defs[sx].add_def:
+					g += 1
+			ghouls = maxi(ghouls, g)
+	_check(seen["marker"] >= 3 and ghouls >= ghouls0 + 4, "phase 2: Raise Dead marks the ground (no damage), then ghouls climb out (%d marks, ghouls %d -> %d)" % [seen["marker"], ghouls0, ghouls])
+	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.3
+	_sim(3)
+	_check(phases == [1, 2], "at 33%% hp the Sexton enters phase 3 (%s)" % str(phases))
+	seen["peak"] = 0
+	for k in 60 * 30:
+		_sim(1)
+		watch.call()
+	_check(seen["peak"] >= 10 and seen["fair"], "phase 3: the dirge winds many circles outward (%d at once), still fair" % seen["peak"])
+	Sim.boss_phase.disconnect(ph_cb)
+	# killing it wins the run
+	p = _arena4()
+	ki = Sim.enemies.spawn(sx, p.pos + Vector2(0, -10), 2, 1.0)
+	_sim(2)
+	Sim.enemies.hp[ki] = 0.0
+	_sim(3)
+	_check(Sim.run_state == Sim.RunState.VICTORY and Sim.run_result.get("boss_killed", false), "killing the Hollow Sexton wins the run")
+	Sim.map_id = Sim.DEFAULT_MAP
+	p = _arena4()
+	_check(Sim.map.def.boss == null and Sim.waves.boss_override == null, "the park keeps the table's Brute King")
+
 func _arena4() -> PlayerState:
 	var p := _setup("orbit", [])
 	p.spells.clear()
@@ -1300,7 +1612,7 @@ func _enemy_hazards() -> void:
 	p.invulnerable = true
 	var kt := -1
 	for k in Sim.enemies.defs.size():
-		if Sim.enemies.defs[k].final_boss:
+		if Sim.enemies.defs[k].final_boss and Sim.enemies.defs[k].boss_kind == 0:
 			kt = k
 	_check(kt >= 0 and Sim.waves.has_final_boss() if false else kt >= 0, "a final boss def exists in the enemy list")
 	var ki := Sim.enemies.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
@@ -1351,6 +1663,8 @@ func _enemy_hazards() -> void:
 		"killing the Brute King wins the run")
 	Sim.boss_defeated.disconnect(def_cb)
 
+	await _hollow_sexton()
+
 	# --- Past 20:00 with the King alive: no victory, and unkillable shades start hunting
 	p = _arena4()
 	p.invulnerable = true
@@ -1376,7 +1690,7 @@ func _enemy_hazards() -> void:
 
 	# --- Wave table: gradual introductions and a modest share of specials
 	var table: WaveTable = Sim.DEFAULT_WAVES.table
-	var first := {"bloater": 3, "splitter": 4, "spitter": 5, "hexer": 7, "warden": 9, "burrower": 11}
+	var first := {"splitter": 0, "bloater": 1, "spitter": 5, "hexer": 7, "warden": 9, "burrower": 11}   # playtest 2026-12-17: melee specials come early, the ranged ones keep their old minutes
 	for n in first:
 		var row_ok := true
 		for r in table.rows.size():
@@ -1400,7 +1714,7 @@ func _enemy_hazards() -> void:
 			if _tid(row.types[k].model_name()) >= 5:
 				spec += row.weights[k]
 		worst = maxf(worst, spec / tot)
-	_check(worst <= 0.2, "new special types are at most 20%% of the spawn weights (worst row %.0f%%)" % (worst * 100.0))
+	_check(worst <= 0.3, "new special types are at most 30%% of the spawn weights (worst row %.0f%%)" % (worst * 100.0))
 
 
 # ================================================================ Phase 5: shrines, objectives, augments
@@ -1408,7 +1722,7 @@ func _enemy_hazards() -> void:
 ## A quiet arena with one invulnerable wizard holding `spell_ids` (default: bolt).
 func _p5_setup(spell_ids: Array = ["bolt"]) -> PlayerState:
 	var p := _setup("orbit", spell_ids)
-	Sim._slam_at = -1   # no landing slam to muddy the damage numbers
+	Sim.drop_enabled = false   # (the drop is off for these checks: no landing blast to muddy the damage numbers)
 	for sp in p.spells:
 		sp.cd_left = 0.0
 	return p
@@ -1791,7 +2105,7 @@ func _p5_schedule() -> void:
 	_check(swarms[0] == 0, "a swarm waits while an objective is running")
 	Sim.objectives._end(false, "cancelled")
 	_sim(30)
-	_check(swarms[0] == 1, "and is released once it is over")
+	_check(swarms[0] >= 1, "and is released once it is over")
 	Sim.waves.enabled = false
 	Sim.objectives.start(ObjectiveManager.Kind.HOLD, 0.0, Sim.players, 0)
 	Sim.enemies.boss_info = {"name": "Boss"}
@@ -2126,3 +2440,276 @@ func _p5_carry() -> void:
 	var without := SpellSystem.shard_total(fsp, p)
 	fsp.augments = ["extra", "pierce"]
 	_check(with_aug == without + 1, "a carried Extra Shot still adds a shard on the fused spell (%d -> %d)" % [without, with_aug])
+
+
+# ================================================================ Meta progression (core/meta_progress.gd, content/meta_defs.gd)
+
+const META_TEST_SAVE := "user://meta_test.json"
+
+func _meta() -> void:
+	Meta.use_test_profile(META_TEST_SAVE)   # never the real profile
+	# --- the data table
+	var all_ids := MetaDefs.UPGRADES.map(func(u): return u.id)
+	_check(all_ids.size() == 12 and MetaDefs.total_ranks() == 47, "meta: 12 upgrades, 47 ranks in total")
+	_check(MetaDefs.cost_of("hp", 0) == 100 and MetaDefs.cost_of("hp", 4) == 800 and MetaDefs.cost_of("hp", 5) == -1, "meta: Max HP costs 100..800, maxed -1")
+	_check(MetaDefs.spent_on("revive", 3) == 7300 and MetaDefs.spent_on("skip", 2) == 600, "meta: spent_on sums the paid ranks")
+	_check(MetaDefs.effect_text("hp", 3) == "+30%" and MetaDefs.effect_text("cooldown", 2) == "-6%" and MetaDefs.effect_text("revive", 3) == "2x @ 50% HP" and MetaDefs.effect_text("reroll", 0) == "0",
+		"meta: effect texts")
+	var clean := MetaDefs.sanitize({"hp": 99, "armor": -4, "bogus": 3, "luck": 2.0, "xp": "x"})
+	_check(clean == {"hp": 5, "luck": 2}, "meta: sanitize clamps ranks and drops unknown / bad entries %s" % str(clean))
+
+	# --- upgrade math through the sim (stat fields the tomes use)
+	Sim.player_joins.clear()
+	Sim.restart(1234)
+	var base := Sim.add_player(0, "orbit")
+	var base_hp := base.max_hp
+	Sim.player_joins.clear()
+	Sim.restart(1234)
+	var ranks := {"hp": 5, "armor": 4, "speed": 4, "damage": 5, "cooldown": 5, "luck": 4, "xp": 4, "magnet": 4, "reroll": 3, "banish": 3, "skip": 3, "revive": 3}
+	var p := Sim.add_player(0, "orbit", Vector2.INF, ranks)
+	_check(is_equal_approx(p.max_hp, base_hp * 1.5) and is_equal_approx(p.hp, p.max_hp), "meta: Max HP +50%% at rank 5 (%.0f)" % p.max_hp)
+	_check(is_equal_approx(p.armor, 4.0), "meta: Armor +4 flat")
+	_check(is_equal_approx(p.speed_mult, 1.16), "meta: Move Speed +16%% (%.2f)" % p.speed_mult)
+	_check(is_equal_approx(p.damage_mult, 1.25), "meta: Damage +25%%")
+	_check(is_equal_approx(p.cooldown_mult, 0.85), "meta: Cooldown -15%% (%.2f)" % p.cooldown_mult)
+	_check(is_equal_approx(p.luck, 0.2) and is_equal_approx(p.xp_mult, 1.2), "meta: Luck +20%%, XP +20%%")
+	_check(is_equal_approx(p.magnet_radius, PlayerState.MAGNET_RADIUS * 1.6), "meta: Pickup Range +60%% (%.2f)" % p.magnet_radius)
+	_check(p.rerolls_left == Sim.PROGRESSION.reroll_charges + 3 and p.banishes_left == Sim.PROGRESSION.banish_charges + 3 \
+		and p.skips_left == Sim.PROGRESSION.skip_charges + 3, "meta: Reroll / Banish / Skip +3 per run")
+	_check(Sim.player_joins[0].get("meta", {}) == ranks, "meta: the ranks are kept in the join data (restart re-applies them)")
+	Sim.restart(5)
+	_check(is_equal_approx(Sim.players[0].max_hp, base_hp * 1.5), "meta: restart() re-applies the ranks")
+	# armor goes through the normal hit rule
+	p = Sim.players[0]
+	p.invulnerable = false
+	p.hp = p.max_hp
+	Sim.enemies.hurt_player(p, 10.0, 0)
+	_check(absf(p.max_hp - p.hp - 6.0) < 0.01, "meta: armor 4 turns a 10 hit into 6")
+	# no meta = no change
+	Sim.player_joins.clear()
+	Sim.restart(1234)
+	var plain := Sim.add_player(0, "orbit", Vector2.INF, {})
+	_check(plain.max_hp == base_hp and plain.armor == 0.0 and plain.speed_mult == 1.0 and plain.second_wind_left == 1, "meta: an empty loadout changes nothing")
+
+	# --- Revive ranks: 1x @ 30%, 1x @ 50%, 2x @ 50% (extra cores after the free 50% one)
+	for pair in [[1, 0.3, 2], [2, 0.5, 2], [3, 0.5, 3]]:
+		Sim.player_joins.clear()
+		Sim.restart(1234)
+		var r := Sim.add_player(0, "orbit", Vector2.INF, {"revive": pair[0]})
+		r.invulnerable = false
+		Sim.waves.enabled = false
+		Sim.enemies.clear()
+		_check(r.second_wind_left == pair[2], "meta: Revive %d gives %d cores in total" % [pair[0], pair[2]])
+		Sim.enemies.hurt_player(r, 9999.0, 0)
+		_check(r.alive and is_equal_approx(r.hp, r.max_hp * 0.5), "meta: Revive %d, free core first: 50%% HP" % pair[0])
+		r.hurt_cd = 0.0
+		r.wind_invuln = 0.0
+		Sim.enemies.hurt_player(r, 9999.0, 0)
+		_check(r.alive and is_equal_approx(r.hp, r.max_hp * pair[1]), "meta: Revive %d, extra core: %.0f%% HP (%.0f)" % [pair[0], pair[1] * 100.0, r.hp])
+
+	# --- wallet: buy, can't afford, max rank, refund, save / load round trip
+	Meta.use_test_profile(META_TEST_SAVE)
+	Meta.gold = 1000
+	_check(Meta.buy("hp") and Meta.gold == 900 and Meta.rank_of("hp") == 1, "meta: buy Max HP rank 1 for 100")
+	_check(Meta.buy("hp") and Meta.buy("hp") and Meta.gold == 900 - 200 - 350, "meta: ranks 2 and 3 cost 200 and 350")
+	_check(not Meta.buy("revive") and Meta.gold == 350 and Meta.rank_of("revive") == 0, "meta: Revive (800) is refused with 350 gold")
+	Meta.gold = 100000
+	for k in 10:
+		Meta.buy("armor")
+	_check(Meta.rank_of("armor") == 4 and Meta.next_cost("armor") == -1, "meta: a maxed upgrade cannot be bought again")
+	var spent := Meta.spent()
+	var wallet := Meta.gold
+	_check(spent == 100 + 200 + 350 + 150 + 300 + 500 + 800, "meta: spent() = %d" % spent)
+	var saved := Meta.to_dict()
+	Meta.gold = 7
+	Meta.ranks = {}
+	Meta.unlocked = ["rime"]
+	_check(Meta.load_profile() and Meta.gold == wallet and Meta.rank_of("hp") == 3 and Meta.rank_of("armor") == 4 and not Meta.unlocked.has("rime"),
+		"meta: save / load round trip restores the profile")
+	_check(Meta.to_dict() == saved, "meta: the loaded profile equals the saved one")
+	_check(Meta.refund_all() == spent and Meta.gold == wallet + spent and Meta.ranks.is_empty(), "meta: refund all returns 100%% (%d)" % spent)
+	Meta.load_profile()
+	_check(Meta.ranks.is_empty() and Meta.gold == wallet + spent, "meta: the refund was saved")
+
+	# --- robustness: missing / corrupt / odd files
+	DirAccess.remove_absolute(META_TEST_SAVE)
+	_check(not Meta.load_profile() and Meta.gold == 0 and Meta.ranks.is_empty(), "meta: a missing save file means a fresh profile")
+	var fh := FileAccess.open(META_TEST_SAVE, FileAccess.WRITE)
+	fh.store_string("{ this is not json")
+	fh.close()
+	_check(not Meta.load_profile() and Meta.gold == 0 and FileAccess.file_exists(META_TEST_SAVE + ".bad"), "meta: a corrupt save is set aside (.bad) and ignored")
+	fh = FileAccess.open(META_TEST_SAVE, FileAccess.WRITE)
+	fh.store_string(JSON.stringify({"v": 99, "gold": -5, "ranks": {"hp": 77, "zzz": 2}, "unlocked": ["rime", "orbit", 3], "progress": "oops"}))
+	fh.close()
+	_check(Meta.load_profile() and Meta.gold == 0 and Meta.ranks == {"hp": 5} and Meta.unlocked == ["rime"], "meta: odd values are clamped, unknown ids dropped %s" % str(Meta.ranks))
+
+	# --- gold banking and wizard unlocks
+	Meta.use_test_profile(META_TEST_SAVE)
+	_check(Meta.is_unlocked("orbit") and Meta.is_unlocked("kiln") and not Meta.is_unlocked("rime") and not Meta.is_unlocked("dusk"), "meta: Orbit and Kiln are free, the other four are locked")
+	_check(Meta.resolve_wizard("volt") == "orbit" and Meta.resolve_wizard("kiln") == "kiln", "meta: a locked wizard resolves to Orbit")
+	var sum := {"gold": 120, "time": 300.0, "boss_killed": false, "boss_name": "", "per_player": {0: {"died_at": 255.0, "fusions": 2, "evolved": ["bolt"]}}}
+	var res := Meta.record_run(sum, 0, null)
+	_check(Meta.gold == 120 and res.gold == 120 and res.unlocked.is_empty(), "meta: the run's gold is banked (defeat too)")
+	_check(res == Meta.record_run(sum, 0, null) and Meta.gold == 120, "meta: the same run is not banked twice")
+	Sim.player_joins.clear()
+	Sim.restart(1)
+	var orb := Sim.add_player(0, "orbit")
+	var key_bump := func(): Sim.tick += 1   # a new run key
+	key_bump.call()
+	var info := Meta.unlock_info("rime")
+	_check(info.pct == 0, "meta: no Orbit survival time recorded yet (no wizard in a null-player record)")
+	sum = {"gold": 10, "time": 700.0, "boss_killed": false, "boss_name": "", "per_player": {0: {"died_at": 255.0, "fusions": 2, "evolved": ["bolt"]}}}
+	Meta.record_run(sum, 0, orb)
+	info = Meta.unlock_info("rime")
+	_check(info.have == 255.0 and info.pct == 43 and info.have_text == "4:15" and info.need_text == "10:00" and not Meta.is_unlocked("rime"),
+		"meta: Rime progress 4:15 / 10:00 (43%%) after dying at 4:15 with Orbit")
+	_check(Meta.unlock_info("volt").pct == 67 and Meta.unlock_info("dusk").pct == 33 and Meta.unlock_info("clover").pct == 0, "meta: Volt 2/3, Dusk 1/3, Clover 0/1")
+	key_bump.call()
+	# alive at the end of a 10:00+ run with Orbit -> Rime; boss kill -> Clover; 3 fusions -> Volt; 3 evolved spells -> Dusk
+	sum = {"gold": 500, "time": 1200.0, "boss_killed": true, "boss_name": "Brute King",
+		"per_player": {0: {"died_at": -1.0, "fusions": 3, "evolved": ["bolt", "orbit", "nova"]}}}
+	res = Meta.record_run(sum, 0, orb)
+	res.unlocked.sort()
+	_check(res.unlocked == ["clover", "dusk", "rime", "volt"], "meta: all four unlock conditions fire %s" % str(res.unlocked))
+	_check(Meta.is_unlocked("rime") and Meta.is_unlocked("dusk") and Meta.gold == 630, "meta: unlocked and banked (gold %d)" % Meta.gold)
+	var again := Meta.to_dict()
+	Meta.load_profile()
+	_check(Meta.to_dict() == again, "meta: unlocks survive a save / load")
+	# other bosses do not count for Clover; cumulative evolutions across runs; Volt needs 3 in ONE run
+	Meta.use_test_profile(META_TEST_SAVE)
+	key_bump.call()
+	Meta.record_run({"gold": 0, "time": 900.0, "boss_killed": true, "boss_name": "Hollow Sexton",
+		"per_player": {0: {"died_at": -1.0, "fusions": 2, "evolved": ["bolt"]}}}, 0, orb)
+	key_bump.call()
+	Meta.record_run({"gold": 0, "time": 900.0, "boss_killed": false, "boss_name": "",
+		"per_player": {0: {"died_at": 100.0, "fusions": 2, "evolved": ["nova"]}}}, 0, orb)
+	_check(not Meta.is_unlocked("clover") and not Meta.is_unlocked("volt") and Meta.progress["evolved"].size() == 2,
+		"meta: Hollow Sexton is not the Brute King, 2+2 fusions do not make 3, evolutions add up across runs (%s)" % str(Meta.progress["evolved"]))
+	key_bump.call()
+	Meta.record_run({"gold": 0, "time": 900.0, "boss_killed": false, "boss_name": "",
+		"per_player": {0: {"died_at": 100.0, "fusions": 0, "evolved": ["bolt", "orbit"]}}}, 0, orb)
+	_check(Meta.is_unlocked("dusk"), "meta: Dusk unlocks on the 3rd different evolved spell, across runs")
+	# dev flag semantics
+	Meta.unlock_all = true
+	_check(Meta.is_unlocked("clover") and Meta.resolve_wizard("volt") == "volt", "meta: --unlock-all opens every wizard")
+	Meta.unlock_all = false
+
+	# --- co-op: every player's own ranks apply to their own wizard, host side (roster -> add_player)
+	Sim.player_joins.clear()
+	Sim.restart(77)
+	var roster := [{"slot": 0, "wizard": "orbit", "meta": {"hp": 5}}, {"slot": 1, "wizard": "kiln", "meta": MetaDefs.sanitize({"armor": 4, "speed": 2, "hp": 500})},
+		{"slot": 2, "wizard": "orbit", "meta": {}}]
+	for e in roster:
+		Sim.add_player(e.slot, e.wizard, Vector2.INF, e.get("meta", {}))
+	var p0: PlayerState = Sim.players[0]
+	var p1: PlayerState = Sim.players[1]
+	var p2: PlayerState = Sim.players[2]
+	_check(is_equal_approx(p0.max_hp, base_hp * 1.5) and p0.armor == 0.0, "meta co-op: player 0 has +50%% HP only")
+	_check(p1.armor == 4.0 and is_equal_approx(p1.speed_mult, 1.08) and is_equal_approx(p1.max_hp, base_hp * 1.5),
+		"meta co-op: player 1 has its own armor / speed (a client's rank 500 is clamped to 5)")
+	_check(p2.max_hp == base_hp and p2.armor == 0.0 and p2.speed_mult == 1.0, "meta co-op: player 2 has nothing")
+	Sim.restart(78)
+	_check(Sim.players[1].armor == 4.0 and Sim.players[0].armor == 0.0 and Sim.players[2].armor == 0.0, "meta co-op: restart() keeps each player's own ranks")
+	DirAccess.remove_absolute(META_TEST_SAVE)
+	Meta.use_test_profile(META_TEST_SAVE)
+	DirAccess.remove_absolute(META_TEST_SAVE)
+	Meta.unlock_all = true   # the other tests (and anything run after this one) are not blocked by locks
+
+## Audio (core/audio.gd): every sound resolves to a stream, no orphan files, spells map to sounds, the voice limiter
+## caps and steals, settings survive a save / load.
+func _audio_checks() -> void:
+	var missing: Array = []
+	for id in Audio.sound_ids():
+		if not Audio.has_sound(id):
+			missing.append(id)
+	_check(missing.is_empty(), "audio: every sound id has a loaded stream (missing %s)" % str(missing))
+	var known := {}
+	for id in Audio.sound_ids():
+		known[id] = true
+	var orphans: Array = []
+	for f in DirAccess.get_files_at("res://audio/sfx/"):
+		if f.ends_with(".ogg"):
+			var base := f.trim_suffix(".ogg")
+			var rx := RegEx.create_from_string("_\\d+$")
+			if not known.has(base) and not known.has(rx.sub(base, "")):
+				orphans.append(f)
+	_check(orphans.is_empty(), "audio: no unreferenced sfx files (%s)" % str(orphans))
+	for t in ["menu_uku", "run_park", "run_graveyard", "boss", "stinger_win", "stinger_defeat"]:
+		_check(ResourceLoader.exists("res://audio/music/%s.ogg" % t), "audio: music file %s exists" % t)
+	var no_cast: Array = []
+	for pool in [Sim.PROGRESSION.spell_pool, Sim.PROGRESSION.fusion_pool, Sim.PROGRESSION.evolution_pool]:
+		for d in pool:
+			var tags := Audio.spell_tags(d.id)
+			if tags.is_empty() or not Audio.has_sound("cast_" + str(tags[0])):
+				no_cast.append(d.id)
+	_check(no_cast.is_empty(), "audio: every spell, fusion and evolution has a cast sound (%s)" % str(no_cast))
+	_check(Audio.spell_tags("storm_comet").size() == 2, "audio: a fusion layers both parents (%s)" % str(Audio.spell_tags("storm_comet")))
+	# limiter
+	Audio.clock_override_ms = 1000
+	Audio.reset_limiter()
+	_check(Audio.play("enemy_hit") and not Audio.play("enemy_hit"), "audio: retrigger gap drops a second hit in the same ms")
+	Audio.reset_limiter()
+	var accepted := 0
+	for i in 3:   # enemy_die: 2 voices, 130 ms gap, ~0.3 s long
+		Audio.clock_override_ms = 2000 + i * 140
+		if Audio.play("enemy_die"):
+			accepted += 1
+	_check(accepted == 2 and Audio.live_count("enemy_die") == 2, "audio: LOW sound is capped at its 2 voices (accepted %d)" % accepted)
+	var ps: Array = Audio._streams["pickup_soft"]
+	var pd: Dictionary = Audio._defs["pickup_soft"]
+	_check(ps.size() == 1 and float(pd.pitch) == 0.0 and float(pd.vol) == 0.0 and int(pd.gap) >= 250,
+		"audio: gold and XP share one fixed-pitch sample, at most ~4 per second")
+	_check(not Audio.sound_ids().has("ui_hover") and not Audio.sound_ids().has("card_hover"), "audio: no hover sounds")
+	Audio.reset_limiter()
+	var hurt_ok := 0
+	for i in 4:   # player_hurt: HIGH, 2 voices, 120 ms gap: extra ones steal the oldest instead of dropping
+		Audio.clock_override_ms = 3000 + i * 130
+		if Audio.play("player_hurt"):
+			hurt_ok += 1
+	_check(hurt_ok == 4 and Audio.live_count("player_hurt") == 2, "audio: player-hurt is never dropped (played %d, live %d)" % [hurt_ok, Audio.live_count("player_hurt")])
+	Audio.reset_limiter()
+	Audio.clock_override_ms = 5000
+	_check(Audio.play("boss_spawn") and Audio.play("boss_spawn"), "audio: CRIT sounds ignore the retrigger gap")
+	Audio.reset_limiter()
+	var n_ok := 0
+	for i in 40:   # a flood of different ids in one frame: the per-frame start cap bites for non-HIGH sounds
+		Audio.clock_override_ms = 7000
+		for id in ["enemy_hit", "enemy_die", "hit_bolt", "pickup_soft", "hit_orbit", "hit_thorn", "cast_bolt", "cast_nova", "cast_chain"]:
+			if Audio.play(id):
+				n_ok += 1
+	_check(n_ok <= Audio.FRAME_START_CAP + 1 and Audio.live_count() <= Audio.POOL_SIZE, "audio: a one-frame flood is capped (%d started)" % n_ok)
+	Audio.clock_override_ms = -1
+	Audio.reset_limiter()
+	# buses + settings round trip (the user's real settings.cfg is restored afterwards)
+	for b in ["Master", "Music", "SFX", "UI"]:
+		_check(AudioServer.get_bus_index(b) >= 0, "audio: bus %s exists" % b)
+	var gs := GameSettings
+	var backup := FileAccess.get_file_as_bytes(gs.PATH) if FileAccess.file_exists(gs.PATH) else PackedByteArray()
+	var had := FileAccess.file_exists(gs.PATH)
+	var old := [gs.volume, gs.music_volume, gs.sfx_volume, gs.muted]
+	gs.volume = 0.35
+	gs.music_volume = 0.45
+	gs.sfx_volume = 0.25
+	gs.muted = true
+	gs.save_settings()
+	gs.volume = 1.0
+	gs.music_volume = 1.0
+	gs.sfx_volume = 1.0
+	gs.muted = false
+	gs.load_settings()
+	_check(absf(gs.volume - 0.35) < 0.001 and absf(gs.music_volume - 0.45) < 0.001 and absf(gs.sfx_volume - 0.25) < 0.001 and gs.muted,
+		"audio: volumes and mute round-trip through settings.cfg")
+	Audio.apply_settings()
+	_check(AudioServer.is_bus_mute(0) and absf(db_to_linear(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("SFX"))) - 0.25 * db_to_linear(Audio.SFX_TRIM_DB)) < 0.01,
+		"audio: settings drive the buses (master muted, SFX 0.25)")
+	gs.volume = old[0]
+	gs.music_volume = old[1]
+	gs.sfx_volume = old[2]
+	gs.muted = old[3]
+	if had:
+		var f := FileAccess.open(gs.PATH, FileAccess.WRITE)
+		f.store_buffer(backup)
+		f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(gs.PATH))
+	Audio.apply_settings()

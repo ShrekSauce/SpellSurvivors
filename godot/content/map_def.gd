@@ -38,3 +38,28 @@ extends Resource
 @export var shrine_spots := PackedVector2Array()
 ## Curse shrines (x, z): dark obelisks. A short hold gives a reward and one permanent curse stack.
 @export var curse_spots := PackedVector2Array()
+
+## The final boss of this map; null = whatever the wave table schedules (the park's Brute King).
+@export var boss: EnemyDef
+
+## --- Big maps (2026-12-17): extra layout data, all optional (empty on a small map) -----------------------------
+## Dry zones: polygons that cancel the slow bit (stepping stones, piers, bog islands, causeways). Applied after water.
+@export var dry_zones: Array[PackedVector2Array] = []
+## Roads / causeways / piers as centre lines with a width and a kind ("road" | "causeway" | "pier" | "path").
+@export var roads: Array[PackedVector2Array] = []
+@export var road_widths := PackedFloat32Array()
+@export var road_kinds := PackedStringArray()
+## District ground tints (flat translucent overlays) with a name that keys the decor scatter ("pines", "meadow", ...).
+@export var tints: Array[PackedVector2Array] = []
+@export var tint_colors := PackedColorArray()
+@export var tint_names := PackedStringArray()
+## Decoration-only props: kind + 4 floats each (x, z, yaw, scale).
+@export var prop_kinds := PackedStringArray()
+@export var prop_xf := PackedFloat32Array()
+## Fixed boss arena (x, z, radius). radius 0 = none: the boss then spawns on a ring around the players as before.
+@export var boss_arena := Vector3.ZERO
+## Names + centres of the districts (map labels, debug overlay, bot / shot tools).
+@export var district_names := PackedStringArray()
+@export var district_centers := PackedVector2Array()
+## Map chest price growth per chest bought; negative = use ProgressionConfig.map_chest_growth (small maps).
+@export var chest_growth := -1.0

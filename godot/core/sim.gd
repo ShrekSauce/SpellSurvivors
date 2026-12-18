@@ -16,6 +16,8 @@ signal run_ended(state: int)
 signal run_restarted
 ## The player's landing slam fired (presentation draws the burst).
 signal landing_slam(pos: Vector2, radius: float)
+## A wizard starts dropping in: `delay` seconds until the landing at `pos` (the run-start drop, see DROP_*).
+signal player_drop(player_id: int, pos: Vector2, delay: float)
 
 # ---- One-frame presentation events. Plain values in sim space only, so a host can replicate them
 # ---- to clients, who play the VFX locally (see scenes/vfx_director.gd). No state hides in them.
@@ -118,6 +120,9 @@ signal final_pressure_started
 const MAP_PATHS := {
 	"park": "res://content/maps/park.tres",
 	"graveyard": "res://content/maps/graveyard.tres",
+	# Big maps (4x area): dev flag --map=park_big / --map=graveyard_big only, not listed in map select yet.
+	"park_big": "res://content/maps/park_big.tres",
+	"graveyard_big": "res://content/maps/graveyard_big.tres",
 }
 const DEFAULT_MAP := "park"
 ## Map of the NEXT start_run(). Set by the menu / lobby (or --map=ID) before starting; identical on every peer in co-op.
@@ -128,6 +133,7 @@ static var PROGRESSION: ProgressionConfig = preload("res://content/progression_c
 
 var run_seed: int = 0
 var tick: int = 0
+var _stats_sec := 0              # run second PlayerStats' rolling-DPS rings were last advanced to
 var tick_dt: float = 1.0 / 60.0
 var players: Dictionary = {}   # id -> PlayerState
 var rng_waves: SimRng
@@ -146,6 +152,8 @@ var gold_earned := 0     # total gold picked up this run
 var chests: ChestManager # gold-cost chests standing on the map
 var enemies: EnemyManager
 var waves: WaveDirector
+## Players in the run at tick 0 (fixed for the whole run; CoopScaling reads it). A later disconnect keeps it.
+var run_players := 1
 var projectiles: ProjectileManager
 var spells: SpellSystem
 var pickups: PickupManager
@@ -172,7 +180,17 @@ var player_joins: Dictionary = {}
 
 var _commands: Dictionary = {} # id -> latest InputCommand
 var _victory_pending := false  # the final boss died this tick: end the run when the tick finishes
-var _slam_at := -1             # tick of the pending landing slam (-1 none)
+var boss_name := ""            # display name of the final boss that died (meta unlock: "Brute King")
+## Run-start drop: the arena shows the opening crowd and a growing landing marker, then each wizard falls from the sky and
+## slams down, killing every ordinary enemy within LANDING_RADIUS. The sim runs the enemies during the drop but not the
+## run clock (`tick` stays 0 until the first landing), so the run timer starts at impact. `--no-drop` skips it.
+const DROP_WAIT := 1.15        # seconds of marker + crowd before the fall starts
+const DROP_FALL := 0.4         # seconds the wizard is falling (the presentation draws it; the sim only counts)
+const DROP_STAGGER := 0.15     # co-op: each further wizard lands this much later
+const LANDING_RADIUS := 5.5    # ordinary enemies inside die; elites are hurt and thrown back, bosses only pushed
+const LANDING_ELITE_FRAC := 0.3  # share of an elite's max hp the landing takes
+var drop_enabled := true
+var _drop_lock_until := {}     # client: player id -> Time msec until which that wizard's input is locked
 var _pending: Array = []       # queued level-ups, each {player_id, level, cards}
 var _sid := 0                  # serial of the next pending entry (clients spot a new head by it)
 
@@ -202,18 +220,23 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():   # dev: --map=graveyard
 		if a.begins_with("--map=") and MAP_PATHS.has(a.substr(6)):
 			map_id = a.substr(6)
+		elif a == "--no-drop":   # dev / tests: the old instant start (no run-start drop)
+			drop_enabled = false
 	start_run(randi())
 
 func start_run(p_seed: int) -> void:
 	run_seed = p_seed
 	tick = 0
+	_stats_sec = 0
 	players.clear()
 	_commands.clear()
 	_pending.clear()
 	pick_highlight.clear()
 	departed.clear()
 	net_summary = {}
-	_slam_at = -1
+	_drop_lock_until.clear()
+	if not player_drop.is_connected(_on_player_drop):
+		player_drop.connect(_on_player_drop)
 	paused_for_levelup = false
 	paused = false
 	run_state = RunState.RUNNING
@@ -227,6 +250,7 @@ func start_run(p_seed: int) -> void:
 	rng_obj = SimRng.stream(p_seed, "objectives")
 	final_pressure = false
 	_victory_pending = false
+	boss_name = ""
 	gold = 0
 	gold_earned = 0
 	player_speed = 7.0 if legacy_tuning else PlayerState.CONFIG.move_speed
@@ -254,6 +278,9 @@ func start_run(p_seed: int) -> void:
 	enemies.projectiles = enemy_projectiles
 	waves = WaveDirector.new(DEFAULT_WAVES, rng_waves, enemies, arena_half, legacy_tuning)
 	waves.map = map
+	waves.boss_override = map.def.boss
+	run_players = 1
+	waves.coop_n = 1
 	projectiles = ProjectileManager.new(enemies, arena_half)
 	spells = SpellSystem.new(enemies, projectiles)
 	spells.bolt_speed_mult = 20.0 / 15.0 if legacy_tuning else 1.0
@@ -261,7 +288,7 @@ func start_run(p_seed: int) -> void:
 	progress = Progression.new(PROGRESSION)
 	enemies.enemy_died.connect(_on_enemy_died)
 	pickups.collected.connect(_on_pickup_collected)
-	chests = ChestManager.new(map.def.chest_spots, PROGRESSION.map_chest_cost, PROGRESSION.map_chest_growth,
+	chests = ChestManager.new(map.def.chest_spots, PROGRESSION.map_chest_cost, (map.def.chest_growth if map.def.chest_growth >= 0.0 else PROGRESSION.map_chest_growth),
 		PROGRESSION.map_chest_hold)
 	chests.bought.connect(_on_chest_bought)
 	shrines = ShrineManager.new(map.def.shrine_spots, map.def.curse_spots)
@@ -310,7 +337,7 @@ func restart(p_seed: int = -1) -> void:
 	var joins := player_joins.duplicate(true)
 	start_run(randi() if p_seed < 0 else p_seed)
 	for id in joins:
-		add_player(id, joins[id].get("wizard", ""))
+		add_player(id, joins[id].get("wizard", ""), Vector2.INF, joins[id].get("meta", {}))
 	run_restarted.emit()
 
 ## Dev helper: jump the run clock to `secs` and fill the arena to that time's density.
@@ -353,7 +380,7 @@ func _end_run(state: int) -> void:
 			latest = st.died_at
 			killer = st.killed_by_type
 	run_result = {"time": run_time() if state == RunState.VICTORY else maxf(latest, 0.0),
-		"killer_type": killer, "boss_killed": _victory_pending}
+		"killer_type": killer, "boss_killed": _victory_pending, "boss_name": boss_name if _victory_pending else ""}
 	if state == RunState.VICTORY:
 		enemies.clear()
 		projectiles.count = 0
@@ -385,7 +412,7 @@ func run_summary() -> Dictionary:
 			by_spell[k] = by_spell.get(k, 0.0) + st.damage_by_spell[k]
 		per_player[id] = st.to_dict()
 	return {"state": run_state, "time": run_result.get("time", run_time()),
-		"killer_type": run_result.get("killer_type", -1), "boss_killed": run_result.get("boss_killed", false), "kills": kills,
+		"killer_type": run_result.get("killer_type", -1), "boss_killed": run_result.get("boss_killed", false), "boss_name": run_result.get("boss_name", ""), "kills": kills,
 		"level": progress.level, "damage_dealt": dealt, "damage_taken": taken,
 		"gold": int(PROGRESSION.gold_for(kills, progress.level) * (1.0 + curse_level())),
 		"gold_picked_up": gold_earned,
@@ -393,7 +420,7 @@ func run_summary() -> Dictionary:
 
 ## `wizard_id` is the WizardDef id from the player's join data (unknown / empty = the default wizard).
 ## `spawn` defaults to the map's player spawn (up to four players fan out within 2 units of it).
-func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF) -> PlayerState:
+func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF, meta: Dictionary = {}) -> PlayerState:
 	var wiz := WizardDef.by_id(wizard_id if wizard_id != "" else WizardDef.DEFAULT_ID)
 	if spawn == Vector2.INF:
 		spawn = map.def.spawn + Vector2.from_angle(id * TAU / 4.0) * (2.0 if id > 0 else 0.0)
@@ -409,19 +436,49 @@ func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF) -
 		start = spell_def(WizardDef.FALLBACK_SPELL)
 	p.spells.append(SpellInstance.new(start))
 	_apply_passive(p)
-	player_joins[id] = {"wizard": wiz.id}
+	meta = MetaDefs.sanitize(meta)
+	player_joins[id] = {"wizard": wiz.id, "meta": meta}
+	if tick == 0 and not legacy_tuning:
+		run_players = clampi(maxi(run_players, players.size() + 1), 1, CoopScaling.MAX_PLAYERS)
+		waves.coop_n = run_players
 	players[id] = p
 	enemies.stats[id] = p.stats
 	enemies.owners[id] = p
 	p.rerolls_left = PROGRESSION.reroll_charges
 	p.skips_left = PROGRESSION.skip_charges
 	p.banishes_left = PROGRESSION.banish_charges
+	_apply_meta(p, meta)
 	if tick == 0 and players.size() == 1 and not legacy_tuning:
 		# Run start: groups already walking in, and a landing slam shortly after the drop.
 		waves.opening(p.pos)
-		_slam_at = int(DEFAULT_WAVES.landing_delay / tick_dt)
+	if tick == 0 and drop_enabled and not legacy_tuning:
+		p.drop_left = DROP_WAIT + DROP_FALL + DROP_STAGGER * (players.size() - 1)
+		p.hurt_cd = 99.0
 	player_added.emit(id)
 	return p
+
+## Permanent (meta) upgrades of one player, applied once at join through the same fields the tomes use (see
+## _apply_stat). `ranks` is MetaDefs-sanitized. Host-authoritative: every peer builds the same PlayerState from the
+## roster's ranks, and the sim only ever reads these fields.
+func _apply_meta(p: PlayerState, ranks: Dictionary) -> void:
+	if ranks.is_empty():
+		return
+	p.max_hp *= 1.0 + MetaDefs.total("hp", ranks.get("hp", 0)) / 100.0
+	p.hp = p.max_hp
+	p.armor += MetaDefs.total("armor", ranks.get("armor", 0))
+	p.speed_mult += MetaDefs.total("speed", ranks.get("speed", 0)) / 100.0
+	p.damage_mult += MetaDefs.total("damage", ranks.get("damage", 0)) / 100.0
+	p.cooldown_mult = maxf(0.4, p.cooldown_mult * (1.0 - MetaDefs.total("cooldown", ranks.get("cooldown", 0)) / 100.0))
+	p.luck += MetaDefs.total("luck", ranks.get("luck", 0)) / 100.0
+	p.xp_mult += MetaDefs.total("xp", ranks.get("xp", 0)) / 100.0
+	p.magnet_radius *= 1.0 + MetaDefs.total("magnet", ranks.get("magnet", 0)) / 100.0
+	p.rerolls_left += int(MetaDefs.total("reroll", ranks.get("reroll", 0)))
+	p.banishes_left += int(MetaDefs.total("banish", ranks.get("banish", 0)))
+	p.skips_left += int(MetaDefs.total("skip", ranks.get("skip", 0)))
+	var rv: Array = MetaDefs.REVIVE[clampi(int(ranks.get("revive", 0)), 0, MetaDefs.REVIVE.size() - 1)]
+	p.meta_revives = int(rv[0])
+	p.meta_revive_hp = float(rv[1])
+	p.second_wind_left += p.meta_revives
 
 ## Wizard passives (WizardDef.passive_id). Arcane Echo lives in SpellSystem (it reads echo_every).
 func _apply_passive(p: PlayerState) -> void:
@@ -445,6 +502,15 @@ func submit_input(id: int, cmd: InputCommand) -> void:
 		return
 	_commands[id] = cmd
 
+## Once per run second: moves every player's rolling-DPS ring on (PlayerStats.roll). Never touches the RNG.
+func roll_stats() -> void:
+	var sec := int(tick * tick_dt + 0.0001)
+	if sec == _stats_sec:
+		return
+	_stats_sec = sec
+	for id in players:
+		(players[id] as PlayerState).stats.roll(sec)
+
 ## Render interpolation fraction; frozen at 1 while the sim is paused.
 func interp_fraction() -> float:
 	return 1.0 if paused or paused_for_levelup or run_state != RunState.RUNNING else Engine.get_physics_interpolation_fraction()
@@ -453,14 +519,16 @@ func _physics_process(_delta: float) -> void:
 	if net_client or paused or paused_for_levelup or run_state != RunState.RUNNING:
 		return
 	var t0 := Time.get_ticks_usec()
+	if _drop_phase(t0):
+		return
 	tick += 1
+	roll_stats()
 	for id in players:
 		_step_player(players[id], _commands.get(id))
-	if _slam_at >= 0 and tick >= _slam_at:
-		_do_landing_slam()
 	waves.tick(tick_dt, players)
 	enemies.tick(tick_dt, players)
 	hazards.tick(tick_dt, players)
+	_tick_claims(tick_dt)
 	enemy_projectiles.tick(tick_dt, players)
 	spells.tick(tick_dt, tick, players)
 	projectiles.tick(tick_dt)
@@ -477,14 +545,91 @@ func _physics_process(_delta: float) -> void:
 	tick_usec = Time.get_ticks_usec() - t0
 	ticked.emit()
 
-## The opening landing slam: damages everything around the first player and tells the presentation.
-func _do_landing_slam() -> void:
-	_slam_at = -1
+## Claimed ground: a wizard who stands in one spot gets a telegraphed strike that leaves a puddle (WaveConfig.claim_*).
+## Walking on resets it, so only a stationary player is ever hit by it; the telegraph is at least the walk-out time.
+func _tick_claims(dt: float) -> void:
+	var w := DEFAULT_WAVES
+	var t := run_time()
+	if legacy_tuning or not waves.enabled or t < w.claim_start:
+		return
+	var stay := lerpf(w.claim_stay_time, w.claim_stay_time_min, clampf(t / 600.0, 0.0, 1.0))
 	for id in players:
 		var p: PlayerState = players[id]
-		enemies.damage_in_radius(p.pos, DEFAULT_WAVES.landing_radius, DEFAULT_WAVES.landing_damage)
-		landing_slam.emit(p.pos, DEFAULT_WAVES.landing_radius)
-		return
+		if not p.alive or p.downed:
+			p.claim_anchor = Vector2.INF
+			continue
+		var in_shrine := false   # charging a shrine means standing still on purpose: that is never punished
+		for si in shrines.count:
+			if shrines.near_id[si] == id:
+				in_shrine = true
+		if in_shrine:
+			p.claim_t = 0.0
+			p.claim_anchor = p.pos
+			continue
+		if p.claim_anchor == Vector2.INF or p.pos.distance_to(p.claim_anchor) > w.claim_stay_radius:
+			p.claim_anchor = p.pos
+			p.claim_t = 0.0
+			continue
+		p.claim_t += dt
+		if p.claim_t < stay:
+			continue
+		p.claim_t = 0.0
+		p.claim_anchor = p.pos
+		var i := hazards.spawn_circle(p.pos, w.claim_radius, w.claim_delay, w.claim_damage * enemies.contact_damage_mult,
+			HazardManager.Style.DANGER, -1, HazardManager.F_SKY)
+		if i >= 0:
+			hazards.puddle_t[i] = w.claim_puddle_life
+			hazards.puddle_r[i] = w.claim_radius
+			hazards.puddle_dps[i] = w.claim_puddle_dps * enemies.contact_damage_mult
+
+## The run-start drop. While any wizard is still in the air: enemies keep moving (the opening crowd converges on the
+## landing spot), nothing else ticks and `tick` does not advance. Returns true while it owns this physics step.
+func _drop_phase(t0: int) -> bool:
+	var any := false
+	for id in players:
+		if players[id].drop_left > 0.0:
+			any = true
+	if not any:
+		return false
+	var landed := []
+	for id in players:
+		var p: PlayerState = players[id]
+		if p.drop_left <= 0.0:
+			continue
+		if not p.drop_sent:
+			p.drop_sent = true
+			player_drop.emit(id, p.pos, p.drop_left)
+		p.drop_left -= tick_dt
+		p.hurt_cd = maxf(p.hurt_cd, 1.0)
+		p.wind_invuln = maxf(p.wind_invuln, 0.1)
+		if p.drop_left <= 0.0:
+			p.drop_left = 0.0
+			landed.append(p)
+	enemies.tick(tick_dt, players)
+	for p in landed:
+		_land(p)
+		p.hurt_cd = 0.5   # a short grace after impact (survivors just outside the blast are already running at you)
+		p.wind_invuln = 0.0
+	tick_usec = Time.get_ticks_usec() - t0
+	ticked.emit()
+	return true
+
+## A wizard's impact: kills every ordinary enemy within LANDING_RADIUS (credited to them, with the normal death effects and
+## gems), hurts and throws back elites, pushes bosses.
+func _land(p: PlayerState) -> void:
+	enemies.landing_blast(p.pos, LANDING_RADIUS, p.id, LANDING_ELITE_FRAC)
+	landing_slam.emit(p.pos, LANDING_RADIUS)
+
+func _on_player_drop(id: int, _pos: Vector2, delay: float) -> void:
+	if net_client:
+		_drop_lock_until[id] = Time.get_ticks_msec() + int(delay * 1000.0)
+
+## Is this wizard's input locked by the run-start drop? (host: still in the air; client: its own clock from `player_drop`)
+func drop_locked(id: int) -> bool:
+	if net_client:
+		return Time.get_ticks_msec() < int(_drop_lock_until.get(id, 0))
+	var p: PlayerState = players.get(id)
+	return p != null and p.drop_left > 0.0
 
 func _step_player(p: PlayerState, cmd: InputCommand) -> void:
 	var dt := tick_dt
@@ -514,7 +659,7 @@ func move_player(p: PlayerState, cmd: InputCommand, emit: bool) -> void:
 	var move := cmd.move if cmd else Vector2.ZERO
 	p.moving = move.length_squared() > 0.001
 
-	if cmd and cmd.dash and p.dash_cd_left <= 0.0 and not p.is_dashing():
+	if cmd and cmd.dash and p.can_dash and p.dash_cd_left <= 0.0 and not p.is_dashing():
 		# Dash along input, else along current facing (yaw 0 faces -Z).
 		p.dash_dir = move.normalized() if p.moving else Vector2(-sin(p.facing), -cos(p.facing))
 		p.dash_time_left = PlayerState.CONFIG.dash_time
@@ -540,6 +685,7 @@ func _on_enemy_died(p: Vector2, type_id: int, is_elite: bool) -> void:
 	var d := enemies.defs[type_id]
 	if d.final_boss:
 		_victory_pending = true
+		boss_name = d.display_name
 		boss_defeated.emit(p)
 	var n := d.elite_gem_count if is_elite else 1
 	var v := d.xp_value * (2 if is_elite else 1)
@@ -583,7 +729,7 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 	match kind:
 		PickupManager.KIND_XP:
 			xp_collected.emit(pos, amount, amount >= 5)
-			grant_xp(amount * xp_gain())
+			grant_xp(amount * xp_gain() * CoopScaling.xp(run_players))
 		PickupManager.KIND_GOLD:
 			var g := maxi(1, roundi(amount * (1.0 + curse_level())))   # Curse pays more gold
 			gold += g
@@ -1105,6 +1251,7 @@ func _apply_fusion(pl: PlayerState, f: SpellDef) -> bool:
 	pl.spells.insert(at, fused)
 	pl.echoes.clear()
 	pl.aug_echoes.clear()
+	pl.stats.fusions += 1
 	spell_fused.emit(pl.id, pl.pos, f.id, f.fusion_parents)
 	return true
 
@@ -1118,6 +1265,8 @@ func _apply_evolution(pl: PlayerState, e: SpellDef) -> bool:
 	pl.spells[pl.spells.find(sp)] = evolved
 	pl.echoes.clear()
 	pl.aug_echoes.clear()
+	if not pl.stats.evolved.has(e.evolves_from):
+		pl.stats.evolved.append(e.evolves_from)
 	spell_evolved.emit(pl.id, pl.pos, e.id, e.evolves_from)
 	return true
 
@@ -1214,8 +1363,10 @@ func _second_wind(pl: PlayerState) -> bool:
 	if pl.second_wind_left <= 0:
 		return false
 	var pc := PROGRESSION
+	# The free base core is used first (50%); the extra cores of the meta Revive upgrade follow at their own share.
+	var hp_share: float = pl.meta_revive_hp if pl.meta_revives > 0 and pl.second_wind_left <= pl.meta_revives else pc.second_wind_hp
 	pl.second_wind_left -= 1
-	pl.hp = pl.max_hp * pc.second_wind_hp
+	pl.hp = pl.max_hp * hp_share
 	pl.wind_invuln = pc.second_wind_invuln
 	pl.hurt_cd = maxf(pl.hurt_cd, pc.second_wind_invuln)
 	enemies.knockback(pl.pos, pc.second_wind_radius, pc.second_wind_knockback)

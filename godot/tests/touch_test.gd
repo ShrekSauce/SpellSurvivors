@@ -1,7 +1,7 @@
 extends Node
 ## godot --headless --path . res://tests/touch_test.tscn
 ## Simulated multi-touch on the on-screen controls: a finger drag on the left half must move the wizard through the
-## floating joystick, a second finger on DASH must trigger a dash while the first is still down, a tap on the pause
+## floating joystick, a tap on the pause
 ## button must open the pause menu, and a mouse-emulated press must not double-fire. Exit code 1 on any failure.
 
 var fails := 0
@@ -42,6 +42,7 @@ func _ready() -> void:
 	Sim.waves.enabled = false
 	Sim.enemies.clear()
 	var p: PlayerState = Sim.players[0]
+	p.drop_left = 0.0   # the run-start drop would hold the wizard (and the stick) for the first 1.5 s
 	p.invulnerable = true
 	var tc: TouchControls = null
 	var pause: PauseMenu = null
@@ -64,13 +65,6 @@ func _ready() -> void:
 	var moved := p.pos - start
 	_check(moved.length() > 1.0, "wizard moved %.2f units while the stick is held" % moved.length())
 
-	# 2. second finger on DASH while the stick is still held
-	var dash_at := tc._dash_center() + tc._canvas.global_position
-	_touch(1, dash_at, true)
-	await _frames(3)
-	_check(p.dash_cd_left > 0.0 or p.is_dashing(), "DASH button (second finger) triggers a dash")
-	_check(TouchMode.move.x > 0.5, "stick still held during the dash tap (multi-touch)")
-	_touch(1, dash_at, false)
 	_touch(0, Vector2(370, 400), false)
 	await _frames(3)
 	_check(TouchMode.move == Vector2.ZERO, "releasing the finger zeroes the stick")
@@ -99,6 +93,47 @@ func _ready() -> void:
 	pause.close()
 	await _frames(2)
 	_check(not pause.visible and not Sim.paused, "pause menu closes again")
+
+	# 6. stats overlay: a tap on the slot HUD pins / unpins it and starts no joystick; Tab holds, a double tap pins
+	var so: StatsOverlay = null
+	for c in main.get_children():
+		if c is StatsOverlay: so = c
+	_check(so != null and tc.stats == so, "stats overlay present and wired to the touch controls")
+	if so != null:
+		var tap := Vector2(60, 100)   # on the spell slots
+		_touch(5, tap, true)
+		await _frames(1)
+		_check(tc._joy_idx == -999, "a tap on the slot HUD starts no joystick")
+		_touch(5, tap, false)
+		await _frames(2)
+		_check(so._pin_me, "tap on the slot HUD pins the stats panel")
+		_touch(5, tap, true)
+		_touch(5, tap, false)
+		await _frames(2)
+		_check(not so._pin_me, "a second tap unpins it")
+		var k := InputEventKey.new()
+		k.keycode = KEY_TAB
+		k.physical_keycode = KEY_TAB
+		k.pressed = true
+		Input.parse_input_event(k)
+		await _frames(2)
+		_check(so._held, "holding Tab shows the personal panel")
+		k = k.duplicate()
+		k.pressed = false
+		Input.parse_input_event(k)
+		await _frames(2)
+		_check(not so._held and not so._pin_me, "releasing Tab hides it again")
+		for i in 2:   # solo double tap pins the personal panel
+			k = k.duplicate()
+			k.pressed = true
+			Input.parse_input_event(k)
+			await _frames(2)
+			k = k.duplicate()
+			k.pressed = false
+			Input.parse_input_event(k)
+			await _frames(2)
+		_check(so._pin_me, "double-tapping Tab pins the personal panel in a solo run")
+		so._pin_me = false
 
 	print("TOUCH TEST ", "PASS" if fails == 0 else "FAIL")
 	get_tree().quit(1 if fails else 0)

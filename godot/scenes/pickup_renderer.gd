@@ -44,8 +44,9 @@ func _ready() -> void:
 		if k == PickupManager.KIND_XP:
 			mat = StandardMaterial3D.new()
 			mat.vertex_color_use_as_albedo = true
-			mat.emission_enabled = true
-			mat.emission = Color(0.5, 0.5, 0.5)
+			# solid look (playtest 2026-12-17: "a little less transparent"): the grey emission washed the gems out, so they
+			# are unshaded now: same mesh, size and colours, fully opaque colour
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		else:
 			mat = LootMeshes.material(0.35 if k == PickupManager.KIND_GOLD else 0.12)
 		var mmi := MultiMeshInstance3D.new()

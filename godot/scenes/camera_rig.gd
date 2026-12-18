@@ -48,7 +48,13 @@ func enter_overview() -> void:
 	camera.position = Vector3(0, 0, 0)
 	camera.fov = 40.0
 	camera.far = 600.0
-	set_deferred("global_position", Vector3(0.5, 175, 0.5)) # after _snap's deferred move
+	var centre := Vector3(0.5, 175, 0.5)
+	if Sim.map and Sim.map.def.boss_arena.z > 0.0:   # big maps: centre on the walkable area, high enough to fit it
+		var b := Sim.map.bounds
+		var c := b.get_center()
+		centre = Vector3(c.x, maxf(b.size.x, b.size.y) / (2.0 * tan(deg_to_rad(camera.fov * 0.5))) * 1.06, c.y)
+		camera.far = centre.y * 2.0
+	set_deferred("global_position", centre) # after _snap's deferred move
 
 func add_trauma(amount: float) -> void:
 	if GameSettings.screen_shake and not overview:

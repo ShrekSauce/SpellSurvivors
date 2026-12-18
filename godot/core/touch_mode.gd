@@ -7,8 +7,6 @@ static var _checked := false
 static var _on := false
 ## Joystick output in screen space (up = -y), length <= 1, dead zone already removed.
 static var move := Vector2.ZERO
-## Set by the dash button, consumed (and cleared) by LocalInput once per physics tick.
-static var dash_queued := false
 
 static func enabled() -> bool:
 	if not _checked:

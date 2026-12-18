@@ -11,6 +11,7 @@ uniform vec3 dirt : source_color = vec3(0.396, 0.325, 0.416);      // #65536A
 uniform vec3 cobble_lit : source_color = vec3(0.60, 0.57, 0.66);   // #9891B5 pulled toward grey
 uniform vec3 cobble_dark : source_color = vec3(0.33, 0.30, 0.43); // #53496F
 uniform float cell = 3.6;
+uniform bool wide = false;   // big maps: sin-free hash for the flagstones (GPU sin() loses precision far from the origin)
 
 varying vec3 wpos;
 
@@ -29,6 +30,11 @@ float vnoise(vec2 p) {
 }
 
 vec2 hash22(vec2 p) {
+	if (wide) {
+		vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+		p3 += dot(p3, p3.yzx + 33.33);
+		return fract((p3.xx + p3.yz) * p3.zy);
+	}
 	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
 	return fract(sin(p) * 43758.5453);
 }
@@ -84,13 +90,24 @@ void fragment() {
 		col = mix(col, moss, mo * 0.55);
 		float dr = smoothstep(0.74, 0.84, vnoise(wpos.xz * 0.33 + 31.0));
 		col = mix(col, dirt, dr * 0.5);
+	} else if (mode == 2) {
+		// bog bed (big graveyard): dark peat, a few sunken green slime pools; no specular so it never reads as water / concrete
+		vec2 w = wpos.xz;
+		float n1 = vnoise(w * 0.35);
+		float n2 = vnoise(w * 1.3 + 17.0);
+		float n3 = vnoise(w * 0.09 + 5.0);
+		col = mix(vec3(0.044, 0.033, 0.028), vec3(0.082, 0.060, 0.044), n1);   // linear (sRGB ~ #34302f .. #493f3a)
+		col = mix(col, vec3(0.028, 0.050, 0.042), smoothstep(0.52, 0.78, n3) * 0.7);
+		col *= 0.84 + 0.32 * n2;
 	} else {
 		// worn flagstones: a Voronoi layout (every stone a different polygon), the cell size and the whole grid's
 		// rotation drift slowly with position, so no two stretches of road repeat. Gaps vary in width per stone,
 		// some stones are mossy, sunken (darker) or missing (bare earth).
 		vec2 w = wpos.xz;
-		float drift = vnoise(w * 0.045 + 3.0);
-		float ang = (vnoise(w * 0.03 + 11.0) - 0.5) * 1.6;
+		// (wide: constant cell size / orientation; the position-dependent rotation and scale below shear the cells in
+		// proportion to the distance from the origin, which is fine inside the small maps but streaks far out on a big one)
+		float drift = wide ? 0.5 : vnoise(w * 0.045 + 3.0);
+		float ang = wide ? 0.35 : (vnoise(w * 0.03 + 11.0) - 0.5) * 1.6;
 		mat2 rot = mat2(vec2(cos(ang), -sin(ang)), vec2(sin(ang), cos(ang)));
 		float size = 1.45 * (0.7 + 0.75 * drift);
 		vec2 q = (rot * w) / size;

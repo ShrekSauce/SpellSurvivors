@@ -11,6 +11,7 @@ const WATER_Y := 0.035
 const TREE_ROWS := 9
 const TREE_ROW_GAP := 2.5
 const TREE_STEP := 2.3
+const DECOR_KINDS := ["tuft", "flower_cream", "flower_gold", "stone", "lily", "reeds", "flower_bed_a", "flower_bed_b", "crate", "stepping_stone"]
 
 var _def: MapDef
 var _col: MapCollision
@@ -26,20 +27,29 @@ var _splash: CPUParticles3D
 var _was_in_water := false
 var _stamp_t := 0.0
 var _scan := 0
+var _big := false                                  # big map (def.boss_arena.z > 0): chunked MultiMeshes + district content
+var _rotor: MeshInstance3D                          # Ferris wheel rotor (turns slowly)
+var _wheel := Vector2.INF
+var _stall_pending: Array[Vector2] = []
 
 func _ready() -> void:
 	_col = Sim.map
 	_def = _col.def
 	_rng.seed = _def.decor_seed
+	_big = MapKit.is_big(_def)
 	_solid_mat = OcclusionFade.prop_material(false)
 	_decor_mat = _make_mat(true)
 	_build_floor()
 	_build_lawn()
 	_build_water()
 	_build_bridges()
+	if _big:
+		_build_big_ground()
 	_build_blockers()
 	_build_treeline()
 	_build_decor()
+	if _big:
+		_build_big_decor()
 	_flush_instances()
 	_build_debug()
 	_build_wake()
@@ -180,7 +190,7 @@ func _build_bridges() -> void:
 		var c := _def.bridge_centers[i]
 		var sz := _def.bridge_sizes[i]
 		var mi := MeshInstance3D.new()
-		mi.mesh = ParkProps.bridge(sz.x, sz.y)
+		mi.mesh = BigProps.pier(sz.x, sz.y) if maxf(sz.x, sz.y) > 30.0 else ParkProps.bridge(sz.x, sz.y)
 		mi.material_override = _solid_mat
 		mi.position = Vector3(c.x, 0.0, c.y)
 		mi.rotation.y = -_def.bridge_angles[i]
@@ -200,6 +210,23 @@ func _build_blockers() -> void:
 				_add("boulder", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s * 0.9, s)), Vector3(c.x, 0, c.y)), 1.0)
 			"lamp":
 				_add("lamp", Transform3D(Basis(Vector3.UP, _rng.randf() * TAU), Vector3(c.x, 0, c.y)), 1.0)
+			"pgrove":
+				var s := c.z / 2.0 * _rng.randf_range(0.95, 1.12)
+				_add("pgrove", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(c.x, 0, c.y)), _rng.randf_range(0.9, 1.0))
+			"standing_stone":
+				_add("standing_stone", Transform3D(_bs(_rng.randf() * TAU, Vector3.ONE * _rng.randf_range(0.9, 1.15)), Vector3(c.x, 0, c.y)), _rng.randf_range(0.9, 1.0))
+			"stall":
+				_stall_pending.append(Vector2(c.x, c.y))
+			"wheel_base":
+				_wheel = Vector2(c.x, c.y)
+				_add("wheel_frame", Transform3D(Basis.IDENTITY, Vector3(c.x, 0, c.y)), 1.0)
+				_rotor = MeshInstance3D.new()
+				_rotor.mesh = BigProps.wheel_rotor()
+				_rotor.material_override = _solid_mat
+				_rotor.position = Vector3(c.x, 7.4, c.y)
+				add_child(_rotor)
+			"tower_ruin":
+				_add("tower_ruin", Transform3D(Basis(Vector3.UP, 0.4), Vector3(c.x, 0, c.y)), 1.0)
 	for i in _def.box_centers.size():
 		var c := _def.box_centers[i]
 		var h := _def.box_halves[i]
@@ -210,6 +237,15 @@ func _build_blockers() -> void:
 			"bench":
 				var face := _bench_facing(c, a)
 				_add("bench", Transform3D(Basis(Vector3.UP, face), Vector3(c.x, 0, c.y)), 1.0)
+			"hedge":
+				_add("hedge_seg", Transform3D(_bs(-a, Vector3(h.x * 2.0, 1.0, h.y / 1.3)), Vector3(c.x, 0, c.y)), _rng.randf_range(0.92, 1.0))
+	for sp in _stall_pending:   # market stalls face the wheel
+		var face := 0.0
+		if _wheel != Vector2.INF:
+			var d := _wheel - sp
+			face = atan2(-d.x, -d.y)
+		_add("stall", Transform3D(Basis(Vector3.UP, face), Vector3(sp.x, 0, sp.y)), 1.0)
+	_stall_pending.clear()
 
 ## Yaw for a bench whose long axis is `a`: seat toward the pond when it is near, else toward the map centre.
 func _bench_facing(c: Vector2, a: float) -> float:
@@ -313,6 +349,12 @@ func _decor_ok(p: Vector2, r: float) -> bool:
 	for c in _def.clearings:
 		if p.distance_to(Vector2(c.x, c.y)) < c.z + 1.5:
 			return false
+	if _big:   # no grass on the pier / bridge decks
+		for i in _def.bridge_centers.size():
+			var l := (p - _def.bridge_centers[i]).rotated(-_def.bridge_angles[i])
+			var h := _def.bridge_sizes[i] * 0.5 + Vector2(0.6, 0.6)
+			if absf(l.x) < h.x and absf(l.y) < h.y:
+				return false
 	return true
 
 func _scatter_point() -> Vector2:
@@ -321,7 +363,8 @@ func _scatter_point() -> Vector2:
 
 func _build_decor() -> void:
 	# Grass tufts in clusters, plus a thin even sprinkle.
-	for k in 380:
+	var area_k := _col.bounds.get_area() / 7400.0 if _big else 1.0   # big maps: scatter scales with the area
+	for k in int(380 * area_k):
 		var c := _scatter_point()
 		for j in _rng.randi_range(2, 6):
 			var p := c + Vector2(_rng.randf_range(-1.6, 1.6), _rng.randf_range(-1.6, 1.6))
@@ -330,7 +373,7 @@ func _build_decor() -> void:
 				_add("tuft", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(p.x, 0, p.y)),
 					_rng.randf_range(0.8, 1.0), false)
 	# Flower patches: cream and buttercup clusters.
-	for k in 70:
+	for k in int(70 * area_k):
 		var c := _scatter_point()
 		var kind := "flower_cream" if k % 2 == 0 else "flower_gold"
 		for j in _rng.randi_range(3, 6):
@@ -339,7 +382,7 @@ func _build_decor() -> void:
 				var s := _rng.randf_range(0.8, 1.2)
 				_add(kind, Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(p.x, 0, p.y)), 1.0, false)
 	# Flush path stones.
-	for k in 55:
+	for k in int(55 * area_k):
 		var c := _scatter_point()
 		for j in _rng.randi_range(2, 4):
 			var p := c + Vector2(_rng.randf_range(-1.2, 1.2), _rng.randf_range(-1.2, 1.2))
@@ -375,11 +418,22 @@ func _mesh_for(kind: String) -> Mesh:
 		"flower_gold": return ParkProps.flower(ParkProps.GOLD, ParkProps.PETAL)
 		"stone": return ParkProps.stone()
 		"lily": return ParkProps.lily()
+		"pgrove": return BigProps.pine_grove()
+		"hedge_seg": return BigProps.hedge_seg()
+		"stall": return BigProps.stall()
+		"crate": return BigProps.crate()
+		"wheel_frame": return BigProps.wheel_frame()
+		"standing_stone": return BigProps.standing_stone()
+		"stepping_stone": return BigProps.stepping_stone()
+		"tower_ruin": return BigProps.tower_ruin()
+		"reeds": return BigProps.reeds()
+		"flower_bed_a": return BigProps.flower_bed(Color("#FFF1D5"), Color("#E8BF55"))
+		"flower_bed_b": return BigProps.flower_bed(Color("#E78BB5"), Color("#B69BE8"))
 	return null
 
 func _add(kind: String, xf: Transform3D, tint: float, shadow := true) -> void:
 	if not _inst.has(kind):
-		var decor := kind in ["tuft", "flower_cream", "flower_gold", "stone", "lily"]
+		var decor := kind in DECOR_KINDS
 		_inst[kind] = {"mesh": _mesh_for(kind), "mat": _decor_mat if decor else _solid_mat,
 			"xf": [], "tint": PackedColorArray(), "shadow": shadow and not decor}
 	var d: Dictionary = _inst[kind]
@@ -387,6 +441,9 @@ func _add(kind: String, xf: Transform3D, tint: float, shadow := true) -> void:
 	d["tint"].append(Color(tint, tint, tint, 1.0))
 
 func _flush_instances() -> void:
+	if _big:
+		MapKit.flush_chunked(self, _inst, DECOR_KINDS, ["tuft", "flower_cream", "flower_gold", "flower_bed_a", "flower_bed_b"])
+		return
 	for kind in _inst:
 		var d: Dictionary = _inst[kind]
 		var xfs: Array = d["xf"]
@@ -551,7 +608,7 @@ func _build_wake() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = pool.mm
 		mmi.material_override = mat
-		mmi.custom_aabb = AABB(Vector3(-80, -1, -80), Vector3(160, 3, 160))
+		mmi.custom_aabb = AABB(Vector3(-260, -1, -260), Vector3(520, 3, 520))
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 	_splash = CPUParticles3D.new()
@@ -579,6 +636,8 @@ func _build_wake() -> void:
 	add_child(_splash)
 
 func _process(delta: float) -> void:
+	if _rotor != null:
+		_rotor.rotation.z -= delta * 0.18
 	if _v_pool == null:
 		return
 	var p: PlayerState = Sim.players.get(Sim.local_player_id)
@@ -612,3 +671,112 @@ func _process(delta: float) -> void:
 	# Wakes fade fast once the player is back on dry land.
 	_v_pool.update(delta, 1.0 if in_water else 4.0)
 	_ring_pool.update(delta, 1.0)
+
+# --- big map (data-driven: only runs when def.boss_arena.z > 0) -----------------------------------------------
+
+func _tint_poly(name: String) -> PackedVector2Array:
+	for i in _def.tint_names.size():
+		if _def.tint_names[i] == name:
+			return _def.tints[i]
+	return PackedVector2Array()
+
+## District tints, road ribbons and the hilltop contour rings, drawn flat just above the lawn.
+func _build_big_ground() -> void:
+	for i in _def.tints.size():
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = _def.tint_colors[i]
+		mat.roughness = 1.0
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var mi := MeshInstance3D.new()
+		mi.mesh = MapKit.poly_mesh([_def.tints[i]], 0.006)
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+	var road_l: Array = []
+	var road_w: Array = []
+	var ring_l: Array = []
+	var ring_w: Array = []
+	for i in _def.roads.size():
+		var l := MapKit.resample(_def.roads[i], 2.5)
+		if _def.road_kinds[i] == "ring":
+			ring_l.append(l)
+			ring_w.append(_def.road_widths[i])
+		else:
+			road_l.append(l)
+			road_w.append(_def.road_widths[i])
+	var edge_w: Array = []
+	for w in road_w:
+		edge_w.append(w + 0.9)
+	_flat(MapKit.strip_mesh(road_l, edge_w, 0.012), Color("#B78B60"))
+	_flat(MapKit.strip_mesh(road_l, road_w, 0.02), Color("#E6CB96"))
+	_flat(MapKit.strip_mesh(ring_l, ring_w, 0.016), Color("#7D9A62"))
+
+func _flat(mesh: Mesh, col: Color) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 1.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+func _poly_points(poly: PackedVector2Array, count: int) -> Array[Vector2]:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in poly:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var out: Array[Vector2] = []
+	var tries := 0
+	while out.size() < count and tries < count * 30:
+		tries += 1
+		var p := Vector2(_rng.randf_range(lo.x, hi.x), _rng.randf_range(lo.y, hi.y))
+		if Geometry2D.is_point_in_polygon(p, poly):
+			out.append(p)
+	return out
+
+## Stepping stones, reeds on the lake shore, flower beds in the meadow, undergrowth in the pines, crates at the fair.
+func _build_big_decor() -> void:
+	for i in _def.prop_kinds.size():
+		var o := i * 4
+		var sc := _def.prop_xf[o + 3]
+		_add(_def.prop_kinds[i], Transform3D(_bs(_def.prop_xf[o + 2], Vector3(sc, sc, sc)), Vector3(_def.prop_xf[o], 0.0, _def.prop_xf[o + 1])), 1.0, false)
+	for i in _def.water.size():   # reeds: lake and pond shores
+		if _def.water_names[i] != "lake" and _def.water_names[i] != "pond":
+			continue
+		var poly := _def.water[i]
+		for k in range(0, poly.size(), 3):
+			var a := poly[k]
+			var b := poly[(k + 1) % poly.size()]
+			var t := (b - a).normalized()
+			var nrm := Vector2(-t.y, t.x)
+			if Geometry2D.is_point_in_polygon(a + nrm * 0.5, poly):
+				nrm = -nrm
+			var p := a + nrm * 0.8
+			if _decor_ok(p, 0.4) and _rng.randf() < 0.5:
+				var s := _rng.randf_range(0.8, 1.3)
+				_add("reeds", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(p.x, 0, p.y)), 1.0, false)
+	var meadow := _tint_poly("meadow")
+	if meadow.size() > 2:
+		for p in _poly_points(meadow, 70):
+			if _decor_ok(p, 1.0):
+				var s := _rng.randf_range(0.9, 1.4)
+				_add("flower_bed_a" if _rng.randf() < 0.5 else "flower_bed_b", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(p.x, 0, p.y)), 1.0, false)
+		for p in _poly_points(meadow, 60):
+			for j in 5:
+				var q := p + Vector2(_rng.randf_range(-1.5, 1.5), _rng.randf_range(-1.5, 1.5))
+				if _decor_ok(q, 0.2):
+					var s := _rng.randf_range(0.8, 1.3)
+					_add("flower_cream" if j % 2 == 0 else "flower_gold", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(q.x, 0, q.y)), 1.0, false)
+	var pines := _tint_poly("pines")
+	if pines.size() > 2:   # walk-through undergrowth: low bushes, not blockers
+		for p in _poly_points(pines, 90):
+			if _decor_ok(p, 0.6):
+				var s := _rng.randf_range(0.7, 1.2)
+				_add("bush", Transform3D(_bs(_rng.randf() * TAU, Vector3(s, s, s)), Vector3(p.x, 0, p.y)), _rng.randf_range(0.7, 0.9), false)
+	var fair := _tint_poly("fair")
+	if fair.size() > 2:
+		for p in _poly_points(fair, 40):
+			if _decor_ok(p, 0.8) and (_wheel == Vector2.INF or p.distance_to(_wheel) > 6.0):
+				_add("crate", Transform3D(_bs(_rng.randf() * TAU, Vector3.ONE * _rng.randf_range(0.8, 1.1)), Vector3(p.x, 0, p.y)), 1.0, false)

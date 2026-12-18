@@ -208,7 +208,7 @@ class MapCard extends Control:
 		_holder.add_child(col)
 		col.add_child(_label(info.tag, 17, info.color, 0))
 		col.add_child(_label(info.name, 40, Color.WHITE, 0))
-		col.add_child(_label(info.blurb, 18, Color(1, 1, 1, 0.85), 0))
+		pass # blurb hidden (user request)  #col.add_child(_label(info.blurb, 18, Color(1, 1, 1, 0.85), 0))
 		mouse_entered.connect(func(): _hover = true; _refresh())
 		mouse_exited.connect(func(): _hover = false; _refresh())
 		focus_entered.connect(_refresh)

@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_living_conduit.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "living_conduit"
+display_name = "Living Conduit"
+kind = 4
+color = Color(0.7, 1.0, 0.45, 1)
+icon_shape = "living_conduit"
+cooldown = 1.0
+damage = 260.0
+radius = 3.6
+range = 8.0
+count = 2
+count_every = 3
+falloff = 0.85
+status_time = 1.6
+fx_count = 2
+fx_power = 0.8
+fx_radius = 4.0
+ability = "conduit"
+blurb = "Lightning roots what it hits, and every rooted foe conducts it on to its neighbours."
+max_level = 5
+fusion_parents = PackedStringArray("chain_spark", "thornline")
+icon = ExtResource("2")

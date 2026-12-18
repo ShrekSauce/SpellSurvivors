@@ -99,6 +99,7 @@ var freeze_t := 0.0                       # freeze pickup: while > 0 every enemy
 ## Set by Sim: called when a hit would kill a player; returns true if something (second wind) saved them.
 var on_lethal: Callable
 var speed_mult := 1.0                     # global enemy speed multiplier (time ramp), set by Sim each tick
+var contact_damage_mult := 1.0            # contact damage growth over the run (WaveConfig.damage_growth_per_min), set by WaveDirector
 var map: MapCollision                      # set by Sim; walls, water slow and blockers
 var hazards: HazardManager                 # set by Sim; telegraphed attacks, puddles and rocks
 var rng_haz: SimRng                        # hazard targeting (spitter scatter, meteor spots): a seeded stream set by Sim
@@ -479,7 +480,7 @@ func _contact_damage(dt: float, players: Dictionary) -> void:
 				continue
 			if pl.pos.distance_to(pos[j]) > _t_radius[t] + PlayerState.RADIUS:
 				continue
-			var dmg := _t_damage[t] * (defs[t].elite_damage_mult if elite[j] else 1.0)
+			var dmg := _t_damage[t] * contact_damage_mult * (defs[t].elite_damage_mult if elite[j] else 1.0)
 			hurt_player(pl, dmg, t, pos[j])
 			if (mods[j] & MOD_VAMPIRIC) != 0:
 				hp[j] = minf(hp_max[j], hp[j] + hp_max[j] * VAMPIRIC_HEAL)
@@ -489,6 +490,7 @@ func _contact_damage(dt: float, players: Dictionary) -> void:
 func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.INF) -> void:
 	dmg = maxf(1.0, dmg - pl.armor) # armor tome: flat reduction, a hit always deals at least 1
 	pl.stats.damage_taken += minf(dmg, pl.hp)
+	pl.stats.taken_by_type[enemy_type] = pl.stats.taken_by_type.get(enemy_type, 0.0) + minf(dmg, pl.hp)
 	pl.hp -= dmg
 	pl.hurt_cd = PlayerState.CONFIG.hurt_cooldown
 	pl.hurt_flash = PlayerState.HURT_FLASH_TIME
@@ -556,6 +558,42 @@ func bomb(center: Vector2, r: float, owner: int, elite_dmg: float) -> int:
 		last_hit_owner[j] = owner
 		hits += 1
 	return hits
+
+## Up to `k` rooted, living enemies within `r` of `center` (nearest first).
+func rooted_near(center: Vector2, r: float, k: int) -> PackedInt32Array:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	var found: Array = []
+	for q in n:
+		var j := _near[q]
+		if hp[j] > 0.0 and root_t[j] > 0.0 and center.distance_to(pos[j]) <= r:
+			found.append([center.distance_squared_to(pos[j]), j])
+	found.sort_custom(func(a, b): return a[0] < b[0])
+	var out := PackedInt32Array()
+	for e in found:
+		if out.size() >= k:
+			break
+		out.append(e[1])
+	return out
+
+## The run-start landing: every ordinary enemy within `r` dies on the spot (credited to `owner`, so the kill, death effects and
+## gems are the normal ones); elites lose `elite_frac` of their max hp and are thrown back; bosses are only pushed.
+func landing_blast(center: Vector2, r: float, owner: int, elite_frac: float) -> void:
+	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
+	for k in n:
+		var j := _near[k]
+		if hp[j] <= 0.0 or center.distance_to(pos[j]) > r + _t_radius[type[j]] or _t_unkill[type[j]] != 0:
+			continue
+		if elite[j] == 0:
+			hp[j] = 0.0
+			last_hit_owner[j] = owner
+			flash[j] = FLASH_TIME
+			continue
+		if elite[j] == 1:
+			hp[j] = maxf(1.0, hp[j] - hp_max[j] * elite_frac)
+			flash[j] = FLASH_TIME
+		var off := pos[j] - center
+		var l := off.length()
+		vel[j] += (off / l if l > 0.001 else Vector2.RIGHT) * 9.0
 
 ## Shoves every enemy within `r` of `center` away from it (a velocity impulse, so it plays out through the normal move).
 func knockback(center: Vector2, r: float, strength: float) -> void:
@@ -1010,6 +1048,8 @@ func _boss_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: f
 		boss_phase.emit(ph, p)
 	var to := (best - p) / maxf(dist, 0.001)
 	spd *= 1.0 + 0.2 * phase[i]
+	if d.boss_kind == 1:
+		return _sexton_desire(i, t, p, best, dist, to, spd, dt, d)
 	match state[i]:
 		ST_ROAR:
 			timer[i] -= dt
@@ -1120,6 +1160,145 @@ func _boss_meteor(i: int, t: int, best: Vector2, d: EnemyDef) -> void:
 			hazards.spawn_circle(tgt, d.meteor_radius, d.meteor_delay, d.meteor_damage, HazardManager.Style.FIRE, t,
 				HazardManager.F_SKY)
 			return
+
+# ---- Hollow Sexton (boss_kind 1): the graveyard's final boss. Same shell as the King (phases at 66% / 33%, ROAR on a
+# phase change, every attack a hazard telegraph first) with its own five attacks. Cycle per phase:
+#   P1: graves, spade, toll   P2: graves, raise, spade, toll   P3: dirge, graves, spade, raise, toll
+const SA_GRAVES := 0.0   # open graves: red circles that leave purple mist zones
+const SA_SPADE := 1.0    # spade fan: a tracking red line plus two fixed ones
+const SA_TOLL := 2.0     # bell toll: a circle around him, then a ring of circles; the band between them is safe
+const SA_RAISE := 3.0    # raise dead: no-damage purple grave marks; when they fill, ghouls climb out
+const SA_DIRGE := 4.0    # dirge: a spiral of circles tolled outward from him (ST_RAIN)
+const SEXTON_CYCLES := [[0, 1, 2], [0, 3, 1, 2], [4, 0, 1, 3, 2]]
+const SEXTON_MIST_LIFE := 3.5
+const SEXTON_MIST_DPS := 7.0
+const SEXTON_DIRGE_STEPS := 15
+const SEXTON_DIRGE_GAP := 0.24
+const SEXTON_RAISE_MARKS := 5
+const SEXTON_RAISE_ADDS := 2          # ghouls per grave mark
+var _sexton_marks: Array = []         # grave marks of the Raise Dead in progress (one Sexton at a time)
+var _sexton_step := 0
+
+func _sexton_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: Vector2, spd: float, dt: float, d: EnemyDef) -> Vector2:
+	match state[i]:
+		ST_ROAR:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+				timer[i] = 1.2
+			return Vector2.ZERO
+		ST_TELEGRAPH:
+			timer[i] -= dt
+			if timer[i] > 0.0:
+				return Vector2.ZERO
+			if aux[i] == SA_RAISE:
+				_sexton_raise(d)
+			state[i] = ST_RECOVER
+			timer[i] = 0.9 - 0.15 * phase[i]
+			return Vector2.ZERO
+		ST_RAIN:   # the dirge
+			timer[i] -= dt
+			aux[i] -= dt
+			if aux[i] <= 0.0 and _sexton_step < SEXTON_DIRGE_STEPS:
+				aux[i] += SEXTON_DIRGE_GAP
+				_sexton_toll_spiral(i, t, p, d)
+			if timer[i] <= 0.0:
+				state[i] = ST_RECOVER
+				timer[i] = 1.0
+			return Vector2.ZERO
+		ST_RECOVER:
+			timer[i] -= dt
+			if timer[i] <= 0.0:
+				state[i] = ST_APPROACH
+				timer[i] = 3.2 - 0.5 * phase[i]
+			return Vector2.ZERO
+	timer[i] -= dt
+	if timer[i] <= 0.0 and hazards != null:
+		_sexton_attack(i, t, p, best, dist, to, d)
+	if state[i] != ST_APPROACH:
+		return Vector2.ZERO
+	return to * spd if dist > 3.0 else Vector2.ZERO
+
+func _sexton_attack(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: Vector2, d: EnemyDef) -> void:
+	var cycle: Array = SEXTON_CYCLES[phase[i]]
+	var kind: int = cycle[cyc[i] % cycle.size()]
+	cyc[i] += 1
+	heading[i] = to.angle()
+	state[i] = ST_TELEGRAPH
+	aux[i] = float(kind)
+	match kind:
+		0:   # open graves: one under the player's feet (led a little), the rest ringed around it
+			var tgt := best + _cur_tv * 0.3
+			var dly := maxf(d.slam_delay, hazards.fair_delay(d.grave_radius))
+			var n := 3 + phase[i]
+			var a0 := (rng_haz.randf() * TAU) if rng_haz != null else float(cyc[i])
+			for k in n + 1:
+				var at := tgt if k == 0 else tgt + Vector2.from_angle(a0 + TAU * (k - 1) / n) * (d.grave_radius * 2.0 + 2.0)
+				if map != null and not map.spawn_ok(at, 0.4):
+					continue
+				var h := hazards.spawn_circle(at, d.grave_radius, dly + 0.12 * k, d.slam_damage * 0.85, HazardManager.Style.BOSS, t)
+				if h >= 0:
+					hazards.puddle_t[h] = SEXTON_MIST_LIFE
+					hazards.puddle_r[h] = d.grave_radius * 1.1
+					hazards.puddle_dps[h] = SEXTON_MIST_DPS
+			timer[i] = dly + 0.12 * n
+		1:   # spade fan: the middle line swings after the player until it locks, the flanking two stay where they are
+			var dly := maxf(d.boss_charge_delay, d.spade_half_width / hazards.player_speed + 0.7)
+			hazards.spawn_line(p, to, d.spade_length, d.spade_half_width, dly, d.slam_damage * 1.1, HazardManager.Style.BOSS, t, 0.9, 0.7)
+			for s in [-1.0, 1.0]:
+				hazards.spawn_line(p, to.rotated(s * 0.62), d.spade_length, d.spade_half_width, dly + 0.5, d.slam_damage * 1.1,
+					HazardManager.Style.BOSS, t)
+			timer[i] = dly + 0.5
+		2:   # bell toll
+			var dly := maxf(d.slam_delay, hazards.fair_delay(d.toll_radius)) + 0.1
+			hazards.spawn_circle(p, d.toll_radius, dly, d.slam_damage, HazardManager.Style.BOSS, t)
+			var ring_at := d.toll_radius + 4.8
+			var n := 8
+			var a0 := (rng_haz.randf() * TAU) if rng_haz != null else float(cyc[i])
+			var rd := maxf(dly + 1.0, hazards.fair_delay(d.grave_radius))
+			for k in n:
+				var at := p + Vector2.from_angle(a0 + TAU * k / n) * ring_at
+				if map == null or map.spawn_ok(at, 0.4):
+					hazards.spawn_circle(at, d.grave_radius, rd, d.slam_damage * 0.85, HazardManager.Style.BOSS, t)
+			timer[i] = rd
+		3:   # raise dead: purple marks that deal nothing; ghouls climb out when they fill
+			_sexton_marks.clear()
+			var dly := maxf(2.0, hazards.fair_delay(1.2))
+			var a0 := (rng_haz.randf() * TAU) if rng_haz != null else float(cyc[i])
+			for k in SEXTON_RAISE_MARKS:
+				var at := best + Vector2.from_angle(a0 + TAU * k / SEXTON_RAISE_MARKS) * 6.5
+				if map == null or map.spawn_ok(at, 0.5):
+					hazards.spawn_circle(at, 1.3, dly, 0.0, HazardManager.Style.POISON, t, HazardManager.F_MARKER)
+					_sexton_marks.append(at)
+			timer[i] = dly
+		_:   # dirge
+			_sexton_step = 0
+			state[i] = ST_RAIN
+			timer[i] = SEXTON_DIRGE_STEPS * SEXTON_DIRGE_GAP + 0.4
+			aux[i] = 0.0
+
+## One toll of the dirge: two circles on opposite arms of a spiral that winds outward from the Sexton.
+func _sexton_toll_spiral(i: int, t: int, p: Vector2, d: EnemyDef) -> void:
+	var r := 3.5 + _sexton_step * 0.85
+	var a := heading[i] + _sexton_step * 0.62
+	for arm in 2:
+		var at := p + Vector2.from_angle(a + arm * PI) * r
+		if map == null or map.spawn_ok(at, 0.4):
+			hazards.spawn_circle(at, d.meteor_radius, d.meteor_delay + 0.2, d.meteor_damage, HazardManager.Style.BOSS, t)
+	_sexton_step += 1
+
+func _sexton_raise(d: EnemyDef) -> void:
+	if d.add_def == null:
+		return
+	var tid := defs.find(d.add_def)
+	if tid < 0:
+		return
+	for at in _sexton_marks:
+		if count + _spawn_q.size() >= SUMMON_CAP:
+			break
+		for k in SEXTON_RAISE_ADDS:
+			_spawn_q.append([tid, at + Vector2.from_angle(k * PI) * 0.6, 0, 1.0])
+	_sexton_marks.clear()
 
 ## Elite modifiers that act every tick (Molten trail, Summoner adds).
 func _mod_tick(i: int, md: int, p: Vector2, dt: float) -> void:

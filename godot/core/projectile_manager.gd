@@ -23,11 +23,16 @@ const F_SPLIT := 1     # splits into two small shots on its first hit
 const F_BLAST := 2     # a small blast where it ends
 const F_HOMING := 4    # steers toward the nearest enemy
 const F_CHILD := 8     # already a split-off (never splits again)
+const F_SHATTER := 16  # Shatter Shot: bursts into a frost nova on every hit
+const F_SEED := 32     # Seed Shot: plants a thorn bush where it ends
 
 ## Presentation event: a projectile damaged an enemy (pos, spell id, spell level).
 signal hit(pos: Vector2, spell_id: String, level: int)
 ## A blast augment went off (pos, radius, spell id).
 signal blasted(pos: Vector2, radius: float, spell_id: String)
+## Fused-spell projectile effects, turned into zones / blasts by SpellSystem: (pos, damage, owner, spell id, level).
+signal shattered(pos: Vector2, dmg: float, owner: int, spell_id: String, level: int)
+signal seeded(pos: Vector2, owner: int, spell_id: String, level: int)
 
 var _enemies: EnemyManager
 var _arena_half: float
@@ -71,6 +76,8 @@ func tick(dt: float) -> void:
 			if j >= 0:
 				_enemies.damage_enemy(j, damage[i], owner[i], src[i])
 				hit.emit(_enemies.pos[j], src[i], level[i])
+				if (aug[i] & F_SHATTER) != 0:
+					shattered.emit(_enemies.pos[j], damage[i], owner[i], src[i], level[i])
 				if (aug[i] & F_SPLIT) != 0 and (aug[i] & F_CHILD) == 0:
 					_split(i, _enemies.uid[j])
 					aug[i] = aug[i] & ~F_SPLIT
@@ -79,6 +86,8 @@ func tick(dt: float) -> void:
 				pierce[i] -= 1
 				dead = pierce[i] < 0
 		if dead:
+			if (aug[i] & F_SEED) != 0 and not out:
+				seeded.emit(pos[i], owner[i], src[i], level[i])
 			if (aug[i] & F_BLAST) != 0 and not out:
 				_enemies.blast(pos[i], aug_r[i], damage[i] * Augments.BLAST_DAMAGE, owner[i], src[i])
 				blasted.emit(pos[i], aug_r[i], src[i])

@@ -17,6 +17,9 @@ Status: **implemented in phase 4** (2026-12-16; design 2026-12-15). Tunable numb
 | Pulsing outline on the enemy | It's about to explode or do something on death. |
 | Purple swirl on the ground | A persistent zone (poison, curse) appears here. |
 
+## Claimed ground (2026-12-17, playtest pass)
+Standing still is punished by the map itself, not by an enemy: a wizard who stays inside a 2.2 m circle for 6 s (shortening to 4.5 s late) gets a telegraphed strike on the spot (1.9 m radius, at least the walk-out time of warning, orange DANGER circle) that leaves a short puddle. Any movement resets it, so it can never hit a walker. Numbers: `WaveConfig.claim_*`, code `Sim._tick_claims`.
+
 ## Hazard types (building blocks, reusable by many enemies)
 1. **Ground slam:** a circle telegraph, then burst damage. *(Brute)*
 2. **Line charge:** a straight dash that's already in the game. *(Charger)*
@@ -62,6 +65,29 @@ Any enemy can roll 1 modifier, or 2 late in a run or on events, with the modifie
   - P1: slams with circle telegraphs.
   - P2: charges across the map, leaving rock walls behind.
   - P3: enraged meteor rain with lots of landing circles, while the horde keeps coming.
+
+## The Hollow Sexton (Graveyard boss, 19:00)
+Status: **implemented** (content pass, 2026-12-17). Data: `content/enemies/hollow_sexton.tres` (`boss_kind = 1`), the map points at it with `MapDef.boss` (graveyard only; the park keeps the Brute King; `WaveDirector.boss_override`). Script: `EnemyManager._sexton_desire` and friends. Model: `tools/build_models_p6.gd` (`models/build.sh` runs it) -> `models/hollow_sexton.mesh.res`, 822 tris, drawn at scale 1 like the King.
+
+**Theme.** The dead groundskeeper of the cemetery: a tall hooded wraith, near-black robe, an empty face with two green eyes, bone ribs through the chest, an iron **spade** planted in his right hand and a bronze **bell-lantern** on a hook staff in his left. Three souls circle him. Ghost green + bone + bronze on a dark robe, so he is the one cold-green, bright-bronze thing against the teal ground and the plum horde.
+
+**Shell (same as the King).** 700 base HP (the same boss multipliers), phases at 66% / 33% (a short ROAR pause on each change, `boss_phase` event, +20% speed per phase), killing him wins the run, still alive at 20:00 means Shades. He drifts toward you slowly and **stands still while any telegraph is filling**.
+
+**Telegraph language (unchanged).** Red = damage lands here. Purple filled circle with no red edge = a grave mark: harmless itself. A purple swirl that stays = a mist zone.
+
+| Attack | What you see | Safe spot | From |
+|---|---|---|---|
+| **Open Graves** | one red circle under you (led a little) plus 3 more (4 in P2, 5 in P3) ringed around it, filling one after another. Each burst leaves a purple mist zone (7 dps, 3.5 s) | outside every circle; the zones are the lasting cost, so move off them | P1 |
+| **Spade Fan** | three red lines from him: the middle one swings after you, then locks 0.7 s before it fires; the two others stay at +-35 deg and fire 0.5 s later | between the lines, or step sideways out of the locked one | P1 |
+| **Bell Toll** | a big red circle around him (r 5.5), and 8 smaller red circles on a ring around it (r about 10) | first leave the inner circle, then stand in the **band between the inner circle and the ring** (or in a gap between ring circles) | P1 |
+| **Raise Dead** | 5 purple grave marks around you (no damage); when they fill, 2 ghouls climb out of each | kill or kite the ghouls; you are never hit by the marks | P2 |
+| **Dirge** | he stops and tolls: two arms of red circles wind outward from him in a spiral, one every 0.24 s (15 steps, r 3.5 to 15) | the gaps between the arms; because the circles appear in order, moving along the spiral keeps you clear | P3 |
+
+Attack order (repeats): **P1** graves, spade, toll. **P2** graves, raise dead, spade, toll. **P3** dirge, graves, spade, raise dead, toll. The pause between attacks shrinks by 0.5 s per phase.
+
+**Fairness.** Every circle uses `HazardManager.fair_delay` (never shorter than the walk out of it plus a margin), every line is at least its half width / player speed + 0.2 s, and kit_test checks all of them while the boss fights. Damage: circles 20 to 24, lines 26, dirge circles 15 (the player has 130 HP).
+
+**Co-op.** Everything is a sim hazard or a deferred spawn, so it is host-owned and rides the existing `hazard_fired`, `boss_phase` and enemy snapshots. The aim point is the nearest player.
 
 ## Events tie-in (map events)
 Events can spawn special enemy packs: a guarded chest gets an elite with 2 modifiers, a cursed totem gets Totems plus a Warden, and a boss ring gets a mini-boss with phases.

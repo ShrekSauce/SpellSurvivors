@@ -8,10 +8,10 @@ T=${1:-90}; PORT=${2:-24690}
 LOG=${NET_TEST_LOGS:-$(mktemp -d)}
 mkdir -p "$LOG"
 timeout $((T + 60)) "$G" --headless --path . -- --host --port=$PORT --autostart=2 --netbot --netgod \
-  --down-at=40:1 --net-test=$T --netstats > "$LOG/host.log" 2>&1 &
+  --down-at=40:1 --net-test=$T --netstats --name=Sam > "$LOG/host.log" 2>&1 &
 HPID=$!
 sleep 2
-timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --netbot --net-test=$T --netstats \
+timeout $((T + 60)) "$G" --headless --path . -- --join=127.0.0.1:$PORT --netbot --net-test=$T --netstats --name=Sam --meta-loadout=hp:5,armor:4,revive:3 \
   > "$LOG/client.log" 2>&1
 wait $HPID
 
@@ -29,6 +29,10 @@ check "enemy counts match (mismatch<=2)"    '[ "${C:+1}" ] && [ "$(val "$C" enem
 check "client pick resolved"                '[ "${C:+1}" ] && [ "$(val "$C" picks)" -ge 1 ]'
 check "downed player revived (host)"        '[ "${H:+1}" ] && [ "$(val "$H" revived)" -ge 1 ]'
 check "revive seen on client"               '[ "${C:+1}" ] && [ "$(val "$C" revived)" -ge 1 ]'
+check "client meta loadout applied on the host (max HP >= 150, armor >= 4)" '[ "${H:+1}" ] && [ "$(val "$H" p1_maxhp)" -ge 150 ] && [ "$(val "$H" p1_armor)" -ge 4 ]'
+check "client meta loadout seen on the client" '[ "${C:+1}" ] && [ "$(val "$C" p1_maxhp)" -ge 150 ] && [ "$(val "$C" p1_armor)" -ge 4 ]'
+check "names: duplicate \"Sam\" is made unique and reaches the client" 'grep -q "NET roster names: Sam, Sam (2)" "$LOG/client.log" && grep -q "NET roster names: Sam, Sam (2)" "$LOG/host.log"'
+check "stats table reached the client (>= $((T / 2 * 8 / 10)) messages, own rows, whole team, damage > 0)" '[ "${C:+1}" ] && [ "$(val "$C" stats_rx)" -ge $((T / 2 * 8 / 10)) ] && [ "$(val "$C" stats_rows)" -ge 1 ] && [ "$(val "$C" stats_team)" -eq 2 ] && [ "$(val "$C" stats_dealt)" -gt 0 ]'
 check "no script errors"                    '! grep -qE "SCRIPT ERROR|^ERROR" "$LOG/host.log" "$LOG/client.log"'
 grep -hE "SCRIPT ERROR|^ERROR" -A1 "$LOG/host.log" "$LOG/client.log" | head -20
 echo "logs: $LOG"

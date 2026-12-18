@@ -65,7 +65,7 @@ var rock_age := PackedFloat32Array()
 var rock_life := PackedFloat32Array()
 var rock_count := 0
 
-var player_speed := 2.25   # set by Sim (PlayerState.CONFIG.move_speed): the speed the fairness rule uses
+var player_speed := 2.3625   # set by Sim (PlayerState.CONFIG.move_speed): the speed the fairness rule uses
 var enemies: EnemyManager
 var map: MapCollision
 

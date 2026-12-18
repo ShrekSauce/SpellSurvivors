@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Ghoul"
 max_hp = 8.0
-speed = 1.125
+speed = 1.1813
 radius = 0.45
 contact_damage = 6.0
 color = Color(0.55, 0.8, 0.45, 1)

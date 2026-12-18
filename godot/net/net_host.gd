@@ -9,6 +9,7 @@ extends Node
 ## grace period.
 
 const SNAP_EVERY := 3              # physics frames per snapshot: 60 / 3 = 20 Hz
+const STATS_EVERY := 30             # physics frames per stats-overlay message: 2 Hz (a multiple of SNAP_EVERY)
 const PICK_TIMEOUT := 20.0         # seconds a player gets to answer a pick in co-op
 const LEAVE_GRACE := 10.0          # a disconnected player's wizard stays this long, then leaves the run
 const MAX_QUEUE := 4               # buffered input commands per player (more = the client runs ahead: drop old)
@@ -72,6 +73,10 @@ func _exit_tree() -> void:
 		Sim.ticked.disconnect(_on_ticked)
 	if Sim.run_ended.is_connected(_on_run_ended):
 		Sim.run_ended.disconnect(_on_run_ended)
+
+var _relay_out_mark := 0
+var _relay_msgs_mark := 0
+var relay_msgs_s := 0.0
 
 func _clients() -> Array:
 	var out: Array = []
@@ -289,6 +294,15 @@ func _send_heads() -> void:
 			Net.s_head.rpc_id(e.peer, msg)
 			_other_bytes += var_to_bytes(msg).size()
 
+## ~2 Hz: each client gets the team table and its own per-spell table (Net.s_stats, unreliable).
+func _send_stats() -> void:
+	if frame % STATS_EVERY != 0:
+		return
+	for e in _clients():
+		var d := NetCodec.encode_stats(e.slot)
+		Net.s_stats.rpc_id(e.peer, d)
+		_other_bytes += d.size()
+
 func _send_details() -> void:
 	for id in Sim.players:
 		var d := NetCodec.player_detail(Sim.players[id])
@@ -337,8 +351,12 @@ func _physics_process(_delta: float) -> void:
 	var snap := NetCodec.encode_snapshot(frame, _acks, pick_left)
 	_encode_us += Time.get_ticks_usec() - t0
 	var clients := _clients()
-	for e in clients:
-		Net.s_snap.rpc_id(e.peer, snap)
+	if Net.is_relay():
+		if not clients.is_empty():
+			Net.s_snap.rpc(snap)   # one frame: the relay fans it out (it counts once against the relay's message quota)
+	else:
+		for e in clients:
+			Net.s_snap.rpc_id(e.peer, snap)
 	if not clients.is_empty():
 		_snap_bytes += snap.size() * clients.size()
 		_snap_n += 1
@@ -346,6 +364,7 @@ func _physics_process(_delta: float) -> void:
 		_max_snap = maxi(_max_snap, snap.size())
 	_send_details()
 	_send_heads()
+	_send_stats()
 	_report()
 
 ## --netstats: one NETSTATS line every 2 s. Wire bytes come from ENet (after compression, with headers).
@@ -358,8 +377,14 @@ func _report() -> void:
 	# Average client count over the window, so a client leaving mid-window doesn't skew the per-client numbers.
 	var nc := maxf(float(_snap_sends) / maxf(_snap_n, 1.0), 1.0)
 	var wire := 0.0
-	if Net.peer and Net.peer.host:
-		wire = Net.peer.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA)
+	if Net.peer is ENetMultiplayerPeer:
+		wire = (Net.peer as ENetMultiplayerPeer).host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA)
+	elif Net.peer is RelayPeer:
+		var rp := Net.peer as RelayPeer
+		wire = (rp.bytes_out - _relay_out_mark) * nc   # the relay fans out: a client downloads about what the host uploads
+		_relay_out_mark = rp.bytes_out
+		relay_msgs_s = (rp.msgs_out - _relay_msgs_mark) / secs
+		_relay_msgs_mark = rp.msgs_out
 	stats = {"clients": _clients().size(), "snap_avg": float(_snap_bytes) / maxf(_snap_sends, 1.0),
 		"snap_max": _max_snap, "payload_kbs": (_snap_bytes + _event_bytes + _other_bytes) / 1024.0 / secs / nc,
 		"wire_kbs": wire / 1024.0 / secs / nc, "events_kbs": _event_bytes / 1024.0 / secs / nc,
@@ -369,6 +394,8 @@ func _report() -> void:
 		print("NETSTATS host t=%.0f clients=%d enemies=%d snap_avg=%.0fB snap_max=%dB payload=%.1fKB/s/client wire=%.1fKB/s/client events=%.1fKB/s sim_ms=%.2f encode_ms=%.2f fps=%.0f rtt=%.0fms" % [
 			Sim.run_time(), stats.clients, stats.enemies, stats.snap_avg, stats.snap_max, stats.payload_kbs, stats.wire_kbs,
 			stats.events_kbs, stats.sim_ms, stats.encode_ms, stats.render_fps, stats.rtt])
+		if Net.is_relay():
+			print("NETSTATS host relay out_msgs=%.0f/s (= %.1f billed requests/s)" % [relay_msgs_s, relay_msgs_s / 20.0])
 	_snap_bytes = 0
 	_snap_n = 0
 	_snap_sends = 0

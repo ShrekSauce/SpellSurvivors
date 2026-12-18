@@ -1,14 +1,14 @@
-[gd_resource type="Resource" script_class="WaveTable" load_steps=59 format=3]
+[gd_resource type="Resource" script_class="WaveTable" load_steps=35 format=3]
 
 [ext_resource type="Script" path="res://content/wave_table.gd" id="1"]
 [ext_resource type="Script" path="res://content/wave_row.gd" id="2"]
-[ext_resource type="Resource" path="res://content/enemies/imp.tres" id="imp"]
 [ext_resource type="Resource" path="res://content/enemies/ghoul.tres" id="ghoul"]
-[ext_resource type="Resource" path="res://content/enemies/brute.tres" id="brute"]
-[ext_resource type="Resource" path="res://content/enemies/caster.tres" id="caster"]
-[ext_resource type="Resource" path="res://content/enemies/charger.tres" id="charger"]
-[ext_resource type="Resource" path="res://content/enemies/bloater.tres" id="bloater"]
+[ext_resource type="Resource" path="res://content/enemies/imp.tres" id="imp"]
 [ext_resource type="Resource" path="res://content/enemies/splitter.tres" id="splitter"]
+[ext_resource type="Resource" path="res://content/enemies/bloater.tres" id="bloater"]
+[ext_resource type="Resource" path="res://content/enemies/brute.tres" id="brute"]
+[ext_resource type="Resource" path="res://content/enemies/charger.tres" id="charger"]
+[ext_resource type="Resource" path="res://content/enemies/caster.tres" id="caster"]
 [ext_resource type="Resource" path="res://content/enemies/spitter.tres" id="spitter"]
 [ext_resource type="Resource" path="res://content/enemies/hexer.tres" id="hexer"]
 [ext_resource type="Resource" path="res://content/enemies/warden.tres" id="warden"]
@@ -18,48 +18,55 @@
 
 [sub_resource type="Resource" id="row0"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("ghoul")])
-weights = PackedFloat32Array(1.0)
-minimum = 6
-minimum_end = 15
-interval = 3.0
-group_min = 3
-group_max = 4
-elite_chance = 0.00000
-
-[sub_resource type="Resource" id="row1"]
-script = ExtResource("2")
-types = Array[Resource]([ExtResource("ghoul")])
-weights = PackedFloat32Array(1.0)
-minimum = 15
-minimum_end = 40
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter")])
+weights = PackedFloat32Array(0.973, 0.3, 0.12)
+type_delays = PackedFloat32Array(0.0, 22.0, 30.0)
+minimum = 8
+minimum_end = 20
 interval = 2.5
 group_min = 3
 group_max = 4
 elite_chance = 0.00000
+event = 2
+event_time = 42.0
+event_count = 12
+event_type = ExtResource("imp")
+
+[sub_resource type="Resource" id="row1"]
+script = ExtResource("2")
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("charger")])
+weights = PackedFloat32Array(0.917, 0.3, 0.126, 0.101, 0.1)
+type_delays = PackedFloat32Array(0.0, 0.0, 0.0, 0.0, 40.0)
+minimum = 15
+minimum_end = 36
+interval = 2
+group_min = 3
+group_max = 4
+elite_chance = 0.03000
 
 [sub_resource type="Resource" id="row2"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul")])
-weights = PackedFloat32Array(0.25, 1.0)
-type_delays = PackedFloat32Array(30.0, 0.0)
-minimum = 40
-minimum_end = 67
-interval = 2.0
-group_min = 3
-group_max = 4
-elite_chance = 0.03333
-
-[sub_resource type="Resource" id="row3"]
-script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("bloater")])
-weights = PackedFloat32Array(0.35, 1.0, 0.10)
-minimum = 67
-minimum_end = 93
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger")])
+weights = PackedFloat32Array(0.863, 0.3, 0.133, 0.103, 0.147, 0.135)
+minimum = 36
+minimum_end = 66
 interval = 1.5
 group_min = 3
 group_max = 4
-elite_chance = 0.02500
+elite_chance = 0.03000
+event = 1
+event_count = 16
+
+[sub_resource type="Resource" id="row3"]
+script = ExtResource("2")
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger")])
+weights = PackedFloat32Array(0.807, 0.3, 0.139, 0.106, 0.201, 0.177)
+minimum = 66
+minimum_end = 94
+interval = 1.5
+group_min = 3
+group_max = 4
+elite_chance = 0.03000
 event = 2
 event_time = 30.0
 event_count = 25
@@ -67,54 +74,54 @@ event_type = ExtResource("imp")
 
 [sub_resource type="Resource" id="row4"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("bloater"), ExtResource("splitter")])
-weights = PackedFloat32Array(0.35, 1.0, 0.15, 0.12, 0.10)
-minimum = 57
-minimum_end = 106
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger")])
+weights = PackedFloat32Array(0.752, 0.3, 0.145, 0.108, 0.254, 0.219)
+minimum = 60
+minimum_end = 108
 interval = 1.5
 group_min = 3
 group_max = 4
-elite_chance = 0.02500
+elite_chance = 0.03000
 event = 1
-event_count = 22
+event_count = 24
 
 [sub_resource type="Resource" id="row5"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter")])
-weights = PackedFloat32Array(0.35, 1.0, 0.25, 0.1, 0.12, 0.12, 0.07)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter")])
+weights = PackedFloat32Array(0.698, 0.3, 0.152, 0.11, 0.308, 0.261, 0.101, 0.048)
 minimum = 106
 minimum_end = 137
 interval = 1.25
 group_min = 3
 group_max = 5
-elite_chance = 0.02083
+elite_chance = 0.02080
 event = 3
 event_time = 30.0
 event_count = 3
 
 [sub_resource type="Resource" id="row6"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter")])
-weights = PackedFloat32Array(0.35, 0.95, 0.3, 0.2, 0.12, 0.12, 0.08)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter")])
+weights = PackedFloat32Array(0.642, 0.3, 0.158, 0.112, 0.362, 0.303, 0.103, 0.044)
 minimum = 137
 minimum_end = 169
-interval = 1.0
+interval = 1
 group_min = 3
 group_max = 5
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 1
-event_count = 28
+event_count = 32
 
 [sub_resource type="Resource" id="row7"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.25, 0.1, 0.12, 0.12, 0.08, 0.05)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer")])
+weights = PackedFloat32Array(0.587, 0.3, 0.164, 0.114, 0.416, 0.345, 0.105, 0.04, 0.039)
 minimum = 169
 minimum_end = 201
-interval = 1.0
+interval = 1
 group_min = 3
 group_max = 5
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 2
 event_time = 30.0
 event_count = 30
@@ -122,37 +129,36 @@ event_type = ExtResource("imp")
 
 [sub_resource type="Resource" id="row8"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.28, 0.15, 0.12, 0.12, 0.08, 0.05)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer")])
+weights = PackedFloat32Array(0.532, 0.3, 0.171, 0.117, 0.469, 0.387, 0.107, 0.036, 0.038)
 minimum = 160
 minimum_end = 264
-interval = 1.0
+interval = 1
 group_min = 3
 group_max = 5
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 1
-event_count = 34
+event_count = 38
 
 [sub_resource type="Resource" id="row9"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.28, 0.2, 0.12, 0.12, 0.08, 0.06, 0.03)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden")])
+weights = PackedFloat32Array(0.478, 0.3, 0.177, 0.119, 0.523, 0.429, 0.109, 0.032, 0.036, 0.035)
 minimum = 264
 minimum_end = 300
-interval = 1.0
+interval = 1
 group_min = 3
 group_max = 5
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 3
 event_time = 30.0
 event_count = 4
 event_totems = 1
 
-
 [sub_resource type="Resource" id="row10"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.06, 0.03)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04)
 minimum = 300
 minimum_end = 330
 interval = 0.75
@@ -160,12 +166,12 @@ group_min = 4
 group_max = 6
 elite_chance = 0.01250
 event = 1
-event_count = 40
+event_count = 44
 
 [sub_resource type="Resource" id="row11"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 330
 minimum_end = 360
 interval = 0.75
@@ -179,8 +185,8 @@ event_type = ExtResource("imp")
 
 [sub_resource type="Resource" id="row12"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 252
 minimum_end = 390
 interval = 0.75
@@ -188,12 +194,12 @@ group_min = 4
 group_max = 6
 elite_chance = 0.02500
 event = 1
-event_count = 46
+event_count = 50
 
 [sub_resource type="Resource" id="row13"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 390
 minimum_end = 420
 interval = 0.75
@@ -205,11 +211,10 @@ event_time = 30.0
 event_count = 4
 event_totems = 1
 
-
 [sub_resource type="Resource" id="row14"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 420
 minimum_end = 450
 interval = 0.75
@@ -217,18 +222,18 @@ group_min = 4
 group_max = 6
 elite_chance = 0.02500
 event = 1
-event_count = 52
+event_count = 54
 
 [sub_resource type="Resource" id="row15"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 450
 minimum_end = 492
 interval = 0.5
 group_min = 4
 group_max = 7
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 2
 event_time = 30.0
 event_count = 40
@@ -236,62 +241,61 @@ event_type = ExtResource("imp")
 
 [sub_resource type="Resource" id="row16"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 344
 minimum_end = 533
 interval = 0.5
 group_min = 4
 group_max = 7
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 1
 event_count = 58
 
 [sub_resource type="Resource" id="row17"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 533
 minimum_end = 575
 interval = 0.5
 group_min = 4
 group_max = 7
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 3
 event_time = 30.0
 event_count = 5
 event_totems = 2
 
-
 [sub_resource type="Resource" id="row18"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 575
 minimum_end = 587
 interval = 0.5
 group_min = 4
 group_max = 7
-elite_chance = 0.01667
+elite_chance = 0.01670
 event = 1
 event_count = 64
 
 [sub_resource type="Resource" id="row19"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 587
 minimum_end = 600
 interval = 0.5
 group_min = 4
 group_max = 7
-elite_chance = 0.01667
+elite_chance = 0.01670
 boss = ExtResource("brute_king")
 
 [sub_resource type="Resource" id="row20"]
 script = ExtResource("2")
-types = Array[Resource]([ExtResource("imp"), ExtResource("ghoul"), ExtResource("brute"), ExtResource("caster"), ExtResource("charger"), ExtResource("bloater"), ExtResource("splitter"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
-weights = PackedFloat32Array(0.35, 0.9, 0.35, 0.3, 0.25, 0.12, 0.12, 0.08, 0.07, 0.04, 0.06)
+types = Array[Resource]([ExtResource("ghoul"), ExtResource("imp"), ExtResource("splitter"), ExtResource("bloater"), ExtResource("brute"), ExtResource("charger"), ExtResource("caster"), ExtResource("spitter"), ExtResource("hexer"), ExtResource("warden"), ExtResource("burrower")])
+weights = PackedFloat32Array(0.45, 0.3, 0.18, 0.12, 0.55, 0.45, 0.11, 0.03, 0.035, 0.04, 0.03)
 minimum = 600
 minimum_end = -1
 interval = 0.5

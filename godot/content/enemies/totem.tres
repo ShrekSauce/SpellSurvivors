@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Totem"
 max_hp = 200.0
-speed = 0.0
+speed = 0
 radius = 0.6
 contact_damage = 0.0
 xp_value = 8
@@ -22,4 +22,4 @@ proj_damage = 8.0
 proj_radius = 0.3
 proj_life = 5.0
 ring_count = 12
-ring_speed = 2.6
+ring_speed = 2.73

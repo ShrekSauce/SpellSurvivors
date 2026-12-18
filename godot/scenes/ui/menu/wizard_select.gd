@@ -6,6 +6,8 @@ extends CanvasLayer
 ## colour. Mouse (click a card), keyboard (left / right, 1-6, Enter starts, Esc backs out) and gamepad
 ## (d-pad / stick, A starts, B backs out). Reusable: add it to a scene and call open(). It never
 ## starts the run itself, it emits `start_run(wizard_id)` so the owner can put the id into the join data.
+## Locked wizards (core/meta_progress.gd, Meta.is_unlocked) show as a black silhouette with a padlock and a gold
+## "TO UNLOCK" plate (condition + progress bar); they can be looked at but START RUN is refused for them.
 
 signal start_run(wizard_id: String)
 signal closed
@@ -85,6 +87,8 @@ func _ready() -> void:
 	_root.add_child(_go)
 	_back.pressed.connect(close)
 	_go.pressed.connect(_on_go)
+	_go.button.add_theme_stylebox_override("disabled", LiftButton._flat(Color("#d9d9d9"), 12, 3, Color("#7a7a7a"), true))
+	_go.button.add_theme_color_override("font_disabled_color", Color("#8a8a8a"))
 	_wire_focus()
 
 func _wire_focus() -> void:
@@ -110,6 +114,7 @@ func set_go_text(text: String) -> void:
 ## Shows the screen with `wizard_id` preselected.
 func open(wizard_id: String) -> void:
 	visible = true
+	refresh_locks()
 	var idx := 0
 	for i in WizardDef.all().size():
 		if WizardDef.all()[i].id == wizard_id:
@@ -123,16 +128,34 @@ func close() -> void:
 	closed.emit()
 
 func select(i: int) -> void:
+	if visible and i != selected:
+		Audio.ui("ui_select_wizard")
 	selected = clampi(i, 0, _cards.size() - 1)
 	for k in _cards.size():
 		_cards[k].set_selected(k == selected)
+	_update_go()
+
+## Re-reads Meta (unlocks and their progress) into every card.
+func refresh_locks() -> void:
+	for c in _cards:
+		c.set_lock({} if Meta.is_unlocked(c.def.id) else Meta.unlock_info(c.def.id))
+	_update_go()
+
+func _update_go() -> void:
+	if _go and not _cards.is_empty():
+		_go.button.disabled = _cards[selected].locked
 
 func selected_id() -> String:
 	return WizardDef.all()[selected].id
 
 func _on_go() -> void:
-	if visible:
-		start_run.emit(selected_id())
+	if not visible:
+		return
+	if _cards[selected].locked:
+		Audio.ui("ui_error")
+		_cards[selected].shake()   # can't start with a locked wizard
+		return
+	start_run.emit(selected_id())
 
 func _input(event: InputEvent) -> void:
 	if not visible:
@@ -158,6 +181,16 @@ class WizardCard extends Control:
 	const LIFT := 8.0
 
 	var def: WizardDef
+	var locked := false
+	var _desc: Label
+	var _el: Label
+	var _nm: Label
+	var _why: PanelContainer
+	var _why_text: Label
+	var _why_bar: ProgressBar
+	var _why_val: Label
+	var _badge: Control
+	var _model: Node3D
 	var _panel: Panel
 	var _style: StyleBoxFlat
 	var _holder: Control        # lifts on select / hover
@@ -167,6 +200,7 @@ class WizardCard extends Control:
 	var _selected := false
 	var _hover := false
 	var _tween: Tween
+	var _sil_mat: StandardMaterial3D
 
 	func setup(p_def: WizardDef, index: int) -> void:
 		def = p_def
@@ -225,12 +259,15 @@ class WizardCard extends Control:
 		col.add_theme_constant_override("separation", 0)
 		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_holder.add_child(col)
-		col.add_child(_label(def.element, 15, def.accent_color, 0))
-		col.add_child(_label(def.display_name, 32, Color.WHITE, 0))
-		var d := _label("%s · %s" % [def.spell_label, def.passive_text], 17, Color(1, 1, 1, 0.85), 0)
-		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d.custom_minimum_size = Vector2(WIDTH - 24, 0)
-		col.add_child(d)
+		_el = _label(def.element, 15, def.accent_color, 0)
+		col.add_child(_el)
+		_nm = _label(def.display_name, 32, Color.WHITE, 0)
+		col.add_child(_nm)
+		_desc = _label("%s · %s" % [def.spell_label, def.passive_text], 17, Color(1, 1, 1, 0.85), 0)
+		_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_desc.custom_minimum_size = Vector2(WIDTH - 24, 0)
+		col.add_child(_desc)
+		_build_lock_ui()
 
 		mouse_entered.connect(func(): _hover = true; _refresh())
 		mouse_exited.connect(func(): _hover = false; _refresh())
@@ -274,6 +311,7 @@ class WizardCard extends Control:
 		_spin = Node3D.new()
 		sv.add_child(_spin)
 		var model := def.model_scene.instantiate() as Node3D
+		_model = model
 		_spin.add_child(model)
 		_anim = WizardAnim.new(model)
 		var cam := Camera3D.new()
@@ -289,12 +327,111 @@ class WizardCard extends Control:
 		_spin.rotation.y += delta * (0.7 if _selected else 0.35)
 		_anim.update(delta, 0.0)
 
+	## Padlock badge + "TO UNLOCK" plate (hidden while unlocked).
+	func _build_lock_ui() -> void:
+		_badge = LockBadge.new()
+		_badge.custom_minimum_size = Vector2(44, 44)
+		_badge.size = Vector2(44, 44)
+		_badge.position = Vector2(WIDTH - 44 - 8, 8 + 8)
+		_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_badge.visible = false
+		_holder.add_child(_badge)
+		_why = PanelContainer.new()
+		var ps := StyleBoxFlat.new()
+		ps.bg_color = Color("#171a35")
+		ps.set_corner_radius_all(12)
+		ps.set_border_width_all(2)
+		ps.border_color = Color("#ffd23f")
+		ps.content_margin_left = 8
+		ps.content_margin_right = 8
+		ps.content_margin_top = 6
+		ps.content_margin_bottom = 7
+		_why.add_theme_stylebox_override("panel", ps)
+		_why.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_why.position = Vector2(8, HEIGHT - 8 - 112)
+		_why.size = Vector2(WIDTH - 16, 112)
+		_why.visible = false
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 3)
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_why.add_child(v)
+		var pill_row := CenterContainer.new()
+		pill_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pill := PanelContainer.new()
+		var pst := StyleBoxFlat.new()
+		pst.bg_color = Color("#ffd23f")
+		pst.set_corner_radius_all(99)
+		pst.content_margin_left = 9
+		pst.content_margin_right = 9
+		pst.content_margin_top = 0
+		pst.content_margin_bottom = 0
+		pill.add_theme_stylebox_override("panel", pst)
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pl := _label("TO UNLOCK", 11, NAVY, 0)
+		pill.add_child(pl)
+		pill_row.add_child(pill)
+		v.add_child(pill_row)
+		_why_text = _label("", 15, Color.WHITE, 0)
+		_why_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_why_text.custom_minimum_size = Vector2(WIDTH - 36, 38)
+		_why_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		v.add_child(_why_text)
+		_why_bar = ProgressBar.new()
+		_why_bar.show_percentage = false
+		_why_bar.max_value = 100.0
+		_why_bar.custom_minimum_size = Vector2(0, 14)
+		_why_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = NAVY_EDGE
+		bg.set_corner_radius_all(7)
+		bg.set_border_width_all(2)
+		bg.border_color = Color("#0f1128")
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color("#43d6ec")
+		fill.set_corner_radius_all(5)
+		_why_bar.add_theme_stylebox_override("background", bg)
+		_why_bar.add_theme_stylebox_override("fill", fill)
+		v.add_child(_why_bar)
+		_why_val = _label("", 13, Color("#53ecff"), 0)
+		v.add_child(_why_val)
+		_holder.add_child(_why)
+
+	## `info` = Meta.unlock_info() for a locked wizard, {} when playable.
+	func set_lock(info: Dictionary) -> void:
+		locked = not info.is_empty()
+		_badge.visible = locked
+		_why.visible = locked
+		_desc.visible = not locked
+		_el.modulate.a = 0.55 if locked else 1.0
+		_nm.modulate.a = 0.55 if locked else 1.0
+		_style.bg_color = Color("#232845") if locked else NAVY
+		if locked:
+			_why_text.text = str(info.text)
+			_why_bar.value = maxf(float(info.pct), 3.0)
+			_why_val.text = "%s / %s" % [info.have_text, info.need_text]
+		_silhouette(locked)
+		if locked and _anim:
+			_anim.showoff_every = 0.0
+
+	func _silhouette(on: bool) -> void:
+		if on and _sil_mat == null:
+			_sil_mat = StandardMaterial3D.new()
+			_sil_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_sil_mat.albedo_color = Color(0.03, 0.035, 0.075)
+		for n in _model.find_children("*", "MeshInstance3D", true, false):
+			(n as MeshInstance3D).material_override = _sil_mat if on else null
+
+	func shake() -> void:
+		var tw := create_tween()
+		for x in [8.0, -8.0, 5.0, -5.0, 0.0]:
+			tw.tween_property(_holder, "offset_left", x, 0.04)
+
 	func set_selected(on: bool) -> void:
-		if on and not _selected and _anim:
+		if on and not _selected and _anim and not locked:
 			_anim.play_showoff()
 		_selected = on
 		if _anim:
-			_anim.showoff_every = 7.0 if on else 0.0
+			_anim.showoff_every = 7.0 if (on and not locked) else 0.0
 		_refresh()
 
 	func _refresh() -> void:
@@ -318,3 +455,20 @@ class WizardCard extends Control:
 		elif event.is_action_pressed("ui_accept"):
 			accept_event()
 			activated.emit()
+
+
+## Gold round padlock badge on a locked card (mockup .badge).
+class LockBadge extends Control:
+	func _draw() -> void:
+		var c := size / 2.0
+		var r := minf(size.x, size.y) / 2.0
+		draw_circle(c + Vector2(0, 3), r - 1.0, NAVY)
+		draw_circle(c, r - 1.0, NAVY)
+		draw_circle(c, r - 4.0, Color("#ffd23f"))
+		# padlock: shackle arc + body
+		draw_arc(c + Vector2(0, -4.5), 6.0, PI, TAU, 14, NAVY, 3.0)
+		draw_line(c + Vector2(-6, -4.5), c + Vector2(-6, -1.0), NAVY, 3.0)
+		draw_line(c + Vector2(6, -4.5), c + Vector2(6, -1.0), NAVY, 3.0)
+		draw_rect(Rect2(c.x - 9, c.y - 2, 18, 13), NAVY)
+		draw_rect(Rect2(c.x - 7, c.y, 14, 9), Color("#ffd23f"))
+		draw_rect(Rect2(c.x - 1.5, c.y + 2.5, 3, 4.5), NAVY)

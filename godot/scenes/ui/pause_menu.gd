@@ -83,6 +83,7 @@ func open() -> void:
 		return
 	if not Net.is_active():   # co-op: the menu opens but the team's run goes on
 		Sim.paused = true
+	KbdNav.arm()
 	visible = true
 	_resume.grab()
 

@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Spitter"
 max_hp = 20.0
-speed = 1.1
+speed = 1.155
 radius = 0.45
 contact_damage = 3.0
 xp_value = 4
@@ -25,6 +25,6 @@ fire_range = 13.0
 glob_count = 3
 glob_radius = 1.6
 glob_delay = 1.4
-glob_damage = 7.0
+glob_damage = 3.5
 puddle_time = 4.0
-puddle_dps = 8.0
+puddle_dps = 3.0

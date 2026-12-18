@@ -33,6 +33,10 @@ func _process(_delta: float) -> void:
 		m.ring.position = at + Vector3(0, RING_Y, 0)
 		m.label.visible = id != Sim.local_player_id or pl.downed
 		m.label.position = at + Vector3(0, NAME_Y if pl.alive else 1.4, 0)
+		var nm := Net.name_of(id)
+		if m.label.text != nm:
+			m.label.text = nm
+		m.label.modulate.a = _tag_alpha(at + Vector3(0, NAME_Y, 0)) if m.label.visible and pl.alive else 1.0
 		var down := pl.downed
 		m.area.visible = down
 		m.fill.visible = down and pl.revive_progress > 0.0
@@ -46,7 +50,7 @@ func _process(_delta: float) -> void:
 			m.fill.scale = Vector3(prog, 1.0, prog)
 			m.status.position = at + Vector3(0, 2.1, 0)
 			if prog > 0.0:
-				m.status.text = "REVIVING %d%%" % roundi(prog * 100.0)
+				m.status.text = "REVIVING %s  %d%%" % [Net.name_of(id), roundi(prog * 100.0)]
 				m.status.modulate = Color("#7dff9b")
 			else:
 				m.status.text = "DOWNED  %ds" % ceili(pl.bleed_left)
@@ -62,6 +66,16 @@ func _process(_delta: float) -> void:
 				n.queue_free()
 			_markers.erase(id)
 
+## Name tags of teammates fade (not vanish) when they sit near the middle of the screen, where your own wizard and the
+## fight are, so they do not pile onto the action.
+func _tag_alpha(world: Vector3) -> float:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.is_position_behind(world):
+		return 1.0
+	var vp := get_viewport().get_visible_rect().size
+	var d := (cam.unproject_position(world) - vp * 0.5).length() / maxf(vp.y, 1.0)
+	return lerpf(0.35, 1.0, clampf((d - 0.08) / 0.17, 0.0, 1.0))
+
 func _make(id: int) -> Marker:
 	var m := Marker.new()
 	var col := Net.color_of(id)
@@ -76,7 +90,7 @@ func _make(id: int) -> Marker:
 	m.ring.material_override = _unshaded(Color(col, 0.85))
 	m.ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(m.ring)
-	m.label = _label(Net.name_of(id), col, 54)
+	m.label = _label(Net.name_of(id), col, 44)
 	add_child(m.label)
 	var disc := CylinderMesh.new()
 	disc.top_radius = Sim.REVIVE_RADIUS

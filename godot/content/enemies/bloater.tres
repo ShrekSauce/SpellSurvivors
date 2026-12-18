@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Bloater"
 max_hp = 30.0
-speed = 0.7
+speed = 0.735
 radius = 0.55
 contact_damage = 6.0
 xp_value = 3

@@ -6,11 +6,15 @@ extends Node
 ##   --settings      open the settings panel at start
 ##   --mapselect     open the map pick (the step after the wizard select)
 ##   --select        open the "Choose your wizard" screen at start (PLAY does this)
+##   --shop          open the meta shop at start;  --shop-demo  fake in-memory profile (640 gold, some ranks, partial
+##                   unlock progress; nothing is saved) for screenshots
 ##   --wizard=ID     pretend this wizard was the last pick (orbit|kiln|rime|clover)
 ##   --settings-set=WxH,fs,vol   e.g. 1600x900,0,0.4: set + save settings, then quit
 ##   --host / --join=<code|ip>   open the co-op lobby right away (see net/net.gd for the other net flags)
 ##   --lobbyshot=<png>  save a screenshot of the lobby once three players are in it, then quit
 ## Always prints "SETTINGS loaded ..." at start.
+## The launch scene is the opening cutscene (scenes/intro/intro.gd); it hands over through intro_hold / intro_ui_alpha /
+## intro_logo_visible / intro_logo_rect below. With any dev flag (or --no-intro) the cutscene skips straight to this scene.
 
 const THEME := preload("res://scenes/ui/chunky_theme.tres")
 const GAME_SCENE := "res://scenes/main.tscn"
@@ -28,12 +32,17 @@ var _hero: Node3D
 var _hero_anim: WizardAnim
 var _pedestal: Node3D
 var _ui_layer: CanvasLayer
+var _ui_root: Control   # the full-rect Control inside _ui_layer (the cutscene fades it, see intro_ui_alpha)
+var _logo: TextureRect
+var _world_root: Node3D
 var _select: WizardSelect
 var _hero_t := 0.0
 var _camera: Camera3D
 var _play: LiftButton
 var _multi: LiftButton
 var _settings_btn: LiftButton
+var _shop_btn: LiftButton
+var _shop: ShopPanel
 var _quit: LiftButton
 var _buttons: Array[LiftButton] = []
 var _panel: SettingsPanel
@@ -56,6 +65,7 @@ func _ready() -> void:
 		Sim.start_run(randi())
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 		return
+	GameSettings.wizard = Meta.resolve_wizard(GameSettings.wizard) # a saved pick that is still locked falls back to Orbit
 	Sim.map_id = "park" # the menu backdrop is the park whatever --map / the last pick says (the pick is applied at run start)
 	Sim.enter_idle() # fresh sim, frozen while the menu shows; also resets Engine.time_scale
 	_build_world()
@@ -64,6 +74,7 @@ func _ready() -> void:
 	var open_settings := false
 	var open_select := false
 	var open_map := false
+	var open_shop := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot = a.substr(7)
@@ -73,6 +84,10 @@ func _ready() -> void:
 			open_select = true
 		elif a == "--mapselect":
 			open_map = true
+		elif a == "--shop":
+			open_shop = true
+		elif a == "--shop-demo":
+			_demo_profile()
 		elif a.begins_with("--settings-set="):
 			_set_and_quit(a.substr(15))
 			return
@@ -82,7 +97,7 @@ func _ready() -> void:
 	if net_dev:
 		_net_flags_used = true
 		_open_lobby()
-		var err := Net.host() if Net.host_flag else Net.join(Net.join_target)
+		var err := Net.dev_connect()
 		if err != "":
 			_lobby.show_message(err)
 	elif Net.is_active():
@@ -93,6 +108,8 @@ func _ready() -> void:
 		Net.last_message = ""
 	elif open_settings:
 		_open_settings()
+	elif open_shop:
+		_open_shop()
 	elif open_select:
 		_on_play()
 	elif open_map:
@@ -125,6 +142,7 @@ func _process(delta: float) -> void:
 func _build_world() -> void:
 	var world := Node3D.new()
 	add_child(world)
+	_world_root = world
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.25, 0.4, 0.75)
 	sky_mat.sky_horizon_color = Color(0.85, 0.75, 0.8)
@@ -223,6 +241,7 @@ func _build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
+	_ui_root = root
 	TouchMode.apply_safe(root)
 
 	# Dark fade from the left edge.
@@ -240,33 +259,32 @@ func _build_ui() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(shade)
 
-	var logo := Label.new()
-	logo.text = "SPELL\nSURVIVORS"
-	logo.position = Vector2(76, 50)
-	logo.add_theme_font_size_override("font_size", 84)
-	logo.add_theme_color_override("font_color", Color.WHITE)
-	logo.add_theme_color_override("font_outline_color", INK)
-	logo.add_theme_constant_override("outline_size", 22)
-	logo.add_theme_color_override("font_shadow_color", INK)
-	logo.add_theme_constant_override("shadow_offset_y", 9)
-	logo.add_theme_constant_override("line_spacing", -14)
+	var logo := TextureRect.new()   # vector logo (art/logo/logo_vec_3.svg)
+	logo.texture = load("res://assets/logo/logo.png")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	logo.position = Vector2(60, 28)
+	logo.size = Vector2(480, 217)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(logo)
+	_logo = logo
 
 	var col := VBoxContainer.new()
-	col.position = Vector2(86, 330)
-	col.add_theme_constant_override("separation", 18)
+	col.position = Vector2(86, 262)
+	col.add_theme_constant_override("separation", 14)
 	root.add_child(col)
 	var w := 340.0
 	_play = LiftButton.new().setup("▶  PLAY", "ChunkyButtonGo", Vector2(w, 74), 40)
-	_multi = LiftButton.new().setup("MULTIPLAYER", "ChunkyButton", Vector2(w, 60), 28)
-	_settings_btn = LiftButton.new().setup("SETTINGS", "ChunkyButton", Vector2(w, 60), 28)
-	_quit = LiftButton.new().setup("QUIT", "ChunkyButton", Vector2(w, 60), 28)
-	for b in [_play, _multi, _settings_btn, _quit]:
+	_multi = LiftButton.new().setup("MULTIPLAYER", "ChunkyButton", Vector2(w, 58), 28)
+	_shop_btn = LiftButton.new().setup("SHOP", "ChunkyButton", Vector2(w, 58), 28)
+	_settings_btn = LiftButton.new().setup("SETTINGS", "ChunkyButton", Vector2(w, 58), 28)
+	_quit = LiftButton.new().setup("QUIT", "ChunkyButton", Vector2(w, 58), 28)
+	for b in [_play, _multi, _shop_btn, _settings_btn, _quit]:
 		col.add_child(b)
-	_buttons = [_play, _multi, _settings_btn, _quit]
+	_buttons = [_play, _multi, _shop_btn, _settings_btn, _quit]
 	_play.pressed.connect(_on_play)
 	_multi.pressed.connect(_open_lobby)
+	_shop_btn.pressed.connect(_open_shop)
 	_settings_btn.pressed.connect(_open_settings)
 	_quit.pressed.connect(func(): get_tree().quit())
 	# Keep focus on the column: no wrapping off the ends.
@@ -294,6 +312,9 @@ func _build_ui() -> void:
 	_panel = SettingsPanel.new()
 	add_child(_panel)
 	_panel.closed.connect(_on_settings_closed)
+	_shop = ShopPanel.new()
+	add_child(_shop)
+	_shop.closed.connect(_on_shop_closed)
 	_select = WizardSelect.new()
 	add_child(_select)
 	_select.start_run.connect(_on_start_run)
@@ -395,6 +416,29 @@ func _lobby_shot(path: String) -> void:
 	Net.leave(false)
 	get_tree().quit()
 
+## SHOP: the meta upgrades (the menu column and the pedestal hero step aside, like the wizard select).
+func _open_shop() -> void:
+	_ui_layer.visible = false
+	_hero.visible = false
+	_pedestal.visible = false
+	_shop.open()
+
+func _on_shop_closed() -> void:
+	_pedestal.visible = true
+	_hero.visible = true
+	_ui_layer.visible = true
+	_shop_btn.grab()
+
+## Dev (--shop-demo): an in-memory profile like the mockup's, never saved.
+func _demo_profile() -> void:
+	Meta.suppressed = true
+	Meta.unlock_all = false
+	Meta.fake_loadout = {}
+	Meta.gold = 640
+	Meta.ranks = {"hp": 3, "armor": 2, "speed": 4, "damage": 2, "luck": 1, "xp": 3, "magnet": 1, "reroll": 1, "skip": 2}
+	Meta.unlocked = []
+	Meta.progress = {"survive_time": {"orbit": 255.0}, "boss": {}, "fusions": 2, "evolved": ["bolt"]}
+
 func _open_settings() -> void:
 	for b in _buttons:
 		b.button.focus_mode = Control.FOCUS_NONE
@@ -404,6 +448,29 @@ func _on_settings_closed() -> void:
 	for b in _buttons:
 		b.button.focus_mode = Control.FOCUS_ALL
 	_settings_btn.grab()
+
+# --- opening cutscene handoff (scenes/intro/intro.gd) ----------------------------------------
+
+## The cutscene keeps the finished menu hidden (3D backdrop and UI not drawn) until its flash, so the menu's build
+## cost lands while the screen is black, and the menu costs no GPU time during the cutscene.
+func intro_hold(on: bool) -> void:
+	_world_root.visible = not on
+	_ui_layer.visible = not on
+	if not on:
+		_play.grab.call_deferred()   # a hidden button can't take focus, so the _ready grab did nothing
+
+## Fades the whole menu UI (logo, buttons, version) in or out; 0 hides it.
+func intro_ui_alpha(a: float) -> void:
+	_ui_layer.visible = a > 0.001
+	_ui_root.modulate.a = clampf(a, 0.0, 1.0)
+
+## The cutscene's own logo flies in and lands on the menu's: the menu's copy stays hidden until then.
+func intro_logo_visible(on: bool) -> void:
+	_logo.visible = on
+
+## Where the menu's logo sits on screen (canvas coordinates): the cutscene's logo lands exactly on it.
+func intro_logo_rect() -> Rect2:
+	return _logo.get_global_rect()
 
 # --- dev ------------------------------------------------------------------------------------
 

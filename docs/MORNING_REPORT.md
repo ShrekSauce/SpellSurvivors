@@ -153,5 +153,6 @@ Good morning! Overnight I worked through the gameplay roadmap (`docs/OVERNIGHT_R
   - `--king` (spawns the boss)
   - `--spawn=bloater:5`
   - `--objective=hold`
-- **Bot and stress testing:** `--bot=skilled`, `--stress=600`, `--wavetest`.
+- **Bot and stress testing:** `--bot=skilled`, `--bot=stationary` / `--bot=wander` (balance probes: never moves / walks straight lines through hordes; both pick upgrades like the skilled bot), `--stress=600`, `--wavetest`.
+- **Run start (2026-12-17):** `--no-drop` skips the run-start drop (old instant start); `--shot-ticks=N` runs exactly N physics ticks before `--shot` (the drop frames are at ticks 50 / 85 / 93 / 130).
 - **Tests:** `tests/kit_test.tscn` (500+ checks) and `tests/flow_test.tscn` both pass.

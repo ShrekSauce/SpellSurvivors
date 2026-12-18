@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_seed_shot.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "seed_shot"
+display_name = "Seed Shot"
+kind = 0
+color = Color(0.55, 0.95, 0.5, 1)
+icon_shape = "seed_shot"
+cooldown = 0.8
+damage = 110.0
+speed = 14.0
+count = 2
+radius = 0.4
+range = 9.5
+pierce = 0
+duration = 0.8
+count_every = 3
+radius_per_level = 0.04
+damage_per_level = 0.3
+status_time = 0.7
+pool_time = 3.5
+fx_power = 0.9
+fx_radius = 1.7
+ability = "seed_shot"
+blurb = "Bolts plant thorn bushes where they land: each roots and cuts foes for 3.5s."
+max_level = 5
+fusion_parents = PackedStringArray("bolt", "thornline")
+icon = ExtResource("2")

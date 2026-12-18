@@ -51,7 +51,7 @@ extends Node
 ##                   check, then quits (use with --time-scale=8 --autopick --god)
 ##   --force-rarity=a,b,c  force the rarity of level-up cards by index (e.g. rare,epic,legendary); new-spell cards stay common
 ##   --force-swarm   release a swarm-line event right away; with --shot, shoots `--time` s (default 2.5) later
-##   --bot[=careless|skilled]  phase 8 autoplay bot: plays the whole real run, prints BOT summary lines (use --headless --seed=N)
+##   --bot[=careless|skilled|stationary|wander]  phase 8 autoplay bot: plays the whole real run, prints BOT summary lines (use --headless --seed=N)
 ##   --speed=N       with --bot: sim ticks per rendered frame;  --bot-until=MIN  stop after MIN minutes
 ##   --bot-shot=<png>@MM:SS  screenshot at that sim time;  --bot-fps=MM:SS  play 8 s real time from there and print the fps
 ##   --wavetest      simulates a whole 20 min run (invulnerable, stationary, auto-killing player), prints a
@@ -92,6 +92,7 @@ const NON_SPELL_DAMAGE := ["bomb", "bloat", "second_wind", "hazard"]   # pickups
 
 var _stress := 0
 var _time := 0.0
+var _shot_ticks := 0   # --shot-ticks=N: exactly N physics ticks before the shot (the run-start drop sequence)
 var _hud: Hud
 var _end: EndScreen
 var _pause: PauseMenu
@@ -103,6 +104,7 @@ var _wavetest := false
 var _bot := ""
 var _bot_speed := 0
 var _bot_until := 99.0
+var _bot_players := 1
 var _bot_shot := ""
 var _bot_shot_at := -1.0
 var _bot_fps_at := -1.0
@@ -137,9 +139,13 @@ func _ready() -> void:
 	add_child(_pause)
 	_end = EndScreen.new()
 	add_child(_end)
-	if TouchMode.enabled():   # phone / --touch: joystick, dash and pause on screen
+	var stats_overlay := StatsOverlay.new()   # hold Tab: damage per spell; double-tap: team (scenes/ui/stats_overlay.gd)
+	stats_overlay.pause_menu = _pause
+	add_child(stats_overlay)
+	if TouchMode.enabled():   # phone / --touch: joystick and pause on screen
 		var touch := TouchControls.new()
 		touch.pause_menu = _pause
+		touch.stats = stats_overlay
 		touch.pause_pressed.connect(_pause.open)
 		add_child(touch)
 	if Net.is_active() and Net.in_run:
@@ -173,6 +179,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--stress="):
 			_stress = int(a.substr(9))
+		elif a.begins_with("--shot-ticks="):
+			_shot_ticks = int(a.substr(13))
 		elif a.begins_with("--time="):
 			_time = float(a.substr(7))
 		elif a.begins_with("--shot="):
@@ -252,6 +260,8 @@ func _ready() -> void:
 			_bot = a.substr(6) if a.length() > 6 else "skilled"
 		elif a.begins_with("--speed="):
 			_bot_speed = int(a.substr(8))
+		elif a.begins_with("--bot-players="):
+			_bot_players = clampi(int(a.substr(14)), 1, 4)
 		elif a.begins_with("--bot-until="):
 			_bot_until = float(a.substr(12))
 		elif a.begins_with("--bot-shot="):
@@ -400,6 +410,8 @@ func _ready() -> void:
 		# Roughly what a real run would have by now: about one level per 45 s.
 		Sim.grant_xp(Sim.PROGRESSION.xp_to_next(int(_skip / 45.0)) * int(_skip / 45.0))
 	if _bot != "":
+		for i in range(1, _bot_players):
+			Sim.add_player(i, "")
 		_bot_run(seed_arg)
 	elif _vfxbench:
 		_vfx_bench()
@@ -513,7 +525,7 @@ func _wander(i: int) -> void:
 	Sim.submit_input(0, InputCommand.make(Vector2(cos(a), sin(a * 0.8)), i % 240 == 45))
 
 func _shot(path: String) -> void:
-	var ticks := maxi(90, int(_time * 60.0))
+	var ticks := _shot_ticks if _shot_ticks > 0 else maxi(90, int(_time * 60.0))
 	if _shot_on != "":
 		await _wait_event(_shot_on)
 		await get_tree().create_timer(_time if _time > 0.0 else 0.3).timeout # --time = delay after the event
@@ -613,8 +625,8 @@ func _dev_scene() -> void:
 	if _king > 0:
 		var kt := -1
 		for k in Sim.enemies.defs.size():
-			if Sim.enemies.defs[k].final_boss:
-				kt = k
+			if Sim.enemies.defs[k].final_boss and (Sim.map.def.boss == null or Sim.enemies.defs[k] == Sim.map.def.boss):
+				kt = k   # the map's own boss (graveyard: the Hollow Sexton), else the last final boss
 		var ki := Sim.enemies.spawn(kt, c + Vector2(0, -8), 2, 40.0, false, PI * 0.5)
 		match _king:
 			2:
@@ -1141,11 +1153,31 @@ func _parse_mmss(t: String) -> float:
 
 ## Plays the whole run with an AutoBot. The sim is ticked straight from this loop (many ticks per frame), so a 20 min
 ## run takes about a minute headless. Prints one BOT summary line (plus a BOTLOG line every 2 sim minutes).
+func _bot_revive_walk(b: AutoBot) -> void:
+	b.override_dir = Vector2.INF
+	var me: PlayerState = Sim.players.get(b.player_id)
+	if me == null or not me.alive:
+		return
+	for id in Sim.players:
+		var o: PlayerState = Sim.players[id]
+		if id != b.player_id and o.downed:
+			var to := o.pos - me.pos
+			b.override_dir = to.normalized() if to.length() > 0.8 else Vector2.ZERO
+			return
+
 func _bot_run(seed_arg: int) -> void:
-	var skilled := _bot != "careless"
+	var skilled := _bot != "careless"   # "stationary" / "wander" pick upgrades like the skilled bot
 	var headless := DisplayServer.get_name() == "headless"
 	var per_frame := _bot_speed if _bot_speed > 0 else (200 if headless else 8)
 	var bot := AutoBot.new(skilled, Sim.run_seed if seed_arg < 0 else seed_arg)
+	if _bot == "stationary" or _bot == "wander":
+		bot.mode = _bot
+	var extra_bots: Array = []   # --bot-players=N: one more bot per extra wizard (they also walk to downed teammates)
+	for i in range(1, _bot_players):
+		var xb := AutoBot.new(skilled, (Sim.run_seed if seed_arg < 0 else seed_arg) + i * 101)
+		xb.player_id = i
+		extra_bots.append(xb)
+	bot.override_dir = Vector2.INF
 	Sim.set_physics_process(false)
 	var wall := Time.get_ticks_msec()
 	var shot_done := false
@@ -1155,7 +1187,12 @@ func _bot_run(seed_arg: int) -> void:
 	while Sim.run_state == Sim.RunState.RUNNING and Sim.run_time() < _bot_until * 60.0:
 		for _k in per_frame:
 			bot.resolve_pauses()
+			if not extra_bots.is_empty():
+				_bot_revive_walk(bot)
 			bot.step()
+			for xb in extra_bots:
+				_bot_revive_walk(xb)
+				xb.step()
 			Sim._physics_process(Sim.tick_dt)
 			if Sim.run_state != Sim.RunState.RUNNING or Sim.run_time() >= _bot_until * 60.0:
 				break
@@ -1209,10 +1246,17 @@ func _bot_run(seed_arg: int) -> void:
 	var killer := ""
 	if int(sm["killer_type"]) >= 0:
 		killer = Sim.enemies.defs[int(sm["killer_type"])].model_name()
-	print("BOT seed=%d bot=%s result=%s time=%d:%02d level=%d kills=%d boss_killed=%s boss_fight_s=%.0f hp_low=%d%%@%d:%02d low_minutes=[%s] second_wind=%s killer=%s" % [
-		Sim.run_seed, _bot, "WIN" if won else "DEAD", int(tdie) / 60, int(tdie) % 60, sm["level"], sm["kills"],
+	print("BOT players=%d seed=%d bot=%s result=%s time=%d:%02d level=%d kills=%d boss_killed=%s boss_fight_s=%.0f hp_low=%d%%@%d:%02d low_minutes=[%s] second_wind=%s killer=%s" % [
+		Sim.run_players, Sim.run_seed, _bot, "WIN" if won else "DEAD", int(tdie) / 60, int(tdie) % 60, sm["level"], sm["kills"],
 		"y" if boss_killed else "n", boss_fight, roundi(bot.hp_low * 100.0), int(bot.hp_low_at) / 60, int(bot.hp_low_at) % 60,
 		",".join(lows), "y" if bot.second_wind_at >= 0.0 else "n", killer])
+	var taken: Array = []
+	for tt in pl.stats.taken_by_type:
+		taken.append("%s=%d" % [Sim.enemies.defs[tt].model_name() if tt >= 0 else "env", roundi(pl.stats.taken_by_type[tt])])
+	print("BOTTAKEN seed=%d %s" % [Sim.run_seed, " ".join(taken)])
+	print("BOTMOVE seed=%d walked=%.0fm flee_share=%.0f%% walked_per_min=%.0fm hp30=%.0f%% hp60=%.0f%% hp120=%.0f%% first_hit=%.0fs first_close=%.0fs" % [Sim.run_seed, bot.distance,
+		100.0 * bot.flee_ticks / maxf(bot.decide_ticks, 1), bot.distance / maxf(tdie / 60.0, 0.1),
+		100.0 * bot.hp_at.get(30, 0.0), 100.0 * bot.hp_at.get(60, 0.0), 100.0 * bot.hp_at.get(120, 0.0), bot.first_hit_at, bot.first_flee_at])
 	print("BOTBUILD seed=%d %s gold_left=%d chests_bought=%d objectives=%d" % [Sim.run_seed, bot.build_text(pl), Sim.gold,
 		Sim.chests.opened_count, Sim.objectives.won_count])
 	print("BOTDMG seed=%d top_share=%.0f%% total=%.0f shares: %s wall_s=%.0f" % [Sim.run_seed, top_share * 100.0, total,
@@ -1421,11 +1465,17 @@ func _net_finish() -> void:
 	var line := "NETTEST %s slot=%d t=%.0f players=%d enemies=%d picks=%d downed=%d revived=%d" % [
 		"host" if Net.is_host() else "client", Net.my_slot, Sim.run_time(), Sim.players.size(), Sim.enemies.count,
 		_nt.picks, _nt.downed, _nt.revived]
+	var p1: PlayerState = Sim.players.get(1)   # meta upgrades of slot 1 (tools/net_test.sh gives the client --meta-loadout)
+	if p1:
+		line += " p1_maxhp=%d p1_armor=%d" % [roundi(p1.max_hp), roundi(p1.armor)]
 	if Net.is_client() and Net.client_node:
 		var nc: NetClient = Net.client_node
 		line += " snaps=%d events=%d enemy_checks=%d enemy_mismatch=%d max_enemy_diff=%d corrections_smooth=%d corrections_snap=%d" % [
 			nc.snaps_received, nc.events_received, _nt.enemy_checks, _nt.enemy_bad, _nt.max_diff, nc.corrections_smooth,
 			nc.corrections_snap]
+		var sm: Dictionary = nc.stats_model   # the stats overlay's table as the host sent it (tools/net_test.sh checks it)
+		line += " stats_rx=%d stats_rows=%d stats_team=%d stats_dealt=%d" % [nc.stats_received,
+			(sm.get("me", {}).get("rows", []) as Array).size(), (sm.get("team", []) as Array).size(), roundi(sm.get("me", {}).get("dealt", 0.0))]
 	if Net.is_host() and Net.host_node:
 		var hs: Dictionary = Net.host_node.stats
 		line += " level=%d kills=%d snap_avg=%.0f wire_kbs=%.1f sim_ms=%.2f" % [Sim.progress.level, Sim.enemies.kills,

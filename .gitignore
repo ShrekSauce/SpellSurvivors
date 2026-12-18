@@ -2,3 +2,5 @@ snapshots/
 builds/
 *.tmp
 __pycache__/
+relay/node_modules/
+relay/.wrangler/

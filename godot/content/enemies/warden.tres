@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Warden"
 max_hp = 260.0
-speed = 0.65
+speed = 0.6825
 radius = 0.7
 contact_damage = 10.0
 xp_value = 8

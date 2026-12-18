@@ -21,6 +21,11 @@ F storm_comet fireball+chain_spark --shot-on=fx --time=1.0
 F prism_pulse spirit_beam+nova --shot-on=nova --time=0.25
 F crescent_halo moon_glaive+orbit --shot-on=glaive --time=0.5
 F ember_sprites wisp_familiar+fireball --shot-on=fireball --time=0.1
+F shatter_shot bolt+nova --shot-on=fx --time=0.1
+F seed_shot bolt+thornline --shot-on=fx --time=0.5
+F sun_wheel orbit+fireball --time=4
+F bramble_guard orbit+thornline --shot-on=fx --time=3
+F living_conduit chain_spark+thornline --shot-on=chain --time=0.05
 E starfall_volley bolt --shot-on=fx --time=0.05
 E grand_orrery orbit --time=5
 E permafrost nova --shot-on=fx --time=1.0

@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Hexer"
 max_hp = 30.0
-speed = 1.0
+speed = 1.05
 radius = 0.45
 contact_damage = 3.0
 xp_value = 5
@@ -24,5 +24,5 @@ fire_range = 13.0
 beam_length = 16.0
 beam_half_width = 0.55
 beam_delay = 1.0
-beam_damage = 10.0
+beam_damage = 8.0
 beam_track_rate = 1.1

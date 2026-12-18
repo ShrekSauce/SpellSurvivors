@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="SpellDef" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://content/spell_def.gd" id="1"]
+
+[ext_resource type="Texture2D" path="res://assets/icons/fusion_sun_wheel.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "sun_wheel"
+display_name = "Sun Wheel"
+kind = 1
+color = Color(1.0, 0.7, 0.2, 1)
+icon_shape = "sun_wheel"
+damage = 315.0
+speed = 3.0
+count = 4
+radius = 0.65
+range = 2.5
+hit_cooldown = 0.5
+count_every = 2
+damage_per_level = 0.3
+status_time = 3.0
+status_power = 44.0
+pool_time = 2.0
+fx_interval = 1.6
+fx_power = 0.7
+fx_radius = 2.4
+ability = "sun_wheel"
+blurb = "Flaming shards spiral out and boomerang back, burning foes and leaving fire where they pass."
+max_level = 5
+fusion_parents = PackedStringArray("orbit", "fireball")
+icon = ExtResource("2")

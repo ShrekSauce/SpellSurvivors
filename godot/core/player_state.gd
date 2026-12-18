@@ -26,10 +26,18 @@ var regen_per_sec: float = 0.0       # passive "hp_regen": fraction of max HP re
 var pos: Vector2 = Vector2.ZERO      # ground-plane position (x, z)
 var prev_pos: Vector2 = Vector2.ZERO # position at previous tick, for render interpolation
 var facing: float = 0.0              # yaw radians, 0 = facing -Z
+## Dash capability (removed from the base game 2026-12-17; kept in the sim so an upgrade can grant it later). Off by default.
+var can_dash: bool = false
+## Run-start drop (Sim): seconds until this wizard lands. > 0 = still in the air: no input, not targetable, not hurtable,
+## not drawn. Not networked: clients get `player_drop` once and keep their own clock.
+var drop_left: float = 0.0
+var drop_sent: bool = false
 var dash_time_left: float = 0.0
 var dash_cd_left: float = 0.0
 var dash_dir: Vector2 = Vector2.ZERO
 var moving: bool = false
+var claim_anchor: Vector2 = Vector2.INF   # Sim._tick_claims (host only): where this wizard has been standing
+var claim_t: float = 0.0                  # ... and for how long
 var vel: Vector2 = Vector2.ZERO      # actual velocity of the last tick (dashes included)
 var move_avg: Vector2 = Vector2.ZERO # smoothed recent move input; the wave director spawns ahead of it
 var max_hp: float = CONFIG.base_max_hp
@@ -62,7 +70,9 @@ var bleed_left: float = 0.0        # seconds until a downed player bleeds out
 var revive_progress: float = 0.0   # seconds a teammate has stood next to them (Sim.REVIVE_TIME revives)
 var hurt_flash: float = 0.0        # seconds of red feedback left
 var stats := PlayerStats.new()
-var second_wind_left: int = 1      # revive cores left (one per run; see Sim._second_wind)
+var second_wind_left: int = 1      # revive cores left (one free per run + the meta Revive extras; see Sim._second_wind)
+var meta_revives: int = 0          # extra cores from the meta Revive upgrade (host-side only; they are used after the free one)
+var meta_revive_hp: float = 0.0    # share of max HP those extra cores restore
 var wind_invuln: float = 0.0       # seconds of second-wind invulnerability left (the model flickers)
 var hurt_cd: float = 0.0            # contact-damage invulnerability window
 var invulnerable: bool = false     # dev flag (stress tests)

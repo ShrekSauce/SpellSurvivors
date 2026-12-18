@@ -1,0 +1,15 @@
+{
+  "name": "spell-survivors-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker + Durable Object relay with room codes for Spell Survivors online co-op",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "test": "node test/relay_test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

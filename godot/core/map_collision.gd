@@ -270,6 +270,9 @@ func _build_mask(lo: Vector2, hi: Vector2) -> void:
 	_fill(walk_poly, F_WALK, true)
 	for w in def.water:
 		_fill(w, F_WATER, true)
+	# Dry zones (big maps: islands, causeways, piers, stepping stones) cancel the slow bit.
+	for z in def.dry_zones:
+		_fill(z, F_WATER, false)
 	# Bridges are dry: clear the water bit under each deck.
 	for i in def.bridge_centers.size():
 		var c := def.bridge_centers[i]

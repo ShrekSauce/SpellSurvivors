@@ -8,26 +8,43 @@ const PATH := "user://settings.cfg"
 const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const DEFAULT_SIZE := Vector2i(1280, 720)
 const DEFAULT_VOLUME := 0.7
+const DEFAULT_MUSIC_VOLUME := 0.7
+const DEFAULT_SFX_VOLUME := 0.8
 const TITLEBAR_ALLOWANCE := 48 # window decorations eat into the usable screen height
 
 var window_size := DEFAULT_SIZE
 var fullscreen := false
 var volume := DEFAULT_VOLUME # 0..1 linear, drives the Master bus
+var music_volume := DEFAULT_MUSIC_VOLUME # 0..1, the Music bus (core/audio.gd)
+var sfx_volume := DEFAULT_SFX_VOLUME     # 0..1, the SFX and UI buses
+var muted := false                       # mutes Master without losing the slider values
 var damage_numbers := true  # floating damage numbers (scenes/damage_numbers.gd)
 var screen_shake := true    # light camera shake on hits, bombs and big blasts
 var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
 var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
+var intro_enabled := true   # opening cutscene at launch (scenes/intro/intro.gd; --intro forces it, --no-intro suppresses it)
+var player_name := "" # co-op display name (PlayerName.clean, max 16); a random "Player123" until the player picks one
 var wizard := WizardDef.DEFAULT_ID # last wizard picked on the select screen (WizardDef id)
 
 var map := Sim.DEFAULT_MAP # last map picked (Sim.MAP_PATHS key)
 
 func _ready() -> void:
+	add_child(KbdNav.new())   # WASD / Space menu navigation + held-key guard (core/kbd_nav.gd)
 	var had_file := load_settings()
+	if player_name == "":
+		player_name = PlayerName.random_default()
+		if had_file:
+			save_settings() # keep the generated name stable from the next launch on
 	for a in OS.get_cmdline_user_args(): # dev: --wizard=kiln plays that wizard (not saved unless a pick is made)
 		if a.begins_with("--wizard=") and WizardDef.has_id(a.substr(9)):
 			wizard = a.substr(9)
+		elif a.begins_with("--name=") and PlayerName.clean(a.substr(7)) != "": # dev: co-op name for this run (not saved)
+			player_name = PlayerName.clean(a.substr(7))
 		elif a.begins_with("--map=") and Sim.MAP_PATHS.has(a.substr(6)):
 			map = a.substr(6)
+		elif a.begins_with("--win=") and a.substr(6).contains("x"): # dev: window size for this run (not saved), e.g. --win=1280x720
+			var wh := a.substr(6).split("x")
+			window_size = Vector2i(int(wh[0]), int(wh[1]))
 		elif a == "--gfx=low" or a == "--gfx=high": # dev: force the graphics preset (not saved)
 			graphics_low = a == "--gfx=low"
 	apply(had_file) # no saved file: leave the project's default window untouched
@@ -37,6 +54,15 @@ func set_wizard(id: String) -> void:
 	if WizardDef.has_id(id):
 		wizard = id
 		save_settings()
+
+## The co-op name (saved; sent to the lobby when a session is active).
+func set_player_name(n: String) -> void:
+	var c := PlayerName.clean(n)
+	if c == "":
+		return
+	player_name = c
+	save_settings()
+	Net.name_changed()
 
 func set_map(id: String) -> void:
 	if Sim.MAP_PATHS.has(id):
@@ -52,10 +78,15 @@ func load_settings() -> bool:
 		int(cfg.get_value("display", "height", DEFAULT_SIZE.y)))
 	fullscreen = bool(cfg.get_value("display", "fullscreen", false))
 	volume = clampf(float(cfg.get_value("audio", "master", DEFAULT_VOLUME)), 0.0, 1.0)
+	music_volume = clampf(float(cfg.get_value("audio", "music", DEFAULT_MUSIC_VOLUME)), 0.0, 1.0)
+	sfx_volume = clampf(float(cfg.get_value("audio", "sfx", DEFAULT_SFX_VOLUME)), 0.0, 1.0)
+	muted = bool(cfg.get_value("audio", "muted", false))
 	damage_numbers = bool(cfg.get_value("juice", "damage_numbers", true))
 	screen_shake = bool(cfg.get_value("juice", "screen_shake", true))
 	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
 	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
+	intro_enabled = bool(cfg.get_value("game", "intro", true))
+	player_name = PlayerName.clean(str(cfg.get_value("game", "name", "")))
 	var w := str(cfg.get_value("game", "wizard", WizardDef.DEFAULT_ID))
 	wizard = w if WizardDef.has_id(w) else WizardDef.DEFAULT_ID
 	var m := str(cfg.get_value("game", "map", Sim.DEFAULT_MAP))
@@ -69,6 +100,11 @@ func save_settings() -> int:
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "graphics", "low" if graphics_low else "high")
 	cfg.set_value("audio", "master", volume)
+	cfg.set_value("audio", "music", music_volume)
+	cfg.set_value("audio", "sfx", sfx_volume)
+	cfg.set_value("audio", "muted", muted)
+	cfg.set_value("game", "intro", intro_enabled)
+	cfg.set_value("game", "name", player_name)
 	cfg.set_value("game", "wizard", wizard)
 	cfg.set_value("game", "map", map)
 	cfg.set_value("juice", "damage_numbers", damage_numbers)
@@ -77,7 +113,7 @@ func save_settings() -> int:
 	return cfg.save(PATH)
 
 func apply(touch_window := true) -> void:
-	apply_volume(volume)
+	Audio.apply_settings()
 	if is_inside_tree():
 		GraphicsPreset.apply(get_tree().root)
 	if touch_window and not TouchMode.is_phone():

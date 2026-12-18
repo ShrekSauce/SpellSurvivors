@@ -15,9 +15,12 @@ const DELAY_FRAMES := 6.0       # 100 ms of interpolation buffer (snapshots come
 const MAX_SNAPS := 24
 const SNAP_DIST := 2.0          # a prediction error above this snaps instead of smoothing
 const SMOOTH_RATE := 12.0       # 1/s decay of the visual correction offset
+const MAX_DELAY_FRAMES := 24.0   # relay mode: the adaptive buffer never grows past 400 ms
 const SEND_REDUNDANCY := 4      # each input packet repeats the last few commands (packet loss)
 
 var local_id := 0
+var _delay := DELAY_FRAMES      # interpolation buffer in frames; fixed on ENet, adaptive through the relay (TCP jitter)
+var _late: Array = []           # relay: recent arrival offsets (frames) of snapshots, to size the buffer
 var _snaps: Array = []          # decoded snapshots, oldest first
 var _clock := -1.0              # estimated host frame (float)
 var _events: Array = []         # [frame, PackedByteArray] waiting for the render time
@@ -46,6 +49,8 @@ var _bytes_in := 0
 var _stat_t := 0
 var _snap_in_window := 0
 var stats := {}
+var stats_model := {}              # the stats overlay's data (RunStats shape), from the host's s_stats
+var stats_received := 0
 var last_snapshot: Dictionary = {}
 
 func _ready() -> void:
@@ -74,6 +79,8 @@ func on_snapshot(data: PackedByteArray) -> void:
 	_snap_in_window += 1
 	if not _snaps.is_empty() and s.frame <= _snaps[_snaps.size() - 1].frame:
 		return
+	if Net.is_relay():
+		_adapt_delay(s.frame)
 	_snaps.append(s)
 	while _snaps.size() > MAX_SNAPS:
 		_snaps.pop_front()
@@ -86,6 +93,20 @@ func on_snapshot(data: PackedByteArray) -> void:
 	_reconcile(s)
 	_apply_now(s)
 
+## Through the relay (one TCP stream) snapshots arrive in bursts. Track how late the slow ones are against the fastest
+## of the last ~6 s and keep the buffer at (90th percentile lateness + one snapshot interval + a frame).
+func _adapt_delay(frame: int) -> void:
+	_late.append(float(Time.get_ticks_usec()) / 16666.7 - float(frame))
+	if _late.size() > 120:
+		_late.pop_front()
+	if _late.size() < 20 or snaps_received % 10 != 0:
+		return
+	var lo: float = _late.min()
+	var l: Array = _late.map(func(v): return v - lo)
+	l.sort()
+	var target := clampf(l[int(l.size() * 0.9)] + 4.0, DELAY_FRAMES, MAX_DELAY_FRAMES)
+	_delay += (target - _delay) * (0.5 if target > _delay else 0.05)
+
 func on_events(frame: int, data: PackedByteArray) -> void:
 	_bytes_in += data.size()
 	_events.append([frame, data])
@@ -96,6 +117,12 @@ func on_detail(id: int, d: Dictionary) -> void:
 		NetCodec.apply_detail(pl, d)
 		if id == local_id:
 			_pred.speed_mult = pl.speed_mult
+
+## Host numbers for the stats overlay (hold Tab); shown as received, never recomputed here.
+func on_stats(data: PackedByteArray) -> void:
+	_bytes_in += data.size()
+	stats_model = NetCodec.decode_stats(data, local_id)
+	stats_received += 1
 
 ## This player's pending pick from the host. Mirrors it into Sim._pending so the normal pick UIs show it.
 func on_head(h: Dictionary) -> void:
@@ -143,7 +170,7 @@ func on_run_end(state: int, summary: Dictionary) -> void:
 func _on_local_input(id: int, cmd: InputCommand) -> void:
 	if id == local_id:
 		var keep_dash := _cmd.dash
-		_cmd = InputCommand.make(cmd.move, cmd.dash or keep_dash)
+		_cmd = InputCommand.make(Vector2.ZERO if Sim.drop_locked(id) else cmd.move, cmd.dash or keep_dash)
 
 func _forward(method: String, args: Array) -> void:
 	Net.c_action.rpc_id(1, method, args)
@@ -188,7 +215,8 @@ func _physics_process(delta: float) -> void:
 	pl.dash_time_left = _pred.dash_time_left
 	pl.dash_dir = _pred.dash_dir
 	pl.dash_cd_left = _pred.dash_cd_left
-	_send_inputs()
+	if not Net.is_relay() or _seq % 2 == 0:   # relay: 30 inputs/s (each packet repeats the last 4 commands) to save its message quota
+		_send_inputs()
 
 func _send_inputs() -> void:
 	var b := StreamPeerBuffer.new()
@@ -347,7 +375,7 @@ func _process(delta: float) -> void:
 	if _snaps.is_empty():
 		return
 	_clock += delta * Engine.physics_ticks_per_second
-	var rf := _clock - DELAY_FRAMES
+	var rf := _clock - _delay
 	_release_events(rf)
 	# the two snapshots around the render frame
 	var a: Dictionary = _snaps[0]
@@ -630,11 +658,12 @@ func _report() -> void:
 	_stat_t = now
 	stats = {"kbs_in": _bytes_in / 1024.0 / secs, "snaps_per_s": _snap_in_window / secs, "rtt": Net.rtt_ms(),
 		"smooth": corrections_smooth, "snap": corrections_snap, "enemies": Sim.enemies.count,
-		"host_enemies": last_snapshot.get("en", {}).get("n", 0), "buffer_ms": (_clock - float(last_snapshot.get("frame", 0))) * -16.7 + DELAY_FRAMES * 16.7,
+		"host_enemies": last_snapshot.get("en", {}).get("n", 0), "buffer_ms": (_clock - float(last_snapshot.get("frame", 0))) * -16.7 + _delay * 16.7,
 		"fps": Engine.get_frames_per_second()}
 	if Net.netstats:
-		print("NETSTATS client%d t=%.0f in=%.1fKB/s snaps/s=%.1f rtt=%.0fms corrections smooth=%d snap=%d enemies=%d events=%d fps=%.0f" % [
+		print("NETSTATS client%d t=%.0f in=%.1fKB/s snaps/s=%.1f rtt=%.0fms corrections smooth=%d snap=%d enemies=%d events=%d fps=%.0f delay=%.0fms%s" % [
 			local_id, Sim.tick * Sim.tick_dt, stats.kbs_in, stats.snaps_per_s, stats.rtt, corrections_smooth, corrections_snap,
-			Sim.enemies.count, events_received, stats.fps])
+			Sim.enemies.count, events_received, stats.fps, _delay * 16.7,
+			" stale_dropped=%d" % (Net.peer as RelayPeer).dropped_stale if Net.is_relay() else ""])
 	_bytes_in = 0
 	_snap_in_window = 0

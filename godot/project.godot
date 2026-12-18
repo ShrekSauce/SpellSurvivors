@@ -11,16 +11,18 @@ config_version=5
 [application]
 
 config/name="Spell Survivors"
-run/main_scene="res://scenes/ui/menu/main_menu.tscn"
+run/main_scene="res://scenes/intro/intro.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.png"
 
 [autoload]
 
 Sim="*res://core/sim.gd"
+Audio="*res://core/audio.gd"
 GameSettings="*res://scenes/ui/menu/game_settings.gd"
 Vfx="*res://vfx/vfx_library.gd"
 Net="*res://net/net.gd"
+Meta="*res://core/meta_progress.gd"
 
 [display]
 

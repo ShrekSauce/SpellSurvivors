@@ -3,7 +3,8 @@ extends CanvasLayer
 ## Shows the active Sim level-up as three cards. The sim is already paused
 ## (Sim.paused_for_levelup); this only displays and sends the choice back via
 ## Sim.apply_card. Mouse, keyboard (arrows/Enter, 1-3) and gamepad (D-pad/A) work.
-## Under the cards: REROLL (R), SKIP (S) and BANISH (B, removes the highlighted card from the pool for the run).
+## Under the cards: REROLL (R), SKIP (X) and BANISH (B, removes the highlighted card from the pool for the run).
+## WASD: A/D move between the cards, W/S hop between the cards and these buttons, Space takes (core/kbd_nav.gd).
 
 const THEME := preload("res://scenes/ui/chunky_theme.tres")
 const NAVY := Color("#202340")
@@ -79,7 +80,7 @@ func _ready() -> void:
 	bar.offset_top = CardView.CARD_SIZE.y + 26.0
 	bar.offset_bottom = CardView.CARD_SIZE.y + 80.0
 	_root.add_child(bar)
-	for spec in [["reroll", "REROLL", "R", Color("#53ecff")], ["skip", "SKIP", "S", Color("#ffc27a")],
+	for spec in [["reroll", "REROLL", "R", Color("#53ecff")], ["skip", "SKIP", "X", Color("#ffc27a")],
 			["banish", "BANISH", "B", Color("#ff7a9c")]]:
 		var b := _make_action_button(spec[0], spec[1], spec[2], spec[3])
 		b.pressed.connect(_on_action.bind(spec[0]))
@@ -129,6 +130,8 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()
+	if not redraw:
+		KbdNav.arm()   # a WASD / Space still held from walking or the last pick must be released and pressed again
 	for i in cards.size():
 		var cv := CardView.new()
 		_row.add_child(cv)
@@ -139,9 +142,9 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 			Sim.pick_highlight[_player_id] = i)
 		cv.pop_in(0.1 + i * 0.09)
 		_cards.append(cv)
-	_subtitle.text = ("Player %d  ·  " % (player_id + 1) if Sim.players.size() > 1 else "") \
+	_subtitle.text = ("%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else "") \
 		+ ("Tap a card to select it, tap it again to take it" if TouchMode.enabled() \
-			else "Choose one  ·  1 / 2 / 3  ·  R reroll  ·  S skip  ·  B banish highlighted")
+			else "A/D choose  ·  Space select  ·  W/S charges  ·  1 / 2 / 3  ·  R reroll  ·  X skip  ·  B banish highlighted")
 	visible = true
 	_shown_at = Time.get_ticks_msec()
 	if not redraw:
@@ -157,6 +160,26 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 		if not _cards.is_empty():
 			_cards[_focus_idx].grab_focus()
 	_refresh_buttons()
+
+## Keyboard focus map: A/D (left/right) walk the cards, W/S hop between the cards and the charge buttons.
+func _wire_focus() -> void:
+	var n := _cards.size()
+	var live: Array[Button] = []
+	for k in ["reroll", "skip", "banish"]:
+		if not (_buttons[k] as Button).disabled:
+			live.append(_buttons[k])
+	for i in n:
+		var c := _cards[i]
+		c.focus_neighbor_left = _cards[maxi(i - 1, 0)].get_path()
+		c.focus_neighbor_right = _cards[mini(i + 1, n - 1)].get_path()
+		c.focus_neighbor_top = c.get_path()
+		c.focus_neighbor_bottom = (live[mini(i, live.size() - 1)] if not live.is_empty() else c).get_path()
+	for j in live.size():
+		var b := live[j]
+		b.focus_neighbor_left = live[maxi(j - 1, 0)].get_path()
+		b.focus_neighbor_right = live[mini(j + 1, live.size() - 1)].get_path()
+		b.focus_neighbor_bottom = b.get_path()
+		b.focus_neighbor_top = _cards[clampi(_focus_idx, 0, n - 1)].get_path() if n > 0 else b.get_path()
 
 ## Dev (--mixhand): fixed mixed hand for screenshots. Display only; picks still go to the sim.
 func _dev_mixed_hand() -> Array:
@@ -187,18 +210,30 @@ func _on_picked(index: int) -> void:
 	if _locked or Time.get_ticks_msec() - _shown_at < INPUT_GRACE_MS:
 		return
 	_locked = true
-	Sim.apply_card(_player_id, index)
+	var offer: Dictionary = Sim.current_levelup(_player_id)
+	var ok := Sim.apply_card(_player_id, index)   # sent first: the sim / co-op teammates never wait for the animation
+	if ok and not offer.is_empty() and index < _cards.size():
+		_play_pick_fx(index, offer["cards"][index])
+
+## Select animation (scenes/ui/pick_fx.gd): the picked card flies to its HUD slot, the rest fade. Cards leave this panel.
+func _play_pick_fx(index: int, card: Dictionary) -> void:
+	if PickFx.skip():
+		return
+	var chosen: Control = _cards[index]
+	var others: Array = _cards.filter(func(c): return c != chosen)
+	_cards.clear()
+	PickFx.play(self, chosen, others, card)
 
 ## A charge button in the Faceted gem style: dark navy pill, coloured outline, a small glyph, the key hint and a count badge.
 func _make_action_button(id: String, label: String, key: String, accent: Color) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(214, 64 if TouchMode.enabled() else 54)
-	b.focus_mode = Control.FOCUS_NONE # keyboard focus stays on the cards
+	b.focus_mode = Control.FOCUS_ALL # W/S (or up/down) from the cards reaches these; the focus look is the hover look, brighter
 	b.add_theme_stylebox_override("normal", _pill(NAVY, accent, 3))
 	b.add_theme_stylebox_override("hover", _pill(Color("#2d3262"), accent.lightened(0.25), 4))
 	b.add_theme_stylebox_override("pressed", _pill(Color("#161934"), accent, 3))
 	b.add_theme_stylebox_override("disabled", _pill(Color("#1a1d38"), accent.darkened(0.55), 3, false))
-	b.add_theme_stylebox_override("focus", _pill(NAVY, accent, 3))
+	b.add_theme_stylebox_override("focus", _pill(Color("#3a4080"), accent.lightened(0.6), 5))
 	var g := Glyph.new()
 	g.kind = id
 	g.color = accent
@@ -294,19 +329,25 @@ func _refresh_buttons() -> void:
 		(b.get_node("Badge/Count") as Label).text = "x%d" % left[k]
 		b.disabled = left[k] <= 0
 		b.modulate.a = 0.5 if b.disabled else 1.0
+	_wire_focus()
 
 func _on_action(what: String) -> void:
 	if _locked or Time.get_ticks_msec() - _shown_at < INPUT_GRACE_MS:
 		return
 	_locked = Sim.net_client   # a network client waits for the host's new hand before the next action
 	match what:
-		"reroll": Sim.reroll(_player_id)
-		"skip": Sim.skip(_player_id)
+		"reroll":
+			Audio.ui("reroll")
+			Sim.reroll(_player_id)
+		"skip":
+			Audio.ui("skip")
+			Sim.skip(_player_id)
 		"banish":
 			if _focus_idx < 0:   # touch: tap a card first, then BANISH
 				_subtitle.text = "Tap the card you want to banish first"
 				_locked = false
 				return
+			Audio.ui("banish")
 			Sim.banish(_player_id, _focus_idx)
 	if visible:
 		_refresh_buttons.call_deferred()
@@ -315,9 +356,9 @@ func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match event.keycode:
-		KEY_R, KEY_S, KEY_B:
+		KEY_R, KEY_X, KEY_B:
 			get_viewport().set_input_as_handled()
-			_on_action({KEY_R: "reroll", KEY_S: "skip", KEY_B: "banish"}[event.keycode])
+			_on_action({KEY_R: "reroll", KEY_X: "skip", KEY_B: "banish"}[event.keycode])
 			return
 	var i: int = event.keycode - KEY_1
 	if i >= 0 and i < _cards.size():

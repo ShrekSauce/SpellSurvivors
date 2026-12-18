@@ -118,6 +118,7 @@ const EVENTS := [
 	["objective_failed", "uvS"], ["crystal_hurt", "vf"], ["augment_added", "uSS"], ["aug_blast", "vfs"],
 	["boss_defeated", "v"], ["final_pressure_started", ""], ["landing_slam", "vf"],
 	["player_downed", "uv"], ["player_revived", "uv"], ["player_bled_out", "uv"],
+	["player_drop", "uvf"],   # run-start drop: (player, landing pos, seconds until impact)
 ]
 ## Internal events (not Sim signals): a pickup appeared / changed (uid16, kind, pos, value) or disappeared (uid16).
 const EV_PICKUP_ADD := 250
@@ -217,6 +218,55 @@ static func apply_detail(pl: PlayerState, d: Dictionary) -> void:
 		out.append(sp)
 	pl.spells = out
 	pl.stats.kills = d.get("kills", 0)
+
+# ---------------------------------------------------------------- run stats (overlay, ~2 Hz, unreliable)
+
+## The stats overlay's data for one client (RunStats shape): the team table plus that player's own per-spell table.
+## u16 run seconds, u8 players x (u8 id, u8 state, u16 kills, f32 dps, f32 dealt), then the own table:
+## u8 rows x (sid, f32 dps, f32 total), f32 alive_t. About 100 bytes for four players.
+static func encode_stats(slot: int) -> PackedByteArray:
+	var m := RunStats.compute(slot)
+	var b := StreamPeerBuffer.new()
+	b.put_u16(clampi(int(m.t), 0, 65535))
+	var team: Array = m.team
+	b.put_u8(team.size())
+	for e in team:
+		b.put_u8(e.id)
+		b.put_u8(e.st)
+		b.put_u16(clampi(e.kills, 0, 65535))
+		b.put_float(e.dps)
+		b.put_float(e.dealt)
+	var me: Dictionary = m.me
+	var rows: Array = me.rows
+	b.put_u8(rows.size())
+	for r in rows:
+		put_sid(b, r[0])
+		b.put_float(r[1])
+		b.put_float(r[2])
+	b.put_float(me.alive_t)
+	return b.data_array
+
+static func decode_stats(data: PackedByteArray, slot: int) -> Dictionary:
+	var b := StreamPeerBuffer.new()
+	b.data_array = data
+	var m := {"t": float(b.get_u16())}
+	var team: Array = []
+	var dps := 0.0
+	var dealt := 0.0
+	var kills := 0
+	for i in b.get_u8():
+		var e := {"id": b.get_u8(), "st": b.get_u8(), "kills": b.get_u16(), "dps": b.get_float(), "dealt": b.get_float()}
+		team.append(e)
+		if e.id == slot:
+			dps = e.dps
+			dealt = e.dealt
+			kills = e.kills
+	m["team"] = team
+	var rows: Array = []
+	for i in b.get_u8():
+		rows.append([get_sid(b), b.get_float(), b.get_float()])
+	m["me"] = {"id": slot, "rows": rows, "dps": dps, "dealt": dealt, "kills": kills, "alive_t": b.get_float()}
+	return m
 
 # ---------------------------------------------------------------- snapshot
 

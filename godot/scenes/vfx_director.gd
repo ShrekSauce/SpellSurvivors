@@ -168,12 +168,30 @@ func _on_spell_gained(_player_id: int, pos: Vector2, spell_id: String) -> void:
 		Vfx.play("orbit_seed", pos, {"color": _color(spell_id, Vfx.COL_ORBIT)})
 
 func _on_landing_slam(pos: Vector2, radius: float) -> void:
-	Vfx.play("landing_slam", pos, {"radius": radius})
+	Vfx.play("landing_slam", pos, {"radius": radius * 1.1})   # the debris / dust layer; DropFx adds the shockwave, flash and camera punch
 
 ## Effects of fused / evolved spells (SpellSystem.fx_event). Zones last `time` seconds; most are tinted with the spell's colour.
 func _on_fx_event(fx: String, pos: Vector2, _dir: Vector2, size: float, time: float, spell_id: String, level: int) -> void:
 	var col := _color(spell_id, Color.WHITE)
 	match fx:
+		"zone_bush":   # Seed Shot: a thorn bush takes root (spikes burst up, then a green patch lingers)
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("zone_pool", pos, {"color": col, "radius": size, "dur": time})
+			Vfx.play("thorn_spike", pos, {"color": col, "size": size / 0.75})
+		"zone_fire":   # Sun Wheel: the burning patch a shard leaves behind
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("fire_pool", pos, {"color": Vfx.COL_FIRE, "radius": size})
+		"shatter":   # Shatter Shot: a small frost nova where the bolt hit
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("nova_cast", pos, {"radius": size, "color": col, "level": level})
+		"thorn_ring":   # Bramble Guard: a ring of thorns bursts around the wizard
+			Vfx.play("nova_cast", pos, {"radius": size, "color": col, "level": level})
+			if not _cheap():
+				for k in 8:
+					Vfx.play("thorn_spike", pos + Vector2.from_angle(k * TAU / 8.0) * size * 0.8, {"color": col, "size": 1.2})
 		"zone_mist", "zone_frost", "zone_ice":
 			if Vfx.active_count() > BUSY:
 				return

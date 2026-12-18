@@ -113,11 +113,19 @@ enum Steer { DIRECT, INTERCEPT }
 @export var boss_charge_len := 22.0
 @export var boss_charge_half_width := 1.3
 @export var boss_charge_delay := 1.5
-@export var boss_charge_speed := 17.0
+@export var boss_charge_speed := 17.85
 @export var meteor_radius := 1.8
 @export var meteor_damage := 16.0
 @export var meteor_delay := 1.5
 @export var rock_life := 5.0
+## Which boss script runs (EnemyManager._boss_desire): 0 = Brute King (slams, charges, meteors), 1 = Hollow Sexton
+## (open graves, spade fan, bell toll, raise dead, dirge spiral; see docs/ENEMY_DESIGN.md).
+@export var boss_kind := 0
+@export var add_def: EnemyDef          # kind 1: what "Raise Dead" lifts out of the graves (a normal enemy type in WaveConfig)
+@export var grave_radius := 2.2        # kind 1: open-grave circle radius
+@export var toll_radius := 5.5         # kind 1: the bell's inner circle (around the boss)
+@export var spade_length := 16.0       # kind 1: spade-sweep line length
+@export var spade_half_width := 1.3
 
 func model_name() -> String:
 	return model if model != "" else display_name.to_lower().replace(" ", "_")

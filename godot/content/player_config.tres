@@ -4,8 +4,8 @@
 
 [resource]
 script = ExtResource("1")
-move_speed = 2.25
-dash_speed = 7.65
+move_speed = 2.3625
+dash_speed = 8.0325
 dash_time = 0.32
 dash_cooldown = 1.2
 base_max_hp = 130.0

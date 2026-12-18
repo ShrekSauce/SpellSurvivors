@@ -181,6 +181,9 @@ func _draw_orbits(f: float) -> void:
 				set.shards[k].get_child(1).visible = Vfx.crowd < 0.5
 				set.trails[k].position = c3
 				set.trails[k].rotation.y = -ang
+				if sp.def.ability == "sun_wheel":   # the trail is drawn on the resting ring: stretch it with the shard
+					var sc := SpellSystem.shard_dist(sp, pl, k)   # (the trail mesh is scaled by its radius)
+					set.trails[k].scale = Vector3(sc, 1.0, sc)
 	for k in _orbits.keys():
 		var s: OrbitSet = _orbits[k]
 		if not s.seen:
@@ -199,7 +202,7 @@ func _build_orbit(sp: SpellInstance, pl: PlayerState, n: int, dist: float, rad: 
 	s.ring = Vfx.make_orbit_trail(dist, def.color, 1.0, 0.12, true)
 	s.root.add_child(s.ring)
 	for k in n:
-		var tr := Vfx.make_orbit_trail(SpellSystem.shard_dist(sp, pl, k), def.color, TRAIL_ARC, TRAIL_WIDTH)
+		var tr := Vfx.make_orbit_trail(SpellSystem.shard_base(sp, pl, k), def.color, TRAIL_ARC, TRAIL_WIDTH)
 		s.root.add_child(tr)
 		s.trails.append(tr)
 		var sh := Vfx.make_orbit_shard(def.color, rad)

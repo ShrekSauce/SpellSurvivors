@@ -298,6 +298,22 @@ func _slot(side: float, shape: String, color: Color, tex: Texture2D, text: Strin
 			w.add_child(pips)
 	return w
 
+## The loadout slot box that holds `card`'s spell / tome (after the pick was applied), or null. Used by PickFx.
+func slot_for_card(card: Dictionary) -> Control:
+	var p: PlayerState = Sim.players.get(local_player)
+	if p == null:
+		return null
+	var id := str(card.get("spell_id", card.get("id", "")))
+	if card.get("type", "") == "stat":
+		var i := p.tome_ids().find(card.get("id", ""))
+		return _tome_row.get_child(i) as Control if i >= 0 and i < _tome_row.get_child_count() else null
+	for k in p.spells.size():
+		if p.spells[k].def.id == id and k < _spell_row.get_child_count():
+			return _spell_row.get_child(k) as Control
+	if card.get("type", "") in ["fusion", "evolution"] and not p.spells.is_empty():
+		return _spell_row.get_child(p.spells.size() - 1) as Control
+	return null
+
 ## Rebuilds the two icon rows when the loadout (ids / levels) changed.
 func _update_loadout(p: PlayerState) -> void:
 	var sig := ""

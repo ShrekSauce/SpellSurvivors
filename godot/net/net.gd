@@ -9,10 +9,14 @@ extends Node
 ## Dev flags (after `--`): --host, --join=<code|ip[:port]>, --autostart=N (host starts once N players are in and
 ## ready), --netbot (the local wizard is driven by tests/bot.gd; a client also readies up by itself),
 ## --netstats (bandwidth / snapshot / RTT / correction lines every 2 s), --port=N.
+## Online (relay) mode, docs/ONLINE.md: --host-online hosts a room through the relay (the code is printed as
+## "NET room CODE"), --join=CODE joins one, --relay=ws://127.0.0.1:8787 points at a local `wrangler dev`.
 
 signal lobby_changed
 ## The session ended (left, host gone, connection failed); `reason` is shown on the menu.
 signal session_ended(reason: String)
+## A short status / error line for the lobby panel while an online room is being created.
+signal notice(text: String)
 
 enum Mode { OFFLINE, HOST, CLIENT }
 
@@ -24,7 +28,13 @@ const MENU_SCENE := "res://scenes/ui/menu/main_menu.tscn"
 const SLOT_COLORS := [Color("#ffd23f"), Color("#53ecff"), Color("#ff7a9c"), Color("#8fd16a")]
 
 var mode := Mode.OFFLINE
-var peer: ENetMultiplayerPeer
+var peer: MultiplayerPeer
+## True while the session runs through the online relay (RelayPeer) instead of ENet.
+var relay := false
+var room_code := ""
+var _http: HTTPRequest
+## A room is being created (host_online) or joined and the roster has not arrived yet.
+var busy := false
 var port := DEFAULT_PORT
 ## Lobby roster (host-authoritative, replicated): [{peer, slot, name, wizard, ready, connected}] sorted by slot.
 var roster: Array = []
@@ -47,11 +57,15 @@ var netbot := false
 var netstats := false
 var join_target := ""
 var host_flag := false
+var host_online_flag := false
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--host":
 			host_flag = true
+		elif a == "--host-online":
+			host_flag = true
+			host_online_flag = true
 		elif a.begins_with("--join="):
 			join_target = a.substr(7)
 		elif a.begins_with("--autostart="):
@@ -79,6 +93,35 @@ func is_client() -> bool:
 
 static func color_of(slot: int) -> Color:
 	return SLOT_COLORS[clampi(slot, 0, SLOT_COLORS.size() - 1)]
+
+## This machine's display name (settings; sanitised).
+func local_name() -> String:
+	var n := PlayerName.clean(GameSettings.player_name)
+	return n if n != "" else "Player"
+
+## The player changed their name (settings or the lobby field): tell the host / update the roster.
+func name_changed() -> void:
+	if mode == Mode.HOST:
+		_set_name_of(1, local_name())
+	elif mode == Mode.CLIENT and multiplayer.multiplayer_peer and multiplayer.get_unique_id() > 1:
+		c_set_name.rpc_id(1, local_name())
+
+## Host: store a (re-sanitised, de-duplicated) name for a peer and sync the roster.
+func _set_name_of(pid: int, raw: String) -> void:
+	var e := _entry_for_peer(pid)
+	if e.is_empty():
+		return
+	var base := PlayerName.clean(raw)
+	if base == "":
+		base = "Player %d" % (e.slot + 1)
+	var taken: Array = []
+	for o in roster:
+		if o != e:
+			taken.append(o.name)
+	var n := PlayerName.unique(base, taken)
+	if n != e.name:
+		e.name = n
+		_broadcast_roster()
 
 func name_of(slot: int) -> String:
 	for e in roster:
@@ -114,34 +157,43 @@ func all_ready() -> bool:
 func host(p_port := -1) -> String:
 	leave(false)
 	port = p_port if p_port > 0 else port
-	peer = ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, MAX_PLAYERS - 1)
+	var p := ENetMultiplayerPeer.new()
+	var err := p.create_server(port, MAX_PLAYERS - 1)
 	if err != OK:
-		peer = null
 		return "Could not open port %d (error %d)" % [port, err]
-	peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
+	p.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
+	_enter_host(p, false)
+	print("NET hosting on port %d  code %s  ip %s" % [port, join_code(), JoinCode.local_ip()])
+	return ""
+
+func _enter_host(p: MultiplayerPeer, p_relay: bool) -> void:
+	peer = p
+	relay = p_relay
 	(multiplayer as SceneMultiplayer).server_relay = false   # clients only ever talk to the host
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	my_slot = 0
 	map_id = GameSettings.map
-	roster = [{"peer": 1, "slot": 0, "name": "Player 1", "wizard": GameSettings.wizard, "ready": true, "connected": true}]
-	print("NET hosting on port %d  code %s  ip %s" % [port, join_code(), JoinCode.local_ip()])
+	roster = [{"peer": 1, "slot": 0, "name": local_name(), "wizard": Meta.resolve_wizard(GameSettings.wizard), "ready": true,
+		"connected": true, "meta": Meta.loadout()}]
 	lobby_changed.emit()
-	return ""
 
-## Joins a host by code or address. Returns an error string ("" = connecting).
+## Joins a host by room code (online), join code or address (ENet). Returns an error string ("" = connecting).
 func join(text: String) -> String:
 	leave(false)
+	var rc := RelayConfig.parse_room_code(text)
+	if rc != "":
+		return join_room(rc)
 	var target := JoinCode.parse(text, DEFAULT_PORT)
 	if target.is_empty():
-		return "Enter a join code or an IP address"
-	peer = ENetMultiplayerPeer.new()
-	var err := peer.create_client(target[0], target[1])
+		return "Enter a room code, join code or IP address"
+	var p := ENetMultiplayerPeer.new()
+	var err := p.create_client(target[0], target[1])
 	if err != OK:
-		peer = null
 		return "Could not connect (error %d)" % err
-	peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
+	p.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
+	peer = p
+	relay = false
 	(multiplayer as SceneMultiplayer).server_relay = false   # clients only ever talk to the host
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.CLIENT
@@ -150,14 +202,101 @@ func join(text: String) -> String:
 	lobby_changed.emit()
 	return ""
 
+# ---------------------------------------------------------------- online (relay)
+
+## Creates a room on the relay and hosts it. Async: returns "" when the request is out; progress and errors come
+## through `notice`, the lobby through lobby_changed (mode becomes HOST once the room exists).
+func host_online() -> String:
+	leave(false)
+	if RelayConfig.is_placeholder():
+		return "Online play is not set up yet (relay URL missing, see docs/ONLINE.md)"
+	_http = HTTPRequest.new()
+	_http.timeout = 10.0
+	add_child(_http)
+	_http.request_completed.connect(_on_room_created)
+	var err := _http.request("%s/room?v=%d" % [RelayConfig.http_url(), RelayConfig.PROTOCOL], [], HTTPClient.METHOD_POST, "")
+	if err != OK:
+		_http.queue_free()
+		_http = null
+		return RelayPeer.describe("unreachable")
+	busy = true
+	notice.emit("Creating room…")
+	lobby_changed.emit()
+	return ""
+
+func _on_room_created(result: int, status: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if _http:
+		_http.queue_free()
+		_http = null
+	busy = false
+	var data = JSON.parse_string(body.get_string_from_utf8())
+	if result != HTTPRequest.RESULT_SUCCESS or typeof(data) != TYPE_DICTIONARY and status != 200:
+		notice.emit(RelayPeer.describe("unreachable"))
+		lobby_changed.emit()
+		return
+	if status != 200 or typeof(data) != TYPE_DICTIONARY:
+		var c := str(data.get("error", "")) if typeof(data) == TYPE_DICTIONARY else ""
+		notice.emit(RelayPeer.describe(c) if c in ["version_mismatch", "rate_limited"] else "The online server refused (HTTP %d)" % status)
+		lobby_changed.emit()
+		return
+	var rp := RelayPeer.new()
+	var err := rp.create_host(RelayConfig.ws_url(), str(data.code), str(data.token))
+	if err != OK:
+		notice.emit(RelayPeer.describe("unreachable"))
+		lobby_changed.emit()
+		return
+	room_code = str(data.code)
+	_enter_host(rp, true)
+	print("NET room %s" % room_code)
+
+## Joins a room by its code (after validation by RelayConfig.parse_room_code).
+func join_room(rc: String) -> String:
+	if RelayConfig.is_placeholder():
+		return "Online play is not set up yet (relay URL missing, see docs/ONLINE.md)"
+	var rp := RelayPeer.new()
+	var err := rp.create_client(RelayConfig.ws_url(), rc)
+	if err != OK:
+		return RelayPeer.describe("unreachable")
+	peer = rp
+	relay = true
+	room_code = rc
+	(multiplayer as SceneMultiplayer).server_relay = false
+	multiplayer.multiplayer_peer = peer
+	mode = Mode.CLIENT
+	roster = []
+	print("NET joining room %s" % rc)
+	lobby_changed.emit()
+	return ""
+
+## Dev flags: what the menu does for --host / --host-online / --join=.
+func dev_connect() -> String:
+	if host_online_flag:
+		return host_online()
+	return host() if host_flag else join(join_target)
+
+func is_relay() -> bool:
+	return relay and peer is RelayPeer
+
+## The relay peer reports a dead connection (failed handshake, closed room, lost socket) with a reason.
+func _process(_delta: float) -> void:
+	if relay and peer is RelayPeer and mode != Mode.OFFLINE \
+			and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		drop_to_menu(RelayPeer.describe((peer as RelayPeer).error_code))
+
 func join_code() -> String:
 	return JoinCode.encode(JoinCode.local_ip(), port)
 
 ## Leaves the session (closes the peer). `notify` emits session_ended with last_message.
 func leave(notify := true) -> void:
+	if _http:
+		_http.queue_free()
+		_http = null
+	busy = false
 	if peer:
 		peer.close()
 	peer = null
+	relay = false
+	room_code = ""
 	multiplayer.multiplayer_peer = null
 	var was := mode
 	mode = Mode.OFFLINE
@@ -177,7 +316,10 @@ func _reset_sim_hooks() -> void:
 
 ## Ends the session and goes to the main menu with a message.
 func drop_to_menu(message: String) -> void:
+	if mode == Mode.OFFLINE:
+		return
 	last_message = message
+	print("NET session ended: %s" % message)
 	var was_in_run := in_run
 	leave(true)
 	if was_in_run or get_tree().current_scene == null or get_tree().current_scene.scene_file_path != MENU_SCENE:
@@ -205,13 +347,18 @@ func _on_peer_disconnected(pid: int) -> void:
 
 func _on_connected() -> void:
 	print("NET connected, my peer id %d" % multiplayer.get_unique_id())
-	c_hello.rpc_id(1, GameSettings.wizard, netbot)
+	c_hello.rpc_id(1, Meta.resolve_wizard(GameSettings.wizard), netbot, Meta.loadout(), local_name())
 
 func _on_connection_failed() -> void:
-	drop_to_menu("Could not reach the host")
+	drop_to_menu(_relay_message("Could not reach the host"))
 
 func _on_server_disconnected() -> void:
-	drop_to_menu("The host left the game")
+	drop_to_menu(_relay_message("The host left the game"))
+
+func _relay_message(fallback: String) -> String:
+	if peer is RelayPeer and (peer as RelayPeer).error_code != "":
+		return RelayPeer.describe((peer as RelayPeer).error_code)
+	return fallback
 
 # ---------------------------------------------------------------- lobby
 
@@ -219,6 +366,7 @@ func _broadcast_roster() -> void:
 	if mode != Mode.HOST:
 		return
 	roster.sort_custom(func(a, b): return a.slot < b.slot)
+	print("NET roster names: %s" % ", ".join(roster.map(func(e): return str(e.name))))
 	s_roster.rpc(roster)
 	s_map.rpc(map_id)
 	lobby_changed.emit()
@@ -296,7 +444,7 @@ func _to_lobby() -> void:
 # ---------------------------------------------------------------- RPC: lobby
 
 @rpc("any_peer", "reliable")
-func c_hello(wizard: String, auto_ready: bool) -> void:
+func c_hello(wizard: String, auto_ready: bool, meta: Dictionary = {}, pname: String = "") -> void:
 	if mode != Mode.HOST:
 		return
 	var pid := multiplayer.get_remote_sender_id()
@@ -308,8 +456,12 @@ func c_hello(wizard: String, auto_ready: bool) -> void:
 	var slot := 1
 	while used.has(slot):
 		slot += 1
-	roster.append({"peer": pid, "slot": slot, "name": "Player %d" % (slot + 1), "wizard": wizard,
-		"ready": auto_ready, "connected": true})
+	# Meta upgrades: the client's own ranks apply to its own wizard. The host only sanitizes them (known ids, 0..max).
+	var base := PlayerName.clean(pname)
+	if base == "":
+		base = "Player %d" % (slot + 1)
+	roster.append({"peer": pid, "slot": slot, "name": PlayerName.unique(base, roster.map(func(e): return e.name)), "wizard": wizard,
+		"ready": auto_ready, "connected": true, "meta": MetaDefs.sanitize(meta)})
 	print("NET slot %d -> peer %d (%s)" % [slot, pid, wizard])
 	_broadcast_roster()
 
@@ -320,6 +472,7 @@ func s_rejected(reason: String) -> void:
 @rpc("authority", "reliable")
 func s_roster(r: Array) -> void:
 	roster = r
+	print("NET roster names: %s" % ", ".join(r.map(func(e): return str(e.name))))
 	var me := multiplayer.get_unique_id()
 	for e in roster:
 		if e.peer == me:
@@ -337,6 +490,11 @@ func c_set_wizard(id: String) -> void:
 	if not e.is_empty() and WizardDef.has_id(id):
 		e.wizard = id
 		_broadcast_roster()
+
+@rpc("any_peer", "reliable")
+func c_set_name(n: String) -> void:
+	if mode == Mode.HOST:
+		_set_name_of(multiplayer.get_remote_sender_id(), n)
 
 @rpc("any_peer", "reliable")
 func c_set_ready(on: bool) -> void:
@@ -375,6 +533,12 @@ func s_detail(id: int, d: Dictionary) -> void:
 	if client_node:
 		client_node.on_detail(id, d)
 
+## The stats overlay's numbers (hold Tab): team table + this client's own per-spell table, ~2 Hz. Losing one is fine.
+@rpc("authority", "unreliable_ordered", "call_remote", 3)
+func s_stats(data: PackedByteArray) -> void:
+	if client_node:
+		client_node.on_stats(data)
+
 ## This client's own pending pick (level-up cards, chest, shrine / augment), {} when none.
 @rpc("authority", "reliable", "call_remote", 2)
 func s_head(h: Dictionary) -> void:
@@ -407,18 +571,27 @@ func c_highlight(idx: int) -> void:
 	if not e.is_empty():
 		Sim.pick_highlight[e.slot] = idx
 
-## Round trip time to the host in ms (client) / the average over clients (host).
+## Round trip time to the host in ms (client) / the average over clients (host). Online: through the relay.
 func rtt_ms() -> float:
 	if peer == null:
 		return 0.0
+	if peer is RelayPeer:
+		var rp := peer as RelayPeer
+		if mode == Mode.CLIENT:
+			return rp.rtt_ms
+		var sum_r := 0.0
+		for v in rp.client_rtt.values():
+			sum_r += v
+		return sum_r / rp.client_rtt.size() if not rp.client_rtt.is_empty() else 0.0
+	var enet := peer as ENetMultiplayerPeer
 	if mode == Mode.CLIENT:
-		var p := peer.get_peer(1)
+		var p := enet.get_peer(1)
 		return p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME) if p else 0.0
 	var sum := 0.0
 	var n := 0
 	for e in roster:
 		if e.peer != 1 and e.connected:
-			var p := peer.get_peer(e.peer)
+			var p := enet.get_peer(e.peer)
 			if p:
 				sum += p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)
 				n += 1

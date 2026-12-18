@@ -21,6 +21,8 @@ var _left: PanelContainer
 var _right: PanelContainer
 var _buttons: HBoxContainer
 var _shown_at := 0
+var _banner: PanelContainer      # meta: "NEW WIZARD UNLOCKED" (hidden unless a run unlocked something)
+var _banner_label: Label
 
 func _ready() -> void:
 	layer = 20
@@ -53,6 +55,34 @@ func _ready() -> void:
 	_subtitle.anchor_top = 0.18
 	_subtitle.anchor_bottom = 0.18
 	_root.add_child(_subtitle)
+
+	_banner = PanelContainer.new()
+	var bst := StyleBoxFlat.new()
+	bst.bg_color = Color("#ffd23f")
+	bst.set_corner_radius_all(999)
+	bst.set_border_width_all(3)
+	bst.border_color = Color("#202340")
+	bst.shadow_color = Color("#202340")
+	bst.shadow_offset = Vector2(0, 4)
+	bst.shadow_size = 1
+	bst.content_margin_left = 26
+	bst.content_margin_right = 26
+	bst.content_margin_top = 4
+	bst.content_margin_bottom = 4
+	_banner.add_theme_stylebox_override("panel", bst)
+	_banner.anchor_left = 0.5
+	_banner.anchor_right = 0.5
+	_banner.anchor_top = 0.205
+	_banner.anchor_bottom = 0.205
+	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.resized.connect(func(): _banner.pivot_offset = _banner.size / 2.0)
+	_banner_label = Label.new()
+	_banner_label.add_theme_font_size_override("font_size", 24)
+	_banner_label.add_theme_color_override("font_color", Color("#202340"))
+	_banner.add_child(_banner_label)
+	_banner.visible = false
+	_root.add_child(_banner)
 
 	_stats_box = VBoxContainer.new()
 	_left = _make_panel("RUN STATS", _stats_box, 0.05, 0.45)
@@ -154,7 +184,8 @@ func _show(s: Dictionary) -> void:
 	_clear(_stats_box)
 	var rows := [["Kills", _fmt(s["kills"])], ["Level", str(s["level"])],
 		["Damage dealt", _fmt(roundi(s["damage_dealt"]))],
-		["Damage taken", _fmt(roundi(s["damage_taken"]))], ["Gold earned", "%s gold" % _fmt(s["gold"])]]
+		["Damage taken", _fmt(roundi(s["damage_taken"]))], ["Gold earned", "%s gold" % _fmt(s["gold"]) + ("" if Meta.suppressed else " banked")]]
+	_show_banner()
 	for i in rows.size():
 		_stats_box.add_child(_stat_row(rows[i][0], rows[i][1], i < rows.size() - 1))
 
@@ -164,10 +195,25 @@ func _show(s: Dictionary) -> void:
 	else:
 		_spell_bars(s)
 
+	KbdNav.arm()   # WASD / Space held while the run ended must not retry instantly
 	visible = true
 	_shown_at = Time.get_ticks_msec()
 	_animate_in()
 	primary_button.grab_focus()
+
+## Meta: names the wizards this run unlocked (Meta banks the gold and checks the unlocks when the run ends).
+func _show_banner() -> void:
+	var fresh: Array = Meta.last_result.get("unlocked", []) if not Meta.suppressed else []
+	_banner.visible = not fresh.is_empty()
+	if _banner.visible:
+		Audio.ui("ui_unlock")
+	if fresh.is_empty():
+		return
+	var names: Array = fresh.map(func(w): return WizardDef.by_id(w).display_name)
+	_banner_label.text = "NEW WIZARD UNLOCKED:  " + ", ".join(names)
+	_banner.scale = Vector2.ONE * 0.4
+	create_tween().tween_property(_banner, "scale", Vector2.ONE, 0.35) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.5)
 
 ## Co-op (M2): the right panel is the team scoreboard (kills and damage per player); PLAY AGAIN is the host's call.
 func _coop_board(s: Dictionary) -> void:

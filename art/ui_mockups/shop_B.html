@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Shop B - Parchment ledger</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#0d0f1c;font-family:"Trebuchet MS",sans-serif;color:#202340;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+body.single{overflow:hidden}
+.tag{color:#9aa4c8;font:600 13px "Segoe UI",sans-serif;text-align:center;margin:12px 0 6px}
+body.single .tag{display:none}
+.fit{margin:0 auto 6px;position:relative;overflow:hidden}
+body.single .fit{margin:0}
+.screen{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}
+.park{background:radial-gradient(circle at 82% 20%,#3f6e47 0 70px,transparent 71px),radial-gradient(circle at 90% 30%,#4f8f5a 0 46px,transparent 47px),radial-gradient(ellipse at 10% 86%,#5d93ad 0 150px,transparent 151px),radial-gradient(circle at 6% 16%,#3f6e47 0 80px,transparent 81px),linear-gradient(#6f8f63,#5f7f56)}
+.dim{position:absolute;inset:0}
+.logo{font:900 40px "Trebuchet MS";color:#fff;letter-spacing:2px;text-shadow:0 4px 0 #202340,4px 0 0 #202340,-4px 0 0 #202340,0 -4px 0 #202340,0 8px 0 #202340,4px 4px 0 #202340,-4px 4px 0 #202340,4px -4px 0 #202340,-4px -4px 0 #202340}
+.coin{display:inline-block;width:1em;height:1em;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3a0,#ffd23f 45%,#e0a010);border:.12em solid #202340;vertical-align:-.17em;position:relative}
+.coin:after{content:"";position:absolute;inset:22%;border-radius:50%;border:.08em solid rgba(32,35,64,.45)}
+.btn{display:flex;align-items:center;justify-content:center;font:900 24px "Trebuchet MS";border-radius:18px;border:4px solid #202340;box-shadow:0 5px 0 #202340;background:#fff;color:#202340}
+.btn.play{background:#8fd16a}
+.btn.off{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 5px 0 #7a7a7a}
+.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #202340}
+.lk{display:inline-block;position:relative;width:1.3em;height:.95em;background:#ffd23f;border:.2em solid #202340;border-radius:.25em;margin-top:.7em;vertical-align:middle}
+.lk:before{content:"";position:absolute;left:.05em;top:-.95em;width:.75em;height:.75em;border:.2em solid #202340;border-bottom:0;border-radius:.5em .5em 0 0}
+.lk:after{content:"";position:absolute;left:.4em;top:.2em;width:.2em;height:.25em;background:#202340;border-radius:.1em}
+/* select cards, shared geometry */
+.sel-row{position:absolute;left:40px;right:40px;top:122px;display:flex;gap:14px}
+.wc{position:relative;width:188px;height:452px;border-radius:18px;background:#2b3150;border:4px solid #3a3f66;overflow:hidden;color:#fff;text-align:center;flex:none}
+.wc .pic{height:246px;display:grid;place-items:end center;padding-bottom:6px;position:relative}
+.wc .pic img{height:228px;image-rendering:auto}
+.wc .num{position:absolute;left:10px;top:6px;font:900 15px "Trebuchet MS";opacity:.45}
+.wc .el{font:900 13px "Trebuchet MS";letter-spacing:2px;color:var(--c);margin-top:12px}
+.wc .nm{font:900 28px "Trebuchet MS";margin-top:2px}
+.wc .ds{font:700 13px "Trebuchet MS";opacity:.85;margin:6px 12px 0;line-height:1.35}
+.wc.sel{border-color:var(--c);box-shadow:0 0 26px var(--c);transform:translateY(-8px)}
+.sel-foot .back{position:absolute;left:40px;bottom:30px;width:210px;height:80px}
+.sel-foot .go{position:absolute;left:50%;bottom:30px;width:380px;margin-left:-190px;height:88px;font-size:32px}
+
+
+#shop .dim,#select .dim{background:rgba(14,16,40,.45)}
+.panel{position:absolute;left:36px;top:26px;width:1208px;height:668px;border-radius:22px;background:#efe6d2;border:4px solid #202340;box-shadow:0 8px 0 #202340}
+.panel:before{content:"";position:absolute;inset:8px;border:2px dashed #b9ab8c;border-radius:15px;pointer-events:none}
+.ptitle{position:absolute;left:0;right:0;top:16px;text-align:center;font:900 34px "Trebuchet MS";letter-spacing:3px;color:#202340}
+.ptitle small{display:block;font:900 11px "Trebuchet MS";letter-spacing:4px;color:#8a7d60;margin-top:0}
+.gold{position:absolute;right:30px;top:20px;height:60px;padding:0 22px;border-radius:16px;background:#202340;border:3px solid #53ecff;color:#fff;font:900 28px "Trebuchet MS";display:flex;align-items:center;gap:10px}
+.tabs{position:absolute;left:28px;top:100px;width:176px;display:flex;flex-direction:column;gap:12px}
+.tab{height:104px;border-radius:16px;border:3px solid #202340;background:#f8f2e4;box-shadow:0 4px 0 #202340;display:flex;flex-direction:column;align-items:center;justify-content:center;font:900 20px "Trebuchet MS";color:#202340;position:relative}
+.tab small{font:900 12px "Trebuchet MS";color:#8a7d60;margin-top:3px;letter-spacing:1px}
+.tab i{display:block;width:34px;height:8px;border-radius:4px;background:var(--c1);margin-bottom:7px;border:2px solid #202340;box-sizing:content-box}
+.tab.on{background:var(--c1);transform:translateX(10px);width:188px;box-shadow:0 4px 0 #202340}
+.tab.on small{color:#202340}
+.list{position:absolute;left:226px;top:100px;width:520px;display:flex;flex-direction:column;gap:10px}
+.row{height:100px;border-radius:16px;border:3px solid #202340;background:#fffaf0;position:relative;display:flex;align-items:center;padding:0 14px;gap:14px;box-shadow:0 4px 0 #cfc3a6}
+.row.on{background:#fff;border-color:#202340;box-shadow:0 0 0 4px #53ecff,0 4px 0 #202340}
+.med{width:68px;height:68px;border-radius:50%;background:#fff;border:3px solid #202340;display:grid;place-items:center;box-shadow:inset 0 -5px 0 #e2d6bb;flex:none}
+.med img{width:44px;height:44px;object-fit:contain}.med .gl{font:900 34px "Segoe UI Symbol";color:#202340}
+.row .mid{flex:1;min-width:0}
+.row .nm{font:900 20px "Trebuchet MS"}
+.row .ef{font:800 14px "Trebuchet MS";color:#2f8a3a;margin-top:2px}.row .ef s{text-decoration:none;color:#8a7d60}
+.pips{display:flex;gap:5px;margin-top:7px}
+.pips i{width:30px;height:11px;border-radius:6px;background:#ddd2b8;border:2px solid #202340}.pips i.on{background:var(--c1)}
+.price{width:130px;height:64px;border-radius:14px;border:3px solid #202340;box-shadow:0 4px 0 #202340;background:#8fd16a;font:900 22px "Trebuchet MS";display:flex;align-items:center;justify-content:center;gap:7px;flex:none}
+.price.poor{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 4px 0 #7a7a7a}
+.price.max{background:#ffd23f;font-size:18px}
+.price.lockd{background:#d9d9d9;color:#555;font-size:13px;line-height:1.1;text-align:center;border-color:#7a7a7a;box-shadow:0 4px 0 #7a7a7a;flex-direction:column;gap:0}
+.detail{position:absolute;left:770px;top:100px;width:410px;height:474px;border-radius:18px;background:#202340;border:3px solid #53ecff;color:#fff;padding:18px 20px}
+.detail .head{display:flex;gap:14px;align-items:center}
+.detail .med{width:84px;height:84px}.detail .med img{width:56px;height:56px}
+.detail h3{margin:0;font:900 28px "Trebuchet MS"}
+.detail .sub{font:700 13px "Trebuchet MS";opacity:.8;margin-top:2px}
+.detail .pill{display:inline-block;font:900 10px "Trebuchet MS";letter-spacing:2px;padding:2px 9px;border-radius:999px;background:var(--c1);color:#202340;margin-bottom:5px}
+.lad{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+.lr{display:flex;align-items:center;height:40px;border-radius:10px;padding:0 12px;background:rgba(255,255,255,.07);font:800 15px "Trebuchet MS"}
+.lr .n{width:30px;height:30px;border-radius:50%;background:#3a3f66;display:grid;place-items:center;font:900 14px "Trebuchet MS";margin-right:12px}
+.lr .e{flex:1}.lr .p{font:900 15px "Trebuchet MS";display:flex;gap:6px;align-items:center}
+.lr.done{opacity:.6}.lr.done .n{background:#8fd16a;color:#202340}.lr.done .p{color:#8fd16a}
+.lr.next{background:rgba(83,236,255,.16);outline:2px solid #53ecff}.lr.next .n{background:#53ecff;color:#202340}
+.lr.far{opacity:.55}
+.bigbuy{position:absolute;left:20px;right:20px;bottom:16px;height:80px;font-size:28px;border-radius:18px;gap:10px}
+.bigbuy.poor{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 5px 0 #7a7a7a}
+.bigbuy.max{background:#ffd23f}
+.pfoot{position:absolute;left:28px;right:28px;bottom:22px;height:76px;display:flex;align-items:center;gap:18px}
+.pfoot .back{width:190px;height:70px;font-size:22px}
+.pfoot .ref{width:250px;height:70px;font-size:20px;color:#c0392b}.pfoot .ref.arm{background:#c0392b;color:#fff;font-size:15px}
+.pfoot .hint{flex:1;font:700 13.5px "Trebuchet MS";color:#6b5f45;line-height:1.4;text-align:right;padding-right:12px;max-width:520px;margin-left:auto}
+.pfoot .hint b{color:#202340}
+.pfoot .back,.pfoot .ref{flex:none}
+/* select */
+.sel-title{position:absolute;top:30px;width:100%;text-align:center}
+.wc .pic{background:linear-gradient(#2b3150,#252a4a)}
+.wc.lock .pic{height:196px}.wc.lock .pic img{filter:brightness(0) opacity(.42);height:186px}
+.wc.lock{background:#262b4e}
+.wc.lock .el,.wc.lock .nm{opacity:.5}
+.seal{position:absolute;left:50%;top:70px;margin-left:-34px;width:68px;height:68px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#e8584c,#a42a22);border:4px solid #202340;box-shadow:0 5px 0 #202340;display:grid;place-items:center;font-size:17px;color:#fff;z-index:2}
+.seal .lk{margin-top:.5em;background:#fff}
+.scroll{position:absolute;left:-2px;right:-2px;bottom:-2px;height:150px;background:#efe6d2;border-top:4px solid #202340;color:#202340;padding:8px 10px 0;text-align:center}
+.scroll:before{content:"";position:absolute;inset:6px 6px 6px 6px;border:2px dashed #b9ab8c;border-radius:10px;pointer-events:none}
+.scroll .pill{position:absolute;top:-14px;left:50%;transform:translateX(-50%);background:#202340;color:#efe6d2;font:900 10px "Trebuchet MS";letter-spacing:2px;padding:3px 12px;border-radius:999px;white-space:nowrap;border:2px solid #efe6d2}
+.scroll .c{font:900 16px "Trebuchet MS";line-height:1.2;height:38px;display:flex;align-items:center;justify-content:center;margin-top:8px;position:relative}
+.scroll .st{display:flex;gap:6px;justify-content:center;margin-top:6px;position:relative}
+.scroll .st i{width:36px;height:36px;border-radius:50%;background:#fff;border:3px solid #202340;box-shadow:inset 0 -4px 0 #e2d6bb;display:grid;place-items:center;font:900 16px "Trebuchet MS"}
+.scroll .st i.on{background:#2f8a3a;color:#fff;box-shadow:inset 0 -4px 0 #1e5f27}
+.scroll .tb{height:20px;border-radius:10px;border:3px solid #202340;background:#fff;margin:10px 6px 0;overflow:hidden;position:relative}.scroll .tb i{display:block;height:100%;background:#2f8a3a}
+.scroll .v{font:900 13px "Trebuchet MS";margin-top:6px;color:#6b5f45;position:relative}
+</style></head><body>
+<div class="tag">B · Parchment ledger — shop (tabs + list + rank ladder detail, one big BUY)</div>
+<div class="fit" data-v="shop"><div class="screen park" id="shop"></div></div>
+<div class="tag">B · Parchment ledger — char select with locked wizards (sealed scroll tag with stamps / progress bar)</div>
+<div class="fit" data-v="select"><div class="screen park" id="select"></div></div>
+<script>
+var G=640, SEL=null;
+var CAT={body:{n:'BODY',c1:'#ff6b8a',c2:'#b8325a'},power:{n:'POWER',c1:'#ffa94d',c2:'#c46a12'},tricks:{n:'TRICKS',c1:'#53ecff',c2:'#2f7fbf'}};
+function pc(d,s,sfx){return function(n){return n==0?'0'+sfx:(s+(d*n)+sfx)}}
+var U=[
+ {id:'hp',name:'Max HP',cat:'body',img:'heart',lab:'Max health',max:5,rank:3,costs:[100,200,350,550,800],eff:pc(10,'+','%')},
+ {id:'armor',name:'Armor',cat:'body',img:'tome_armor',lab:'Flat damage reduction',max:4,rank:2,costs:[150,300,500,800],eff:pc(1,'+','')},
+ {id:'speed',name:'Move Speed',cat:'body',img:'swift_boots',lab:'Walk speed',max:4,rank:4,costs:[100,200,350,550],eff:pc(4,'+','%')},
+ {id:'revive',name:'Revive',cat:'body',gl:'\u271A',lab:'Come back once you fall',max:3,rank:0,costs:[800,2000,4500],eff:function(n){return ['None','1x @ 30% HP','1x @ 50% HP','2x @ 50% HP'][n]},gate:{id:'hp',rank:4}},
+ {id:'dmg',name:'Damage',cat:'power',img:'tome_damage',lab:'All spell damage',max:5,rank:2,costs:[150,300,500,800,1200],eff:pc(5,'+','%')},
+ {id:'cd',name:'Cooldown',cat:'power',img:'hourglass',lab:'Faster casting',max:5,rank:0,costs:[200,400,650,1000,1500],eff:pc(3,'-','%')},
+ {id:'luck',name:'Luck',cat:'power',img:'tome_luck',lab:'Rarer level-up cards',max:4,rank:1,costs:[150,300,500,800],eff:pc(5,'+','%')},
+ {id:'xp',name:'XP Gain',cat:'power',img:'tome_xp',lab:'Level up faster',max:4,rank:3,costs:[120,240,400,650],eff:pc(5,'+','%')},
+ {id:'mag',name:'Pickup Range',cat:'tricks',img:'gem_magnet',lab:'Gem magnet radius',max:4,rank:1,costs:[80,160,280,440],eff:pc(15,'+','%')},
+ {id:'reroll',name:'Reroll',cat:'tricks',gl:'\u21BB',lab:'Rerolls per run',max:3,rank:1,costs:[250,500,900],eff:pc(1,'+','')},
+ {id:'banish',name:'Banish',cat:'tricks',gl:'\u2298',lab:'Banishes per run',max:3,rank:0,costs:[250,500,900],eff:pc(1,'+','')},
+ {id:'skip',name:'Skip',cat:'tricks',gl:'\u23ED',lab:'Skips per run',max:3,rank:2,costs:[200,400,700],eff:pc(1,'+','')}
+];
+function by(id){return U.filter(function(u){return u.id==id})[0]}
+function ico(u){return u.img?'<img src="../icons/'+u.img+'.png" alt="">':'<span class="gl">'+u.gl+'</span>'}
+function fmt(n){return n.toLocaleString('en-US')}
+function cost(u){return u.rank<u.max?u.costs[u.rank]:null}
+function gated(u){return u.gate&&by(u.gate.id).rank<u.gate.rank}
+function can(u){return u.rank<u.max&&!gated(u)&&G>=cost(u)}
+function spent(){var t=0;U.forEach(function(u){for(var i=0;i<u.rank;i++)t+=u.costs[i]});return t}
+function ranksTotal(c){var a=0,b=0;U.forEach(function(u){if(!c||u.cat==c){a+=u.rank;b+=u.max}});return [a,b]}
+function buy(id){var u=by(id);if(can(u)){G-=cost(u);u.rank++;render()}}
+var armT=null;
+function refund(btn){if(!armT){btn.dataset.o=btn.innerHTML;btn.innerHTML='TAP AGAIN TO CONFIRM';btn.classList.add('arm');armT=setTimeout(disarm,3000);return}
+ clearTimeout(armT);armT=null;G+=spent();U.forEach(function(u){u.rank=0});render()}
+function disarm(){armT=null;render()}
+function pips(u){var s='';for(var i=0;i<u.max;i++)s+='<i class="'+(i<u.rank?'on':'')+'"></i>';return '<div class="pips">'+s+'</div>'}
+function ladder(u){var s='';for(var i=1;i<=u.max;i++){var st=i<=u.rank?'done':(i==u.rank+1?'next':'far');
+ s+='<div class="lr '+st+'"><span class="n">'+i+'</span><span class="e">'+u.eff(i)+'</span><span class="p">'+(i<=u.rank?'\u2713':'<span class="coin"></span> '+fmt(u.costs[i-1]))+'</span></div>'}return s}
+/* wizards */
+var W=[
+ {id:'orbit',name:'Orbit',el:'ARCANE',col:'#53ecff',ic:'magic_bolt',ds:'Magic Bolt \u00B7 Echo: 5th cast repeats',sel:1},
+ {id:'kiln',name:'Kiln',el:'FIRE',col:'#ff7a4d',ic:'fireball',ds:'Fireball \u00B7 Burn spreads'},
+ {id:'rime',name:'Rime',el:'FROST',col:'#8fd3ff',ic:'frost_nova',ds:'Frost Nova \u00B7 Chill lasts 50% longer',lock:1,cond:'Survive 10:00 with Orbit',have:'4:15',need:'10:00',pct:42},
+ {id:'clover',name:'Clover',el:'NATURE',col:'#7ee08a',ic:'thornline',ds:'Thornline \u00B7 Regen 1 HP/s',lock:1,cond:'Defeat the Brute King',have:'0',need:'1',pct:0},
+ {id:'volt',name:'Volt',el:'STORM',col:'#ffe339',ic:'chain_spark',ds:'Chain Spark \u00B7 Quickstep: +15% speed',lock:1,cond:'Fuse 3 spells in one run',have:'2',need:'3',pct:67},
+ {id:'dusk',name:'Dusk',el:'MOON',col:'#aeffdb',ic:'moon_glaive',ds:'Moon Glaive \u00B7 Second Orbit',lock:1,cond:'Evolve 3 different spells',have:'1',need:'3',pct:33}
+];
+function fit(){var h=location.hash.slice(1);document.body.classList.toggle('single',!!h);
+ [].forEach.call(document.querySelectorAll('.fit'),function(f){var on=!h||f.dataset.v==h;f.style.display=on?'block':'none';
+  var s=h?Math.min(innerWidth/1280,innerHeight/720):Math.min(1,innerWidth/1280);
+  f.style.width=1280*s+'px';f.style.height=720*s+'px';f.firstElementChild.style.transform='scale('+s+')'})}
+addEventListener('resize',fit);addEventListener('hashchange',fit);
+
+
+var CATS=['body','power','tricks'],TAB='body';SEL='hp';
+function row(u){var m=u.rank>=u.max,a=can(u),C=CAT[u.cat],g=gated(u);
+ var pr=m?'<button class="price max" data-id="'+u.id+'">MAXED</button>':g?'<button class="price lockd"><span class="lk" style="font-size:11px;margin:0 0 3px"></span>needs '+by(u.gate.id).name+' '+u.gate.rank+'</button>':'<button class="price '+(a?'':'poor')+'" data-buy="'+u.id+'"><span class="coin"></span>'+fmt(cost(u))+'</button>';
+ return '<div class="row '+(SEL==u.id?'on':'')+'" data-id="'+u.id+'" style="--c1:'+C.c1+'"><div class="med">'+ico(u)+'</div><div class="mid"><div class="nm">'+u.name+'</div><div class="ef">'+u.eff(u.rank)+(m?'':' <s>\u2192</s> '+u.eff(u.rank+1))+'</div>'+pips(u)+'</div>'+pr+'</div>'}
+function detail(u){var C=CAT[u.cat],m=u.rank>=u.max,a=can(u),g=gated(u);
+ var b=m?'<button class="btn bigbuy max">MAXED \u2713</button>':g?'<button class="btn bigbuy poor"><span class="lk" style="font-size:16px"></span>&nbsp;Needs '+by(u.gate.id).name+' rank '+u.gate.rank+'</button>':'<button class="btn bigbuy '+(a?'play':'poor')+'" data-buy="'+u.id+'">BUY RANK '+(u.rank+1)+' &nbsp;<span class="coin"></span>'+fmt(cost(u))+'</button>';
+ return '<div class="detail" style="--c1:'+C.c1+'"><div class="head"><div class="med">'+ico(u)+'</div><div><span class="pill">'+C.n+'</span><h3>'+u.name+'</h3><div class="sub">'+u.lab+' \u00B7 rank '+u.rank+' / '+u.max+'</div></div></div><div class="lad">'+ladder(u)+'</div>'+b+'</div>'}
+function card(w,i){var lock=!!w.lock;
+ var stamps='';if(lock&&w.need.length==1){for(var k=0;k<+w.need;k++)stamps+='<i class="'+(k<+w.have?'on':'')+'">'+(k<+w.have?'\u2713':'')+'</i>'}
+ var prog=lock?(w.need.length==1?'<div class="st">'+stamps+'</div>':'<div class="tb"><i style="width:'+w.pct+'%"></i></div>'):'';
+ return '<div class="wc '+(lock?'lock':'')+(w.sel?' sel':'')+'" style="--c:'+w.col+'"><div class="pic"><span class="num">'+(i+1)+'</span><img src="img/wiz_'+w.id+'.png" alt="">'+(lock?'<div class="seal"><span class="lk"></span></div>':'')+'</div><div class="el">'+w.el+'</div><div class="nm">'+w.name+'</div>'+
+ (lock?'<div class="scroll"><span class="pill">SEALED</span><div class="c">'+w.cond+'</div>'+prog+(w.need.length==1?'':'<div class="v">'+w.have+' of '+w.need+'</div>')+'</div>':'<div class="ds">'+w.ds+'</div>')+'</div>'}
+function render(){var u=by(SEL),r;
+ var tabs=CATS.map(function(c){r=ranksTotal(c);var C=CAT[c];return '<button class="tab '+(TAB==c?'on':'')+'" data-tab="'+c+'" style="--c1:'+C.c1+'"><i style="background:'+C.c1+'"></i>'+C.n+'<small>'+r[0]+' / '+r[1]+' ranks</small></button>'}).join('');
+ r=ranksTotal();
+ document.getElementById('shop').innerHTML='<div class="dim"></div><div class="panel"><div class="ptitle">UPGRADE SHOP<small>PERMANENT \u00B7 KEPT BETWEEN RUNS</small></div><div class="gold"><span class="coin"></span>'+fmt(G)+'</div>'+
+ '<div class="tabs">'+tabs+'</div><div class="list">'+U.filter(function(x){return x.cat==TAB}).map(row).join('')+'</div>'+detail(u)+
+ '<div class="pfoot"><div class="btn back">\u25C0 BACK</div><button class="btn ref">\u21BA REFUND ALL</button><div class="hint">Refund returns <b>100%</b> of the <b>'+fmt(spent())+'</b> gold you have spent.<br>Total: '+r[0]+' / '+r[1]+' ranks bought.</div></div></div>';
+ document.getElementById('select').innerHTML='<div class="dim"></div><div class="sel-title"><span class="logo">CHOOSE YOUR WIZARD</span></div><div class="sel-row">'+W.map(card).join('')+'</div><div class="sel-foot"><div class="btn back">BACK</div><div class="btn play go">START RUN</div></div>';
+ [].forEach.call(document.querySelectorAll('[data-buy]'),function(b){b.onclick=function(e){e.stopPropagation();buy(b.dataset.buy)}});
+ [].forEach.call(document.querySelectorAll('.row'),function(b){b.onclick=function(){SEL=b.dataset.id;render()}});
+ [].forEach.call(document.querySelectorAll('.tab'),function(b){b.onclick=function(){TAB=b.dataset.tab;SEL=U.filter(function(x){return x.cat==TAB})[0].id;render()}});
+ var rb=document.querySelector('.ref');rb.onclick=function(){refund(rb)};if(armT){rb.innerHTML='TAP AGAIN TO CONFIRM';rb.classList.add('arm')}
+}
+
+fit();render();
+</script></body></html>

@@ -6,6 +6,10 @@ extends SceneTree
 
 const OUT := "res://content/maps/graveyard.tres"
 const STONE_R := [0.6, 0.75, 0.85]       # small marker, arched slab, ringed cross
+## Keep every Nth tombstone of the layout (2 = every other one, which opens an alley between the stones). With all 84
+## the skilled bot died at ~12 min in 4 of 5 runs against 1 of 5 on the park: the dense stone rows left no room to
+## sidestep hexer beams and mortars (see docs/DECISIONS.md, "Graveyard difficulty"). Same layout, same look, half the snags.
+const STONE_KEEP_EVERY := 3
 const TREE_L_R := 1.6
 const TREE_M_R := 1.0
 const MIN_GAP := 8.5                     # chests / shrines / curse shrines / spawn keep this far apart
@@ -38,7 +42,9 @@ func _init() -> void:
 		var s: Array = GraveyardLayout.STONES[i]
 		var size := stone_size(i)
 		var c := Vector3(s[0] - 60, s[1] - 60, STONE_R[size])
-		if _clear_of_clearings(def, c):
+		if i % STONE_KEEP_EVERY != 0:
+			dropped += 1
+		elif _clear_of_clearings(def, c):
 			def.circle_blockers.append(c)
 			def.circle_kinds.append(["stone_s", "stone_m", "stone_l"][size])
 		else:
@@ -80,6 +86,7 @@ func _init() -> void:
 	_place_spots(def)
 
 	DirAccess.make_dir_recursive_absolute("res://content/maps")
+	def.boss = load("res://content/enemies/hollow_sexton.tres")   # the graveyard's own final boss
 	var err := ResourceSaver.save(def, OUT)
 	print("GRAVEYARD MAP saved err=%d boundary=%d fog=%d circles=%d boxes=%d clearings=%d (stones dropped near clearings: %d)" % [
 		err, def.boundary.size(), def.water.size(), def.circle_blockers.size(), def.box_centers.size(),

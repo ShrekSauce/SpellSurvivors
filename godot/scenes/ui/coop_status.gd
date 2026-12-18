@@ -107,7 +107,8 @@ func _make_row(id: int) -> Array:
 	row.add_child(chip)
 	var name := Label.new()
 	name.text = Net.name_of(id)
-	name.custom_minimum_size = Vector2(92, 0)
+	name.custom_minimum_size = Vector2(120, 0)
+	name.clip_text = true
 	name.add_theme_font_size_override("font_size", 16)
 	name.add_theme_color_override("font_color", Net.color_of(id))
 	name.mouse_filter = Control.MOUSE_FILTER_IGNORE

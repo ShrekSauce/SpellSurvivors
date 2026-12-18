@@ -17,13 +17,13 @@ Output: `builds/android/SpellSurvivors-debug.apk` (~33 MB, arm64-v8a).
 Copy the APK to the phone (USB, cloud drive), open it in a file manager, allow "Install unknown apps" for that app when asked, tap Install. Debug-signed, so reinstalls over an older build work as long as the keystore is unchanged.
 
 ## Touch controls
-Active when `DisplayServer.is_touchscreen_available()`, on Android/iOS, or with `--touch` on desktop (the mouse acts as one finger). Code: `core/touch_mode.gd` (switch, joystick state, safe-area insets), `scenes/ui/touch_controls.gd` (the on-screen layer), `core/local_input.gd` (merges the joystick/dash into the normal InputCommand).
-- Floating joystick on the left half: appears where the thumb lands, dead zone 18%, 96 px radius. Dash button bottom-right (big, semi-transparent, dims while on cooldown). Pause button top-right under the HP bar. Fingers are tracked per touch index, so stick + dash work together.
+Active when `DisplayServer.is_touchscreen_available()`, on Android/iOS, or with `--touch` on desktop (the mouse acts as one finger). Code: `core/touch_mode.gd` (switch, joystick state, safe-area insets), `scenes/ui/touch_controls.gd` (the on-screen layer), `core/local_input.gd` (merges the joystick into the normal InputCommand).
+- Floating joystick on the left half: appears where the thumb lands, dead zone 18%, 96 px radius. (No dash button: the dash was removed from the game 2026-12-17.) Pause button top-right under the HP bar. Fingers are tracked per touch index.
 - Level-up / shrine / augment cards: first tap selects (lifts) a card, a second tap on it picks it. Nothing is pre-selected, so a stray tap cannot take a card. BANISH needs a selected card first. REROLL / SKIP are plain taps. Chest: tap TAKE or anywhere on the dim.
 - All menus use ordinary buttons (Godot turns touches into mouse clicks); button slots are at least 64 px tall in touch mode. The lobby join field is a LineEdit, so Android shows its keyboard.
 - Scaling: `canvas_items` stretch, `expand` aspect, 1280x720 base (a 20:9 phone gets a wider canvas). HUD, co-op status chips, main menu and the touch layer are inset by `DisplayServer.get_display_safe_area()` (notches); dev: `--safe=l,t,r,b` fakes insets.
-- Dev flags: `--touch`, `--touch-demo` (draws a held stick and pressed dash for screenshots), `--safe=...`, `--gfx=low|high`, `--uncapped`.
-- Test: `godot --path . --position -10000,-10000 res://tests/touch_test.tscn` (rendered, needs real window coordinates; sends ScreenTouch/Drag events: stick moves the wizard, dash with a second finger, dead zone, pause button).
+- Dev flags: `--touch`, `--touch-demo` (draws a held stick for screenshots), `--safe=...`, `--gfx=low|high`, `--uncapped`.
+- Test: `godot --path . --position -10000,-10000 res://tests/touch_test.tscn` (rendered, needs real window coordinates; sends ScreenTouch/Drag events: stick moves the wizard,  dead zone, pause button).
 
 ## Graphics preset (Settings > Graphics: HIGH / LOW)
 LOW is the default on Android, HIGH on desktop. Code: `core/graphics_preset.gd`. LOW = 0.75 3D render scale (bilinear on the Mobile renderer; FSR1 only exists in Forward+), no MSAA, SSAO and glow off, one orthogonal shadow cascade with a 2048 atlas and 55 m range, ~60% VFX particles, every 2nd grass tuft / flower, 12 instead of 25 damage numbers, `Engine.max_fps = 60` (also on phones in HIGH). Enemy counts, spawns and damage do not change. SSAO is only enabled on Forward+ (fixes the old arena.gd warning). The `occlusion_fade.gd` editor-only call is gone (static flag).

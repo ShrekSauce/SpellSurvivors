@@ -1,9 +1,10 @@
 class_name LobbyPanel
 extends CanvasLayer
 ## MULTIPLAYER (M2): a modal panel in the settings-panel style. Two pages:
-##   connect  HOST (opens a lobby and shows its join code), JOIN (a code or an IP), BACK;
-##   lobby    the join code (big) and the raw IP:port, up to four player rows (slot colour, name, wizard, ready),
-##            CHANGE WIZARD (the normal wizard select), READY (clients), START (host, once everyone is ready), LEAVE.
+##   connect  HOST ONLINE (a room code through the relay, works over the internet), HOST LAN (join code / IP, ENet),
+##            JOIN (a room code, join code or IP, detected by format), BACK;
+##   lobby    the room code or join code (big, COPY for the host) and the raw IP:port / ping, up to four player rows
+##            (slot colour, name, wizard, ready), WIZARD, MAP (host), READY (clients), START (host), LEAVE.
 ## Talks to the Net autoload only; the menu owns the wizard select (signal change_wizard).
 
 signal closed
@@ -20,11 +21,16 @@ var _title: Label
 var _connect_page: VBoxContainer
 var _lobby_page: VBoxContainer
 var _code_edit: LineEdit
+var _name_edit: LineEdit
 var _status: Label
-var _host_btn: LiftButton
+var _host_btn: LiftButton       # HOST LAN
+var _host_online_btn: LiftButton
+var _copy_btn: LiftButton
+var _ping_t := 0.0
 var _join_btn: LiftButton
 var _back_btn: LiftButton
 var _code_label: Label
+var _cap_label: Label
 var _ip_label: Label
 var _rows: Array = []      # [chip, name, wizard, ready] x 4
 var _wizard_btn: LiftButton
@@ -60,6 +66,7 @@ func _ready() -> void:
 	_title = _label("MULTIPLAYER", 40, INK)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_title)
+	_build_name_row(box)
 	_build_connect(box)
 	_build_lobby(box)
 	_status = _label("", 20, MUTED)
@@ -69,23 +76,60 @@ func _ready() -> void:
 	box.add_child(_status)
 	Net.lobby_changed.connect(_refresh)
 	Net.session_ended.connect(_on_session_ended)
+	Net.notice.connect(show_message)
 
 func _exit_tree() -> void:
 	if Net.lobby_changed.is_connected(_refresh):
 		Net.lobby_changed.disconnect(_refresh)
 	if Net.session_ended.is_connected(_on_session_ended):
 		Net.session_ended.disconnect(_on_session_ended)
+	if Net.notice.is_connected(show_message):
+		Net.notice.disconnect(show_message)
+
+## "Name: [____]" under the title, on both pages (your co-op name; saved, shown to everyone in the lobby and the run).
+## It sits at the top so a phone's on-screen keyboard (bottom half) does not cover it.
+func _build_name_row(box: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	row.add_child(_label("Your name", 20, MUTED))
+	_name_edit = LineEdit.new()
+	_name_edit.max_length = PlayerName.MAX_LEN
+	_name_edit.text = GameSettings.player_name
+	_name_edit.placeholder_text = "Player123"
+	_name_edit.custom_minimum_size = Vector2(300, 52 if TouchMode.enabled() else 44)
+	_name_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	_name_edit.add_theme_font_size_override("font_size", 22)
+	_name_edit.add_theme_color_override("font_color", INK)
+	_name_edit.add_theme_stylebox_override("normal", _flat(Color.WHITE, 12, 3, INK))
+	_name_edit.add_theme_stylebox_override("focus", _flat(Color.WHITE, 12, 4, Color("#53b9ff")))
+	_name_edit.text_submitted.connect(func(_t): _commit_name(); _name_edit.release_focus())
+	_name_edit.focus_exited.connect(_commit_name)
+	row.add_child(_name_edit)
+	box.add_child(row)
+
+func _commit_name() -> void:
+	var c := PlayerName.clean(_name_edit.text)
+	if c == "":
+		c = GameSettings.player_name
+	_name_edit.text = c
+	if c != GameSettings.player_name:
+		GameSettings.set_player_name(c)
 
 func _build_connect(box: VBoxContainer) -> void:
 	_connect_page = VBoxContainer.new()
 	_connect_page.add_theme_constant_override("separation", 14)
 	box.add_child(_connect_page)
-	var hint := _label("Play with up to 4 wizards. Host a game and share the code, or join a friend's.", 20, MUTED)
+	var hint := _label("Play with up to 4 wizards. Host a room and share its code, or join a friend's.", 20, MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_connect_page.add_child(hint)
 	var hrow := HBoxContainer.new()
 	hrow.alignment = BoxContainer.ALIGNMENT_CENTER
-	_host_btn = LiftButton.new().setup("HOST GAME", "ChunkyButtonGo", Vector2(320, 64), 30)
+	hrow.add_theme_constant_override("separation", 14)
+	_host_online_btn = LiftButton.new().setup("HOST ONLINE", "ChunkyButtonGo", Vector2(330, 64), 28)
+	_host_online_btn.pressed.connect(_on_host_online)
+	hrow.add_child(_host_online_btn)
+	_host_btn = LiftButton.new().setup("HOST LAN", "ChunkyButton", Vector2(250, 64), 26)
 	_host_btn.pressed.connect(_on_host)
 	hrow.add_child(_host_btn)
 	_connect_page.add_child(hrow)
@@ -93,7 +137,7 @@ func _build_connect(box: VBoxContainer) -> void:
 	jrow.alignment = BoxContainer.ALIGNMENT_CENTER
 	jrow.add_theme_constant_override("separation", 14)
 	_code_edit = LineEdit.new()
-	_code_edit.placeholder_text = "Join code or IP  (e.g. 6C2P0-1Q0RW or 192.168.1.17)"
+	_code_edit.placeholder_text = "Room code or IP  (e.g. 7KD3Q or 192.168.1.17)"
 	_code_edit.custom_minimum_size = Vector2(430, 64 if TouchMode.enabled() else 58)
 	_code_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT   # Android shows its keyboard when tapped
 	_code_edit.add_theme_font_size_override("font_size", 22)
@@ -120,9 +164,9 @@ func _build_lobby(box: VBoxContainer) -> void:
 	box.add_child(_lobby_page)
 	var code_box := VBoxContainer.new()
 	code_box.add_theme_constant_override("separation", 0)
-	var cap := _label("JOIN CODE", 18, MUTED)
-	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	code_box.add_child(cap)
+	_cap_label = _label("JOIN CODE", 18, MUTED)
+	_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_box.add_child(_cap_label)
 	_code_label = _label("", 52, INK)
 	_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	code_box.add_child(_code_label)
@@ -142,8 +186,9 @@ func _build_lobby(box: VBoxContainer) -> void:
 		chip.custom_minimum_size = Vector2(16, 34)
 		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(chip)
-		var nm := _label("", 24, INK)
-		nm.custom_minimum_size = Vector2(170, 0)
+		var nm := _label("", 22, INK)
+		nm.custom_minimum_size = Vector2(250, 0)
+		nm.clip_text = true
 		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(nm)
 		var wz := _label("", 22, INK)
@@ -173,17 +218,21 @@ func _build_lobby(box: VBoxContainer) -> void:
 	_ready_btn.pressed.connect(_on_ready)
 	_start_btn.pressed.connect(_on_start)
 	_leave_btn.pressed.connect(_on_leave)
-	for b in [_wizard_btn, _map_btn, _ready_btn, _start_btn, _leave_btn]:
+	_copy_btn = LiftButton.new().setup("COPY CODE", "ChunkyButton", Vector2(170, 56), 20)
+	_copy_btn.pressed.connect(_on_copy)
+	for b in [_wizard_btn, _map_btn, _copy_btn, _ready_btn, _start_btn, _leave_btn]:
 		btns.add_child(b)
 	_lobby_page.add_child(btns)
 
 func open() -> void:
 	visible = true
+	if _name_edit and not _name_edit.has_focus():
+		_name_edit.text = GameSettings.player_name
 	_refresh()
 	if Net.is_active():
 		_wizard_btn.grab()
 	else:
-		_host_btn.grab()
+		_host_online_btn.grab()
 
 func close() -> void:
 	if not visible:
@@ -197,11 +246,30 @@ func _input(event: InputEvent) -> void:
 		close()
 
 func _on_host() -> void:
+	_commit_name()
 	var err := Net.host()
 	_status.text = err if err != "" else ""
 	_refresh()
 
+func _on_host_online() -> void:
+	_commit_name()
+	var err := Net.host_online()
+	_status.text = err if err != "" else "Creating room…"
+	_refresh()
+
+func _on_copy() -> void:
+	var c := Net.room_code if Net.is_relay() else Net.join_code()
+	DisplayServer.clipboard_set(c)
+	_status.text = "Code %s copied" % c
+
+func _process(delta: float) -> void:
+	_ping_t += delta
+	if _ping_t >= 1.0 and visible and Net.is_relay() and _lobby_page.visible:
+		_ping_t = 0.0
+		_refresh()
+
 func _on_join() -> void:
+	_commit_name()
 	var err := Net.join(_code_edit.text)
 	_status.text = err if err != "" else "Connecting…"
 	_refresh()
@@ -219,7 +287,7 @@ func _on_leave() -> void:
 	Net.leave(false)
 	_status.text = ""
 	_refresh()
-	_host_btn.grab()
+	_host_online_btn.grab()
 
 func _on_session_ended(reason: String) -> void:
 	_status.text = reason
@@ -238,8 +306,24 @@ func _refresh() -> void:
 	_title.text = "LOBBY" if in_lobby else "MULTIPLAYER"
 	if not in_lobby:
 		_host_btn.visible = not active
+		_host_online_btn.visible = not active
+		_host_btn.button.disabled = Net.busy
+		_host_online_btn.button.disabled = Net.busy
+		if Net.busy:
+			_status.text = "Creating room…"
 		return
-	if Net.is_host():
+	_cap_label.text = "ROOM CODE" if Net.relay else "JOIN CODE"
+	_copy_btn.visible = Net.is_host()
+	if Net.relay:
+		_code_label.text = Net.room_code if Net.room_code != "" else "…"
+		var ping := "  ·  ping %d ms" % roundi(Net.rtt_ms()) if Net.rtt_ms() > 0.0 else ""
+		if Net.is_host():
+			_ip_label.text = "Online: friends type this code under JOIN, no port forwarding" + ping
+		else:
+			_ip_label.text = "Connected through the online server" + ping
+		if _status.text == "Connecting…" or _status.text == "Creating room…":
+			_status.text = ""
+	elif Net.is_host():
 		_code_label.text = Net.join_code()
 		_ip_label.text = "IP %s : %d   ·   friends outside your network need UDP port %d forwarded" % [JoinCode.local_ip(), Net.port, Net.port]
 		if _status.text == "Connecting…":
@@ -285,7 +369,7 @@ func _refresh() -> void:
 	if Net.is_host() and not Net.all_ready():
 		_status.text = "Waiting for everyone to be ready…"
 	elif Net.is_host():
-		_status.text = "Everyone is ready: press START" if Net.roster.size() > 1 else "Share the code with your friends (START plays alone)"
+		_status.text = "Everyone is ready: press START" if Net.roster.size() > 1 else "Share the room code with your friends (START plays alone)" if Net.relay else "Share the code with your friends (START plays alone)"
 
 func _label(text: String, size: int, color: Color) -> Label:
 	var l := Label.new()

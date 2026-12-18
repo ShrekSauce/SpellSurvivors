@@ -5,6 +5,7 @@ extends Node3D
 ## Tick interpolation, facing, hurt flash (instance shader uniform "flash"), and the procedural character
 ## animation (WizardAnim): state is derived from PlayerState plus the sim's cast / level-up events.
 
+const DROP_H := 24.0       # height the wizard falls from at the run start (DropFx draws the streak)
 const MODEL_SCALE := 1.4   # the baked wizards are ~1.1 m tall: read poorly next to 1.6 m brutes from the game camera
 
 @export var player_id: int = 0
@@ -16,6 +17,8 @@ var _trail: Node3D
 var _prev_hurt := 0.0
 var _was_dashing := false
 var _flash := -1.0
+var _drop_left := 0.0      # run-start drop: seconds until impact (own clock, set by Sim.player_drop)
+var _squash := 0.0
 
 func _ready() -> void:
 	_body = Node3D.new()
@@ -25,6 +28,8 @@ func _ready() -> void:
 	Sim.nova_cast.connect(_on_nova_cast)
 	Sim.player_leveled.connect(_on_player_leveled)
 	Sim.player_hurt.connect(_on_player_hurt)
+	Sim.player_drop.connect(_on_player_drop)
+	Sim.landing_slam.connect(_on_landing_slam)
 
 func _build_model() -> void:
 	var p: PlayerState = Sim.players.get(player_id)
@@ -54,6 +59,8 @@ func _process(delta: float) -> void:
 		if p.wind_invuln > 0.0:   # second wind: a cyan-white shimmer for the invulnerable seconds
 			fl = maxf(fl, 0.35 + 0.35 * sin(Time.get_ticks_msec() * 0.025))
 		_set_flash(fl)
+	if _drop_phase(p, delta):
+		return
 	if not p.alive:
 		if not _anim.dead:
 			_anim.play_death()
@@ -76,6 +83,41 @@ func _process(delta: float) -> void:
 			_trail.set_dir(p.dash_dir)
 	# step rate follows the real speed (a wizard pushing against a wall barely steps)
 	_anim.update(delta, 0.0, p.vel.length() if p.moving and not _was_dashing else 0.0)
+
+func _on_player_drop(id: int, _pos: Vector2, delay: float) -> void:
+	if id == player_id:
+		_drop_left = delay
+
+func _on_landing_slam(pos: Vector2, _r: float) -> void:
+	var p: PlayerState = Sim.players.get(player_id)
+	if p != null and p.pos.distance_to(pos) < 0.5:
+		_drop_left = 0.0
+		_squash = 1.0
+
+## Run-start drop: hidden until the fall starts, then falls fast and squashes on impact. True while the wizard is in the air.
+func _drop_phase(p: PlayerState, delta: float) -> bool:
+	var locked := p.drop_left > 0.0 if not Sim.net_client else (_drop_left > 0.0 or Sim.drop_locked(player_id))
+	if not Sim.net_client and p.drop_left <= 0.0:
+		_drop_left = 0.0
+	if locked:
+		if _drop_left > 0.0:
+			_drop_left = maxf(0.0, _drop_left - delta)
+		var fall := Sim.DROP_FALL
+		_body.visible = _drop_left > 0.0 and _drop_left < fall
+		var u := clampf(_drop_left / fall, 0.0, 1.0)
+		_body.position.y = DROP_H * u * u
+		_body.scale = Vector3(1.0 - 0.25 * u, 1.0 + 0.6 * u, 1.0 - 0.25 * u)
+		_trail.set_active(false)
+		return true
+	_body.visible = true
+	if _squash > 0.0:
+		_squash = maxf(0.0, _squash - delta * 4.0)
+		_body.scale = Vector3(1.0 + 0.3 * _squash, 1.0 - 0.45 * _squash, 1.0 + 0.3 * _squash)
+		_body.position.y = 0.0
+	elif _body.position.y != 0.0 or _body.scale != Vector3.ONE:
+		_body.position.y = 0.0
+		_body.scale = Vector3.ONE
+	return false
 
 ## Sim-space direction -> the model's local XZ (forward = (0, -1)).
 func _to_local(d: Vector2) -> Vector2:

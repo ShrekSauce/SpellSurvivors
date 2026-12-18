@@ -119,6 +119,18 @@
 		"target": 1.4,
 		"tris": 482.0
 	},
+	"hollow_sexton": {
+		"crown_y": 4.53,
+		"forward": "-Z",
+		"height": 4.45,
+		"size": [
+			4.477,
+			4.52,
+			2.644
+		],
+		"target": 3.8,
+		"tris": 1458
+	},
 	"imp": {
 		"crown_y": 0.67,
 		"forward": "-Z",
@@ -211,7 +223,7 @@
 			"HandR",
 			"Gem"
 		],
-		"tris": 448
+		"tris": 448.0
 	},
 	"wizard_kiln": {
 		"forward": "-Z",
@@ -256,6 +268,6 @@
 			"ArmR",
 			"Gem"
 		],
-		"tris": 400
+		"tris": 400.0
 	}
 }

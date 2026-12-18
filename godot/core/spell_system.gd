@@ -49,6 +49,10 @@ const SKY_FLIGHT := 0.45      # a meteor / star falls this long (plus a stagger 
 const FUSED_BOLT_SPEED := 17.0
 const CRESCENT_SPEED := 13.0
 const CRESCENT_REACH := 8.5
+const SUN_WHEEL_RATE := 0.45     # the Sun Wheel breathes once per 2 pi / (rate x orbit speed) seconds
+const SHATTER_BURST := 0.5       # a Shatter Shot burst deals this share of the bolt's damage
+const CONDUIT_SOURCES := 8      # at most this many rooted foes conduct per cast
+const BUSH_TICK := 0.4           # a Seed Shot bush roots and hurts this often
 
 ## A fireball in flight (read by SpellRenderer: it lerps from -> to over `flight`, arcing up).
 class Lob extends RefCounted:
@@ -164,10 +168,13 @@ var _pulses: Array[NovaPulse] = []
 
 var _enemies: EnemyManager
 var _projectiles: ProjectileManager
+var _players: Dictionary = {}   # last players passed to tick (projectile events look their owner up here)
 
 func _init(enemies: EnemyManager, projectiles: ProjectileManager) -> void:
 	_enemies = enemies
 	_projectiles = projectiles
+	_projectiles.shattered.connect(_on_shattered)
+	_projectiles.seeded.connect(_on_seeded)
 
 ## Spells per cast / shards / jumps / spikes for this player: the spell's own growth plus the Projectiles tome.
 ## One place, so every kind reads the tome the same way.
@@ -203,9 +210,17 @@ static func shard_total(sp: SpellInstance, pl: PlayerState) -> int:
 static func _outer(sp: SpellInstance, pl: PlayerState, k: int) -> bool:
 	return sp.def.ability == "orrery" and k >= count_for(sp, pl)
 
-static func shard_dist(sp: SpellInstance, pl: PlayerState, k: int) -> float:
+## Resting distance of shard k from the wizard (the ring the trails are drawn on).
+static func shard_base(sp: SpellInstance, pl: PlayerState, k: int) -> float:
 	var d := reach_for(sp.def.range, pl)
 	return d * sp.def.fx_radius if _outer(sp, pl, k) else d
+
+## Where shard k is now. Sun Wheel shards spiral out to fx_radius x the ring and boomerang back, a little out of step.
+static func shard_dist(sp: SpellInstance, pl: PlayerState, k: int) -> float:
+	var d := shard_base(sp, pl, k)
+	if sp.def.ability == "sun_wheel":
+		d *= 1.0 + (sp.def.fx_radius - 1.0) * (0.5 - 0.5 * cos(sp.angle * SUN_WHEEL_RATE + k * 0.45))
+	return d
 
 static func shard_angle(sp: SpellInstance, pl: PlayerState, k: int, a: float) -> float:
 	var n := count_for(sp, pl)
@@ -217,6 +232,7 @@ static func shard_pos(sp: SpellInstance, pl: PlayerState, center: Vector2, k: in
 	return center + Vector2.from_angle(shard_angle(sp, pl, k, a)) * shard_dist(sp, pl, k)
 
 func tick(dt: float, now: int, players: Dictionary) -> void:
+	_players = players
 	for id in players:
 		var pl: PlayerState = players[id]
 		if not pl.alive:
@@ -379,6 +395,10 @@ func _shoot(sp: SpellInstance, pl: PlayerState, at: Vector2, vel: Vector2, dmg: 
 		if sp.augments.has("blast"):
 			bits |= ProjectileManager.F_BLAST
 			br = _blast_radius(sp, pl)
+	if sp.def.ability == "shatter":
+		bits |= ProjectileManager.F_SHATTER
+	elif sp.def.ability == "seed_shot":
+		bits |= ProjectileManager.F_SEED
 	_projectiles.spawn(at, vel, dmg, r, pierce, life, pl.id, sp.def.id, sp.level, bits, br)
 
 func _blast_radius(sp: SpellInstance, pl: PlayerState) -> float:
@@ -412,10 +432,17 @@ func _orbit(sp: SpellInstance, pl: PlayerState, dt: float, now: int) -> void:
 	var cd_ticks := ceili(d.hit_cooldown * aug_cooldown(sp) / dt / pl.duration_mult)   # Rapid: shards re-hit sooner
 	var rad := radius_for(sp, pl)
 	var chill := d.ability == "ice_halo"
+	var burn := d.ability == "sun_wheel"
+	var bramble := d.ability == "bramble_shell"
 	for k in n:
 		var c := shard_pos(sp, pl, pl.pos, k, sp.angle)
 		if _enemies.damage_in_radius(c, rad, d.damage_at(sp.level), cd_ticks, now, pl.id, d.id) > 0:
 			orbit_hit.emit(c, d.id, sp.level)
+			if bramble:
+				_enemies.knockback(c, rad * 1.3, d.status_power)
+		if burn:
+			_enemies.blast(c, rad * 1.2, 0.0, pl.id, d.id, EnemyManager.FX_BURN, d.status_time * pl.duration_mult,
+				d.burn_dps_at(sp.level) * pl.damage_mult)
 		if chill:
 			_enemies.blast(c, rad * 1.3, 0.0, pl.id, d.id, EnemyManager.FX_SLOW, d.status_time * pl.chill_mult * pl.duration_mult, d.status_power)
 	if d.fx_interval > 0.0:
@@ -457,6 +484,16 @@ func _orbit_ability(sp: SpellInstance, pl: PlayerState, dt: float, n: int) -> vo
 					continue
 				_enemies.blast_line(a, seg / len, len, d.fx_radius * pl.area_mult, dmg, pl.id, d.id)
 				chain_arc.emit(a, b, d.id, sp.level)
+		"sun_wheel":
+			for k in n:   # every shard leaves a burning patch where the wheel has carried it
+				var c := shard_pos(sp, pl, pl.pos, k, sp.angle)
+				_add_zone(pl, d, sp.level, c, d.radius * 2.0 * pl.area_mult, d.pool_time * pl.duration_mult,
+					dmg, EnemyManager.FX_BURN, d.status_time * pl.duration_mult, d.burn_dps_at(sp.level) * pl.damage_mult, "fire")
+		"bramble_shell":
+			var r := d.fx_radius * pl.area_mult
+			_enemies.blast(pl.pos, r, dmg, pl.id, d.id, EnemyManager.FX_ROOT, d.pool_time * pl.duration_mult)
+			_enemies.knockback(pl.pos, r, d.status_power * 0.6)
+			fx_event.emit("thorn_ring", pl.pos, Vector2.ZERO, r, 0.5, d.id, sp.level)
 		"crescent_throw":
 			var targets := _enemies.nearest_k(pl.pos, 11.0, d.fx_count + pl.bonus_projectiles)
 			if targets.is_empty():
@@ -650,7 +687,7 @@ func _tick_shocks(dt: float) -> void:
 
 ## A lingering zone (mist, frost field, ice spikes, burning vines): every `interval` it damages and applies a status.
 func _add_zone(pl: PlayerState, d: SpellDef, level: int, at: Vector2, radius: float, time: float, dps: float,
-		fx: int, fx_time: float, fx_power: float, style: String) -> void:
+		fx: int, fx_time: float, fx_power: float, style: String) -> Pool:
 	var p := Pool.new()
 	p.pos = at
 	p.radius = radius
@@ -664,6 +701,30 @@ func _add_zone(pl: PlayerState, d: SpellDef, level: int, at: Vector2, radius: fl
 	p.dps = fx_power
 	pools.append(p)
 	fx_event.emit("zone_" + style, at, Vector2.ZERO, radius, time, d.id, level)
+	return p
+
+## Shatter Shot: a bolt that hit bursts into a small frost nova (damage + chill) around the foe.
+func _on_shattered(at: Vector2, dmg: float, owner: int, spell_id: String, level: int) -> void:
+	var pl: PlayerState = _players.get(owner)
+	var sp := pl.find_spell(spell_id) if pl else null
+	if sp == null:
+		return
+	var d := sp.def
+	var r := d.fx_radius * pl.area_mult
+	_enemies.blast(at, r, dmg * SHATTER_BURST, owner, spell_id, EnemyManager.FX_SLOW, d.status_time * pl.chill_mult * pl.duration_mult, d.status_power)
+	fx_event.emit("shatter", at, Vector2.ZERO, r, 0.3, spell_id, level)
+
+## Seed Shot: a bolt that ended plants a thorn bush: for a few seconds it roots and cuts whatever stands in it.
+func _on_seeded(at: Vector2, owner: int, spell_id: String, level: int) -> void:
+	var pl: PlayerState = _players.get(owner)
+	var sp := pl.find_spell(spell_id) if pl else null
+	if sp == null:
+		return
+	var d := sp.def
+	var p := _add_zone(pl, d, level, at, d.fx_radius * pl.area_mult, d.pool_time * pl.duration_mult,
+		d.damage_at(level) * d.fx_power, EnemyManager.FX_ROOT, d.status_time * pl.duration_mult, 0.0, "bush")
+	p.interval = BUSH_TICK
+	p.dmg = d.damage_at(level) * d.fx_power * BUSH_TICK
 
 ## A burning pool keeps re-lighting everything standing in it (no direct damage: the burn does the work).
 ## Zones also deal `dmg` per tick; Storm Comet pools call down lightning.
@@ -704,9 +765,33 @@ func _fire_chain(sp: SpellInstance, pl: PlayerState) -> bool:
 	var visited: Array = []
 	for f in firsts:
 		_chain_run(sp, pl, f, visited)
+	if d.ability == "conduit":
+		_conduct(sp, pl)
 	if pl.quickstep and visited.size() >= QUICKSTEP_HITS:
 		_quickstep(pl)
 	return true
+
+## Living Conduit: every rooted foe near the wizard (the ones this chain just rooted, and any still held from before)
+## passes the current on: fx_count arcs to its nearest neighbours, which are damaged and rooted in turn.
+func _conduct(sp: SpellInstance, pl: PlayerState) -> void:
+	var d := sp.def
+	var reach := reach_for(d.range, pl) * 1.3
+	var sources: Array = []
+	for i in _enemies.rooted_near(pl.pos, reach, CONDUIT_SOURCES):
+		sources.append(i)
+	var dmg := d.damage_at(sp.level) * d.fx_power
+	var root := d.status_time * pl.duration_mult
+	var hit: Array = []   # every enemy already struck by this conduction (sources included)
+	hit.append_array(sources)
+	for src in sources:
+		var from: Vector2 = _enemies.pos[src]
+		for a in d.fx_count + pl.bonus_projectiles:
+			var t := _enemies.nearest(from, d.fx_radius * pl.area_mult, hit)
+			if t < 0:
+				break
+			hit.append(t)
+			_enemies.hit_enemy(t, dmg, pl.id, d.id, EnemyManager.FX_ROOT, root)
+			chain_arc.emit(from, _enemies.pos[t], d.id, sp.level)
 
 ## Volt's Quickstep: +15% move speed for 2 s, refreshed (not stacked) by the next trigger. The bonus sits in speed_mult
 ## so a network client's prediction (which reads speed_mult from the player detail) agrees with the host.
@@ -724,6 +809,7 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 	var from := pl.pos
 	var jump_r := radius_for(sp, pl)
 	var stun := d.status_time * pl.duration_mult
+	var conduit := d.ability == "conduit"
 	var hops := count_for(sp, pl) + 1 + (Augments.PIERCE_BONUS if sp.augments.has("pierce") else 0)
 	var last := Vector2.INF
 	var last_dmg := dmg
@@ -731,7 +817,7 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 		var at := _enemies.pos[cur]
 		last = at
 		last_dmg = dmg
-		_enemies.hit_enemy(cur, dmg, pl.id, d.id, EnemyManager.FX_STUN, stun)
+		_enemies.hit_enemy(cur, dmg, pl.id, d.id, EnemyManager.FX_ROOT if conduit else EnemyManager.FX_STUN, stun)
 		chain_arc.emit(from, at, d.id, sp.level)
 		visited.append(cur)
 		if d.ability == "storm_lord":

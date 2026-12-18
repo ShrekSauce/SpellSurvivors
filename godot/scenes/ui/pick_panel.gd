@@ -82,6 +82,7 @@ func _show(player_id: int, kind: String, cards: Array) -> void:
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()
+	KbdNav.arm()   # a WASD / Space still held from walking must be released and pressed again
 	var shrine := kind == "shrine"
 	_title.text = "SHRINE BLESSING" if shrine else "AUGMENT"
 	var col := TEAL if shrine else GOLD
@@ -95,9 +96,14 @@ func _show(player_id: int, kind: String, cards: Array) -> void:
 		cv.focus_entered.connect(func(): Sim.pick_highlight[_player_id] = i)
 		cv.pop_in(0.1 + i * 0.09)
 		_cards.append(cv)
-	_subtitle.text = ("Player %d  ·  " % (player_id + 1) if Sim.players.size() > 1 else "") \
+	for i in _cards.size():
+		_cards[i].focus_neighbor_left = _cards[maxi(i - 1, 0)].get_path()
+		_cards[i].focus_neighbor_right = _cards[mini(i + 1, _cards.size() - 1)].get_path()
+		_cards[i].focus_neighbor_top = _cards[i].get_path()
+		_cards[i].focus_neighbor_bottom = _cards[i].get_path()
+	_subtitle.text = ("%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else "") \
 		+ ("A permanent boost for this run" if shrine else "Objective complete: an augment for one of your spells") \
-		+ ("  ·  tap a card, tap again to take it" if TouchMode.enabled() else "  ·  1 / 2 / 3")
+		+ ("  ·  tap a card, tap again to take it" if TouchMode.enabled() else "  ·  A/D choose  ·  Space select  ·  1 / 2 / 3")
 	visible = true
 	_shown_at = Time.get_ticks_msec()
 	_title.scale = Vector2.ONE * 0.5
@@ -125,7 +131,13 @@ func _on_picked(index: int) -> void:
 	if Time.get_ticks_msec() - _shown_at < INPUT_GRACE_MS:
 		return
 	_shown_at = Time.get_ticks_msec() + 100000   # once: a network pick is not instant (the next _show resets it)
-	Sim.pick_card(_player_id, index)
+	var offer: Dictionary = Sim.current_pick(_player_id)
+	var ok := Sim.pick_card(_player_id, index)
+	if ok and not offer.is_empty() and index < _cards.size() and not PickFx.skip():
+		var chosen: Control = _cards[index]
+		var others: Array = _cards.filter(func(c): return c != chosen)
+		_cards.clear()
+		PickFx.play(self, chosen, others, offer["cards"][index])
 
 func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey) or not event.pressed or event.echo:
