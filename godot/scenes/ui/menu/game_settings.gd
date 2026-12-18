@@ -23,6 +23,8 @@ var screen_shake := true    # light camera shake on hits, bombs and big blasts
 var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
 var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
 var intro_enabled := true   # opening cutscene at launch (scenes/intro/intro.gd; --intro forces it, --no-intro suppresses it)
+var pad_deadzone := 0.2    # left-stick dead zone for walking and menu navigation (Settings > Controller; core/pad.gd)
+var pad_vibration := false # light rumble on a hit, a boss arriving and a landing slam (off until the player turns it on)
 var tips_enabled := true   # first-run tip cards (core/tips.gd)
 var tips_seen: Array = []   # ids of tips already shown (never shown again until "Reset tips")
 var player_name := "" # co-op display name (PlayerName.clean, max 16); a random "Player123" until the player picks one
@@ -88,6 +90,8 @@ func load_settings() -> bool:
 	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
 	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
 	intro_enabled = bool(cfg.get_value("game", "intro", true))
+	pad_deadzone = clampf(float(cfg.get_value("controller", "deadzone", 0.2)), 0.05, 0.6)
+	pad_vibration = bool(cfg.get_value("controller", "vibration", false))
 	tips_enabled = bool(cfg.get_value("tips", "enabled", true))
 	tips_seen = Array(cfg.get_value("tips", "seen", []))
 	player_name = PlayerName.clean(str(cfg.get_value("game", "name", "")))
@@ -108,6 +112,8 @@ func save_settings() -> int:
 	cfg.set_value("audio", "sfx", sfx_volume)
 	cfg.set_value("audio", "muted", muted)
 	cfg.set_value("game", "intro", intro_enabled)
+	cfg.set_value("controller", "deadzone", pad_deadzone)
+	cfg.set_value("controller", "vibration", pad_vibration)
 	cfg.set_value("tips", "enabled", tips_enabled)
 	cfg.set_value("tips", "seen", tips_seen)
 	cfg.set_value("game", "name", player_name)
@@ -120,6 +126,7 @@ func save_settings() -> int:
 
 func apply(touch_window := true) -> void:
 	Audio.apply_settings()
+	Pad.apply_deadzone()
 	if is_inside_tree():
 		GraphicsPreset.apply(get_tree().root)
 	if touch_window and not TouchMode.is_phone():

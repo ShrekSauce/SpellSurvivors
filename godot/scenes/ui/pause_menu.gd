@@ -1,6 +1,6 @@
 class_name PauseMenu
 extends CanvasLayer
-## In-game pause menu (Esc / gamepad Start): RESUME, SETTINGS, MAIN MENU. Pauses through the
+## In-game pause menu (Esc / gamepad Start; B also resumes): RESUME, GRIMOIRE, SETTINGS, MAIN MENU. Pauses through the
 ## sim (Sim.paused), not the scene tree. Won't open over the level-up cards or the end screen.
 
 const THEME := preload("res://scenes/ui/chunky_theme.tres")
@@ -62,6 +62,11 @@ func _ready() -> void:
 		b.button.focus_neighbor_right = b.button.get_path()
 	_resume.button.focus_neighbor_top = _resume.button.get_path()
 	_menu_btn.button.focus_neighbor_bottom = _menu_btn.button.get_path()
+	var gap2 := Control.new()
+	gap2.custom_minimum_size = Vector2(0, 6)
+	col.add_child(gap2)
+	var hint := HintLine.new().setup("W / S choose  ·  Space select  ·  Esc resume", "{DPAD_V} choose  ·  {A} select  ·  {START} resume", " ", 20)
+	col.add_child(hint)
 	_resume.pressed.connect(close)
 	_grim_btn.pressed.connect(_open_grimoire)
 	_settings_btn.pressed.connect(_open_settings)
@@ -100,7 +105,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		pressed = event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 	elif event is InputEventJoypadButton:
-		pressed = event.pressed and event.button_index == JOY_BUTTON_START
+		pressed = event.pressed and (event.button_index == JOY_BUTTON_START or (visible and event.button_index == JOY_BUTTON_B))
 	if not pressed:
 		return
 	if visible:

@@ -13,7 +13,7 @@ const INPUT_GRACE_MS := 350
 var _root: Control
 var _row: HBoxContainer
 var _title: Label
-var _subtitle: Label
+var _subtitle: HintLine
 var _cards: Array[CardView] = []
 var _player_id := 0
 var _shown_at := 0
@@ -41,12 +41,7 @@ func _ready() -> void:
 	_title.add_theme_constant_override("outline_size", 16)
 	_title.resized.connect(func(): _title.pivot_offset = _title.size / 2.0)
 	_root.add_child(_title)
-	_subtitle = Label.new()
-	_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_subtitle.add_theme_font_size_override("font_size", 22)
-	_subtitle.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	_subtitle.add_theme_color_override("font_outline_color", NAVY)
-	_subtitle.add_theme_constant_override("outline_size", 6)
+	_subtitle = HintLine.new().setup("", "", "", 22)   # keys / pad glyphs / touch text, follows the device in use
 	_subtitle.anchor_right = 1.0
 	_subtitle.anchor_top = 0.165
 	_subtitle.anchor_bottom = 0.165
@@ -101,9 +96,10 @@ func _show(player_id: int, kind: String, cards: Array) -> void:
 		_cards[i].focus_neighbor_right = _cards[mini(i + 1, _cards.size() - 1)].get_path()
 		_cards[i].focus_neighbor_top = _cards[i].get_path()
 		_cards[i].focus_neighbor_bottom = _cards[i].get_path()
-	_subtitle.text = ("%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else "") \
-		+ ("A permanent boost for this run" if shrine else "Objective complete: an augment for one of your spells") \
-		+ ("  ·  tap a card, tap again to take it" if TouchMode.enabled() else "  ·  A/D choose  ·  Space select  ·  1 / 2 / 3")
+	var lead := ("%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else "") \
+		+ ("A permanent boost for this run" if shrine else "Objective complete: an augment for one of your spells")
+	_subtitle.set_texts(lead + "  ·  A/D choose  ·  Space select  ·  1 / 2 / 3", lead + "  ·  {DPAD_H} choose  ·  {A} select",
+		lead + "  ·  tap a card, tap again to take it")
 	visible = true
 	_shown_at = Time.get_ticks_msec()
 	_title.scale = Vector2.ONE * 0.5

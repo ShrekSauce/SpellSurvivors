@@ -237,10 +237,6 @@ func _hide(instant: bool) -> void:
 
 ## A key / click / tap / pad button dismisses the card. Never consumed (the game still sees it), movement keys do not count.
 func _input(event: InputEvent) -> void:
-	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
-		Tips.pad_active = true
-	elif event is InputEventKey or event is InputEventMouseButton or event is InputEventScreenTouch:
-		Tips.pad_active = false
 	if _showing == "" or _shown_for < 0.6 or _is_demo:
 		return
 	var press := false

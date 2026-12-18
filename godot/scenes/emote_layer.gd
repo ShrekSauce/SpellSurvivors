@@ -84,6 +84,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	send(i)
 
+## Gamepad: the D-pad is free while a run is going (menus use it to navigate): up thumbs up, down thumbs down, left laughing,
+## right Help. Not while any screen is up or a control has focus.
+const PAD_EMOTES := {JOY_BUTTON_DPAD_UP: 0, JOY_BUTTON_DPAD_DOWN: 1, JOY_BUTTON_DPAD_LEFT: 2, JOY_BUTTON_DPAD_RIGHT: 3}
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventJoypadButton) or not event.pressed or not PAD_EMOTES.has(event.button_index):
+		return
+	if blocked() or get_viewport().gui_get_focus_owner() != null:
+		return
+	get_viewport().set_input_as_handled()
+	send(PAD_EMOTES[event.button_index])
+
 ## Sends emote `i` for the local wizard, at most one per second. Returns whether it was sent.
 func send(i: int) -> bool:
 	var now := Time.get_ticks_msec()

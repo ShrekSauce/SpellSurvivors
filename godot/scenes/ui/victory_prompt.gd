@@ -18,6 +18,7 @@ var _best: Label
 var _wait_label: Label
 var _buttons: HBoxContainer
 var _shown_at := 0
+var _choose_hint: HintLine
 var _was_up := false
 
 func _ready() -> void:
@@ -81,6 +82,8 @@ func _ready() -> void:
 	_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_buttons.add_theme_constant_override("separation", 28)
 	v.add_child(_buttons)
+	_choose_hint = HintLine.new().setup("A / D choose  ·  Space confirm", "{DPAD_H} choose  ·  {A} confirm", " ", 20)
+	v.add_child(_choose_hint)
 	keep_button = _button("KEEP GOING", "ChunkyButtonGo")
 	finish_button = _button("FINISH RUN", "ChunkyButton")
 	keep_button.pressed.connect(func(): _answer(true))
@@ -137,6 +140,7 @@ func _show() -> void:
 	_best.text = ("Best endless run: %s" % _mmss(best)) if best > 0.0 else "No endless record yet"
 	var host := _is_host()
 	_buttons.visible = host
+	_choose_hint.visible = host
 	_wait_label.visible = not host
 	_wait_label.text = "The host is choosing"
 	KbdNav.arm()

@@ -133,6 +133,10 @@ var _nowaves := false
 var _event_arg := ""   # --event=rush|goblin: start that map event right away (dev)
 var _stress_haz := false
 
+func _on_pad_lost() -> void:
+	if Sim.run_state == Sim.RunState.RUNNING:
+		_pause.open()
+
 func _ready() -> void:
 	_arena = load("res://scenes/arena.tscn").instantiate()
 	add_child(_arena)
@@ -155,6 +159,9 @@ func _ready() -> void:
 	var emotes := EmoteLayer.new()   # number keys 1-4: emote bubbles over the wizards (scenes/emote_layer.gd)
 	emotes.pause_menu = _pause
 	add_child(emotes)
+	add_child(PadFeedback.new())   # light controller rumble (hit, landing slam) when Settings > Vibration is on
+	if KbdNav.inst != null and not KbdNav.inst.pad_lost.is_connected(_on_pad_lost):
+		KbdNav.inst.pad_lost.connect(_on_pad_lost)   # the pad in use was unplugged mid-run: open the pause menu
 	if TouchMode.enabled():   # phone / --touch: joystick and pause on screen
 		var touch := TouchControls.new()
 		touch.pause_menu = _pause
@@ -468,6 +475,8 @@ static func _has_flag(prefix: String) -> bool:
 	return false
 
 func _exit_tree() -> void:
+	if KbdNav.inst != null and KbdNav.inst.pad_lost.is_connected(_on_pad_lost):
+		KbdNav.inst.pad_lost.disconnect(_on_pad_lost)
 	if Sim.ticked.is_connected(_net_host_tick):
 		Sim.ticked.disconnect(_net_host_tick)
 	if Sim.player_downed.is_connected(_nt_downed):

@@ -425,6 +425,7 @@ func _process(_delta: float) -> void:
 			_boss_phase = ph
 			_boss_pips.queue_redraw()
 	if show_boss and not _boss_seen:
+		Pad.rumble(0.35, 0.8, 0.6)   # a boss arrives (controller vibration setting)
 		var bn := String(bi.get("name", ""))
 		_banner.show_text("%s returns" % bn if Sim.endless else BOSS_ARRIVAL.get(bn, "%s arrives" % bn), "stronger than before" if Sim.endless else "", Color("#ff6a3d"), "bell" if bn == "Hollow Sexton" else "crown", 3, 2.2)
 	_boss_seen = show_boss

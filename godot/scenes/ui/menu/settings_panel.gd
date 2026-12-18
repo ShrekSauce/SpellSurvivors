@@ -35,9 +35,13 @@ var _p_low := false
 var _gfx_hi: Button
 var _gfx_lo: Button
 var _name_edit: LineEdit
+var _dz_slider: HSlider
+var _tips_reset: Button
+var _dz_pct: Label
+var _p_dz := 0.2
 var _scroll: ScrollContainer
 var _rows: VBoxContainer
-var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true}   # pending values of the juice toggles
+var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true, "pad_vibration": false}   # pending values of the juice toggles
 var _juice_btns: Dictionary = {}   # key -> [NO button, YES button]
 
 func _ready() -> void:
@@ -109,6 +113,7 @@ func _ready() -> void:
 	_name_edit.max_length = PlayerName.MAX_LEN
 	_name_edit.custom_minimum_size = Vector2(260, 52 if TouchMode.enabled() else 40)
 	_name_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	_name_edit.set_meta("pad_kind", "name")   # gamepad: A opens the character picker
 	_name_edit.add_theme_font_size_override("font_size", 22)
 	_name_edit.add_theme_color_override("font_color", INK)
 	_name_edit.add_theme_stylebox_override("normal", _flat(Color("#f4f4f4"), 12, 3, false, Vector4(10, 4, 10, 4)))   # the default LineEdit look is dark grey: ink on it was hard to read
@@ -156,7 +161,8 @@ func _ready() -> void:
 		_juice_btns[spec[0]] = [off, on]
 		rows.add_child(_row(spec[1], jseg, true))
 
-	var tips_reset := _seg_button("RESET", true)   # forget which tips were shown (takes effect at once)
+	var tips_reset := _seg_button("RESET", true)
+	_tips_reset = tips_reset   # forget which tips were shown (takes effect at once)
 	tips_reset.toggle_mode = false
 	tips_reset.custom_minimum_size.x = 130
 	tips_reset.pressed.connect(func():
@@ -174,6 +180,31 @@ func _ready() -> void:
 	gseg.add_child(_gfx_hi)
 	rows.add_child(_row("Graphics", gseg, false))
 
+	# Controller: stick dead zone (walking and menu navigation) and rumble
+	var ch := Label.new()
+	ch.text = "CONTROLLER"
+	ch.add_theme_font_size_override("font_size", 18)
+	ch.add_theme_color_override("font_color", Color("#7a7f99"))
+	rows.add_child(ch)
+	var dzv := _vol_slider(_on_deadzone)
+	_dz_slider = dzv[0]
+	_dz_pct = dzv[1]
+	_dz_slider.min_value = 5
+	_dz_slider.max_value = 50
+	rows.add_child(_row("Stick dead zone", dzv[2]))
+	var vseg := HBoxContainer.new()
+	vseg.add_theme_constant_override("separation", 0)
+	var voff := _seg_button("OFF", true)
+	var von := _seg_button("ON", false)
+	voff.pressed.connect(func(): _set_juice("pad_vibration", false))
+	von.pressed.connect(func():
+		_set_juice("pad_vibration", true)
+		Pad.rumble_now(0.3, 0.5, 0.18))   # a short buzz so the player can feel what it is
+	vseg.add_child(voff)
+	vseg.add_child(von)
+	_juice_btns["pad_vibration"] = [voff, von]
+	rows.add_child(_row("Vibration", vseg, false))
+
 	var btns := HBoxContainer.new()
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	btns.add_theme_constant_override("separation", 28)
@@ -189,16 +220,41 @@ func _ready() -> void:
 	btns.add_child(_back)
 	box.add_child(btns)
 
-	# Keep keyboard / pad focus inside the panel.
-	_size_opt.focus_neighbor_top = _size_opt.get_path()
-	for b: Control in [_apply.button, _back.button]:
-		b.focus_neighbor_bottom = b.get_path()
-	_apply.button.focus_neighbor_left = _apply.button.get_path()
-	_back.button.focus_neighbor_right = _back.button.get_path()
-	_size_opt.focus_neighbor_left = _size_opt.get_path()
-	_size_opt.focus_neighbor_right = _size_opt.get_path()
-	_fs_off.focus_neighbor_left = _fs_off.get_path()
-	_fs_on.focus_neighbor_right = _fs_on.get_path()
+	_wire_rows()   # keyboard / pad focus stays inside the panel and walks the rows in order
+
+## Explicit up / down / left / right neighbours row by row (the automatic ones skip rows whose control sits on the other
+## side of the panel). A slider keeps left / right for itself (it changes its value), the other controls step along the row.
+func _wire_rows() -> void:
+	var table: Array = []
+	if not TouchMode.is_phone():
+		table.append([_size_opt])
+		table.append([_fs_off, _fs_on])
+	table.append([_name_edit])
+	table.append([_slider, _mute_btn])
+	table.append([_music_slider])
+	table.append([_sfx_slider])
+	for k in ["damage_numbers", "screen_shake", "hit_stop", "intro_enabled", "tips_enabled"]:
+		table.append(_juice_btns[k])
+	table.append([_tips_reset])
+	table.append([_gfx_lo, _gfx_hi])
+	table.append([_dz_slider])
+	table.append(_juice_btns["pad_vibration"])
+	table.append([_apply.button, _back.button])
+	var rows_live: Array = []
+	for r in table:
+		var live: Array = r.filter(func(c): return c.focus_mode != Control.FOCUS_NONE)
+		if not live.is_empty():
+			rows_live.append(live)
+	for ri in rows_live.size():
+		var row: Array = rows_live[ri]
+		for ci in row.size():
+			var c: Control = row[ci]
+			c.focus_neighbor_left = row[maxi(ci - 1, 0)].get_path()
+			c.focus_neighbor_right = row[mini(ci + 1, row.size() - 1)].get_path()
+			var up: Array = rows_live[maxi(ri - 1, 0)]
+			var dn: Array = rows_live[mini(ri + 1, rows_live.size() - 1)]
+			c.focus_neighbor_top = up[mini(ci, up.size() - 1)].get_path()
+			c.focus_neighbor_bottom = dn[mini(ci, dn.size() - 1)].get_path()
 
 func open() -> void:
 	var gs: Node = get_node("/root/GameSettings")
@@ -229,6 +285,9 @@ func open() -> void:
 	_sfx_slider.set_value_no_signal(roundf(_p_sfx * 100.0))
 	_sfx_pct.text = "%d%%" % roundi(_p_sfx * 100.0)
 	_mute_btn.set_pressed_no_signal(_p_mute)
+	_p_dz = gs.pad_deadzone
+	_dz_slider.set_value_no_signal(roundf(_p_dz * 100.0))
+	_dz_pct.text = "%d%%" % roundi(_p_dz * 100.0)
 	visible = true
 	_fit_scroll()
 	_apply.grab()
@@ -259,6 +318,7 @@ func _on_apply() -> void:
 	gs.sfx_volume = _p_sfx
 	gs.muted = _p_mute
 	gs.graphics_low = _p_low
+	gs.pad_deadzone = _p_dz
 	for k in _juice:
 		gs.set(k, _juice[k])
 	var nm := PlayerName.clean(_name_edit.text)
@@ -297,13 +357,16 @@ func _refresh_toggle() -> void:
 	_size_opt.modulate.a = 0.5 if _p_full else 1.0
 	# Disabled controls can't hold focus, so keep it off the dropdown.
 	_size_opt.focus_mode = Control.FOCUS_NONE if _p_full else Control.FOCUS_ALL
-	_fs_off.focus_neighbor_top = (_fs_off if _p_full else _size_opt).get_path()
-	_fs_on.focus_neighbor_top = _fs_off.focus_neighbor_top
+	_wire_rows()
 
 func _on_volume(v: float) -> void:
 	_p_vol = v / 100.0
 	_pct.text = "%d%%" % roundi(v)
 	_preview()
+
+func _on_deadzone(v: float) -> void:
+	_p_dz = v / 100.0
+	_dz_pct.text = "%d%%" % roundi(v)
 
 func _on_music_volume(v: float) -> void:
 	_p_music = v / 100.0

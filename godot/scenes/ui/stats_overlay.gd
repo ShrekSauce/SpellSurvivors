@@ -124,7 +124,7 @@ func _coop() -> bool:
 # ---------------------------------------------------------------- per frame
 
 func _hold_down() -> bool:
-	return Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(0, JOY_BUTTON_BACK)
+	return Input.is_physical_key_pressed(KEY_TAB) or Pad.is_held(JOY_BUTTON_BACK)
 
 func _process(delta: float) -> void:
 	var ok := _can_handle()

@@ -14,14 +14,17 @@ Built with **Godot 4.8** (GDScript). This is a playtest build: expect rough edge
 ## Play
 Download `SpellSurvivors.exe` from the [latest release](../../releases/latest) (Windows, 64-bit). It is a single file with no installer. Windows may show a SmartScreen warning because the exe is not signed.
 
-- **Move:** WASD or a gamepad stick. Spells aim and fire on their own.
-- **Menus and upgrade picks:** mouse, or WASD + Space.
-- **Stats:** hold Tab.
+- **Move:** WASD or the left stick. Spells aim and fire on their own.
+- **Menus and upgrade picks:** mouse, WASD + Space, or a gamepad (D-pad / left stick, A to confirm, B to go back, Start to pause).
+- **Dash / Blink:** Space, or A / right bumper / right trigger. **Emotes:** 1-4, or the D-pad in a run.
+- **Stats:** hold Tab (gamepad: hold Back).
 - **Online co-op:** Multiplayer → Host gives a 5-character room code; friends enter it under Join.
 
 ## Features
 - 6 wizards, each with a passive, 4 of them unlocked by playing
-- 9 base spells, 18 fusions (two max-level spells merge) and 9 evolutions, plus tomes, augments, chests and shrines
+- 16 base spells, 18 fusions (two max-level spells merge) and 9 evolutions, plus tomes, augments, chests and shrines
+- Objectives, map events (Gold Rush, the Treasure Goblin) and an endless mode after the boss
+- 18 unlockable wizard skins, emotes, and full controller support
 - 20-minute runs on 4 maps: Sunlit Park and Graveyard, plus two large test maps (Valley Run, Fogmoor Crossing)
 - Elite altars: stand on one to summon an elite or a champion for a chest
 - Two bosses: the Brute King and the Hollow Sexton

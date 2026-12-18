@@ -53,6 +53,8 @@ func _draw() -> void:
 		draw_string(f, c + Vector2(-w * 0.5, 5.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
 	var pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.008)
 	draw_arc(c, rad, 0.0, TAU, 32, Color(GOLD, pulse) if ready else Color(1, 1, 1, 0.45), 2.5, true)
-	if ready and not TouchMode.enabled():
+	if ready and Pad.active:   # a pad is in use: the A button (right bumper / trigger also fire it)
+		HintLine.draw_glyph(self, "A", Vector2(SIZE + 6.0, c.y - 14.0), 28.0, f)
+	elif ready and not TouchMode.enabled():
 		draw_string_outline(f, Vector2(SIZE + 6.0, c.y + 5.0), "Space", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 5, NAVY)
 		draw_string(f, Vector2(SIZE + 6.0, c.y + 5.0), "Space", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffeaa0"))

@@ -68,6 +68,7 @@ var _shown_key := ""
 var _yaw := PI + 0.5
 var _dragging := false
 var _hint_row: HBoxContainer
+var _pad_hint: HintLine
 
 func _ready() -> void:
 	layer = 20
@@ -448,6 +449,12 @@ func _build_footer(safe: Control) -> void:
 			sp.custom_minimum_size = Vector2(8, 0)
 			sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_hint_row.add_child(sp)
+	_pad_hint = HintLine.new().setup("", "{DPAD} move  ·  {A} equip  ·  {LB} {RB} turn the model  ·  {B} back", "", 14)   # swapped in for the key chips while a pad is in use
+	_pad_hint.align = HORIZONTAL_ALIGNMENT_LEFT
+	_pad_hint.outline_size = 0
+	_pad_hint.color = Color("#e6ebff")
+	_pad_hint.visible = false
+	foot.add_child(_pad_hint)
 
 func _wire_focus() -> void:
 	for c in COLS:
@@ -562,10 +569,15 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	var turn := 0.0
-	if Input.is_physical_key_pressed(KEY_Q):
+	if Input.is_physical_key_pressed(KEY_Q) or Pad.is_held(JOY_BUTTON_LEFT_SHOULDER):
 		turn -= 1.0
-	if Input.is_physical_key_pressed(KEY_E):
+	if Input.is_physical_key_pressed(KEY_E) or Pad.is_held(JOY_BUTTON_RIGHT_SHOULDER):
 		turn += 1.0
+	var rx := Pad.axis(JOY_AXIS_RIGHT_X)   # right stick turns the model too
+	if absf(rx) > maxf(GameSettings.pad_deadzone, 0.2):
+		turn += rx
+	_hint_row.visible = not Pad.active
+	_pad_hint.visible = Pad.active
 	_yaw += (turn * 2.6 + (0.0 if _dragging or turn != 0.0 else 0.35)) * delta
 	_spin.rotation.y = _yaw
 	if _anim:

@@ -32,17 +32,27 @@ static func _axis(action: String, axis: JoyAxis, value: float) -> void:
 
 func _ready() -> void:
 	ensure_actions()
+	Pad.apply_deadzone()
 
-## Space / pad A fire the Dash or Blink tome. They are also the confirm keys of the pick, chest, pause and end screens, so a
+## Space / pad A (alternates: right bumper, right trigger) fire the Dash or Blink tome. They are also the confirm keys of the pick, chest, pause and end screens, so a
 ## press only counts when it STARTS while no such screen is up: `_input` runs before the GUI, i.e. before the press that
 ## closes a screen has been handled, so that press still sees the screen as open and is ignored. (Polling the key in
 ## `_physics_process` instead would see the screen already closed on the next tick and fire.) Key auto-repeat never counts.
 var _ability_queued := false
+var _rt_down := false   # right trigger past the press point (an axis: the press is the crossing)
 
 ## True while something that confirms with Space / A is up, or the sim is not running.
 func ability_blocked() -> bool:
 	return Sim.paused or Sim.paused_for_levelup or Sim.victory_wait or Sim.run_state != Sim.RunState.RUNNING \
-		or not Sim.head_for(player_id).is_empty()
+		or not Sim.head_for(player_id).is_empty() or _menu_has_focus()   # a focused control = a menu (co-op pause) owns the confirm press
+
+## A control that is really on screen holds the focus. Focus left behind on a hidden or closing screen does not count,
+## or the ability would stay dead until something else took the focus.
+func _menu_has_focus() -> bool:
+	if not is_inside_tree():
+		return false
+	var f := get_viewport().gui_get_focus_owner()
+	return f != null and is_instance_valid(f) and not f.is_queued_for_deletion() and f.is_visible_in_tree()
 
 ## One press of the ability key / button (real input and tests both come through here).
 func ability_pressed() -> void:
@@ -54,8 +64,14 @@ func _input(event: InputEvent) -> void:
 		if event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
 			ability_pressed()
 	elif event is InputEventJoypadButton:
-		if event.pressed and event.button_index == JOY_BUTTON_A:
+		if event.pressed and (event.button_index == JOY_BUTTON_A or event.button_index == JOY_BUTTON_RIGHT_SHOULDER):
 			ability_pressed()
+	elif event is InputEventJoypadMotion and event.axis == JOY_AXIS_TRIGGER_RIGHT:
+		if event.axis_value > 0.6 and not _rt_down:
+			_rt_down = true
+			ability_pressed()
+		elif event.axis_value < 0.3:
+			_rt_down = false
 
 ## Consumed by the next sim tick (false while a screen is up, so nothing queued before it opened survives it).
 func take_ability() -> bool:

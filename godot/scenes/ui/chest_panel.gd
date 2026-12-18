@@ -29,8 +29,8 @@ const REEL_GAP := {1: 0.0, 3: 30.0, 5: 16.0}
 var _root: Control
 var _stage: Control
 var _title: Label
-var _subtitle: Label
-var _hint: Label
+var _subtitle: HintLine
+var _hint: HintLine
 var _row: Control
 var _take: LiftButton
 var _player_id := 0
@@ -105,12 +105,7 @@ func _ready() -> void:
 	_title.resized.connect(func(): _title.pivot_offset = _title.size / 2.0)
 	_stage.add_child(_title)
 
-	_subtitle = Label.new()
-	_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_subtitle.add_theme_font_size_override("font_size", 22)
-	_subtitle.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	_subtitle.add_theme_color_override("font_outline_color", NAVY)
-	_subtitle.add_theme_constant_override("outline_size", 6)
+	_subtitle = HintLine.new().setup("", "", "", 22)   # text plus (on a pad) button glyphs, follows the device in use
 	_subtitle.anchor_right = 1.0
 	_subtitle.anchor_top = 0.155
 	_subtitle.anchor_bottom = 0.155
@@ -127,16 +122,11 @@ func _ready() -> void:
 	_row.anchor_bottom = 0.235
 	_stage.add_child(_row)
 
-	_hint = Label.new()
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.add_theme_font_size_override("font_size", 24 if TouchMode.enabled() else 20)
-	_hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
-	_hint.add_theme_color_override("font_outline_color", NAVY)
-	_hint.add_theme_constant_override("outline_size", 6)
+	_hint = HintLine.new().setup("Click or press Space to skip", "Press {A} to skip", "Tap to skip", 24 if TouchMode.enabled() else 20)
+	_hint.color = Color(1, 1, 1, 0.75)
 	_hint.anchor_right = 1.0
 	_hint.anchor_top = 0.93
 	_hint.anchor_bottom = 0.93
-	_hint.text = "Tap to skip" if TouchMode.enabled() else "Click or press Space to skip"
 	_stage.add_child(_hint)
 
 	_fx = LootFx.new()
@@ -242,7 +232,7 @@ func _show(player_id: int, items: Array, source: String) -> void:
 	_dim.color.a = 0.62
 	_fx_back.clear()
 	var n := items.size()
-	_subtitle.text = "%s  ·  %s" % ["Gold chest" if source == "map" else "Elite chest", "%d upgrade%s" % [n, "" if n == 1 else "s"]]
+	_subtitle.set_texts("%s  ·  %s" % ["Gold chest" if source == "map" else "Elite chest", "%d upgrade%s" % [n, "" if n == 1 else "s"]])
 	_tier = _force_tier if _force_tier >= 0 else chest_tier(items)
 	_title.text = "TREASURE"
 	_title.add_theme_color_override("font_color", GOLD)
@@ -588,8 +578,13 @@ func _gold_card(item: Dictionary, sc: float) -> Control:
 
 func _update_header() -> void:
 	var left := _entries.size()
-	_subtitle.text = "%s  ·  %s" % ["Gold chest" if _source == "map" else "Elite chest",
-		"%d left  ·  %s" % [left, "tap each item" if TouchMode.enabled() else "click each item (A / D + Space, Enter = all)"] if left > 0 else "all collected"]
+	var head := "Gold chest" if _source == "map" else "Elite chest"
+	if left > 0:
+		_subtitle.set_texts("%s  ·  %d left  ·  click each item (A / D + Space, Enter = all)" % [head, left],
+			"%s  ·  %d left  ·  {DPAD_H} choose  ·  {A} collect  ·  {Y} collect all" % [head, left],
+			"%s  ·  %d left  ·  tap each item" % [head, left])
+	else:
+		_subtitle.set_texts("%s  ·  all collected" % head)
 
 ## A transparent catcher over a card: the first click on it collects that card (the card's own click / focus handling
 ## is bypassed, so a touch tap is one tap, not select + pick).
@@ -820,7 +815,8 @@ func _input(event: InputEvent) -> void:
 		i = 0 if i < 0 and event.is_action("ui_right") else (_entries.size() - 1 if i < 0 else clampi(i + (1 if event.is_action("ui_right") else -1), 0, _entries.size() - 1))
 		_set_hl(_entries[i])
 		return
-	var all_keys := event is InputEventKey and (event as InputEventKey).keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_E]
+	var all_keys := (event is InputEventKey and (event as InputEventKey).keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_E]) \
+		or (event is InputEventJoypadButton and (event as InputEventJoypadButton).button_index == JOY_BUTTON_Y)
 	if all_keys:
 		get_viewport().set_input_as_handled()
 		_do_take()

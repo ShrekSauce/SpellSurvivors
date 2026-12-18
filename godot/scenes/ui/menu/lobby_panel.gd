@@ -103,6 +103,7 @@ func _build_name_row(box: VBoxContainer) -> void:
 	_name_edit.add_theme_color_override("font_color", INK)
 	_name_edit.add_theme_stylebox_override("normal", _flat(Color.WHITE, 12, 3, INK))
 	_name_edit.add_theme_stylebox_override("focus", _flat(Color.WHITE, 12, 4, Color("#53b9ff")))
+	_name_edit.set_meta("pad_kind", "name")   # gamepad: A opens the character picker (scenes/ui/pad_text_picker.gd)
 	_name_edit.text_submitted.connect(func(_t): _commit_name(); _name_edit.release_focus())
 	_name_edit.focus_exited.connect(_commit_name)
 	row.add_child(_name_edit)
@@ -145,6 +146,9 @@ func _build_connect(box: VBoxContainer) -> void:
 	_code_edit.add_theme_color_override("font_placeholder_color", Color(MUTED, 0.8))
 	_code_edit.add_theme_stylebox_override("normal", _flat(Color.WHITE, 12, 3, INK))
 	_code_edit.add_theme_stylebox_override("focus", _flat(Color.WHITE, 12, 4, Color("#53b9ff")))
+	_code_edit.set_meta("pad_kind", "code")
+	_code_edit.set_meta("pad_title", "ROOM OR JOIN CODE")
+	_code_edit.set_meta("pad_done", "JOIN")
 	_code_edit.text_submitted.connect(func(_t): _on_join())
 	jrow.add_child(_code_edit)
 	_join_btn = LiftButton.new().setup("JOIN", "ChunkyButton", Vector2(160, 58), 28)
@@ -157,6 +161,31 @@ func _build_connect(box: VBoxContainer) -> void:
 	_back_btn.pressed.connect(close)
 	brow.add_child(_back_btn)
 	_connect_page.add_child(brow)
+	# D-pad / stick: HOST ONLINE | HOST LAN, then the code field | JOIN, then BACK, without jumping around
+	var ho := _host_online_btn.button
+	var hl := _host_btn.button
+	var jn := _join_btn.button
+	var bk := _back_btn.button
+	ho.focus_neighbor_left = ho.get_path()
+	ho.focus_neighbor_right = hl.get_path()
+	ho.focus_neighbor_top = ho.get_path()
+	ho.focus_neighbor_bottom = _code_edit.get_path()
+	hl.focus_neighbor_left = ho.get_path()
+	hl.focus_neighbor_right = hl.get_path()
+	hl.focus_neighbor_top = hl.get_path()
+	hl.focus_neighbor_bottom = jn.get_path()
+	_code_edit.focus_neighbor_top = ho.get_path()
+	_code_edit.focus_neighbor_left = _code_edit.get_path()
+	_code_edit.focus_neighbor_right = jn.get_path()
+	_code_edit.focus_neighbor_bottom = bk.get_path()
+	jn.focus_neighbor_top = hl.get_path()
+	jn.focus_neighbor_left = _code_edit.get_path()
+	jn.focus_neighbor_right = jn.get_path()
+	jn.focus_neighbor_bottom = bk.get_path()
+	bk.focus_neighbor_top = _code_edit.get_path()
+	bk.focus_neighbor_left = bk.get_path()
+	bk.focus_neighbor_right = bk.get_path()
+	bk.focus_neighbor_bottom = bk.get_path()
 
 func _build_lobby(box: VBoxContainer) -> void:
 	_lobby_page = VBoxContainer.new()

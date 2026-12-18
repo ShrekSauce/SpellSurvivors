@@ -25,6 +25,7 @@ var _gold_label: Label
 var _gold_chip: PanelContainer
 var _refund: LiftButton
 var _hint: RichTextLabel
+var _buy_hint: HintLine
 var _armed := false
 var _arm_tween: Tween
 var _first_buy: Button
@@ -158,7 +159,19 @@ func _ready() -> void:
 	_hint.add_theme_color_override("default_color", Color.WHITE)
 	_hint.add_theme_color_override("font_shadow_color", NAVY)
 	_hint.add_theme_constant_override("shadow_offset_y", 2)
-	foot.add_child(_hint)
+	_hint.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_hint.custom_minimum_size = Vector2(0, 24)
+	var hint_col := VBoxContainer.new()
+	hint_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint_col.add_theme_constant_override("separation", 2)
+	hint_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_col.add_child(_hint)
+	_buy_hint = HintLine.new().setup("Click the price to buy the next rank.",
+		"{A} buy the next rank  ·  {DPAD} move  ·  {B} back", "Tap the price to buy the next rank.", 16)
+	_buy_hint.align = HORIZONTAL_ALIGNMENT_LEFT
+	_buy_hint.outline_size = 4
+	hint_col.add_child(_buy_hint)
+	foot.add_child(hint_col)
 	var leg := HBoxContainer.new()
 	leg.add_theme_constant_override("separation", 14)
 	leg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -277,9 +290,8 @@ func _refresh() -> void:
 	for u in MetaDefs.UPGRADES:
 		(_tiles[u.id] as ShopTile).update(Meta.rank_of(u.id), Meta.gold)
 	var spent := Meta.spent()
-	_hint.text = "Refund gives back [b][color=#ffd23f]100%%[/color][/b] of the [b][color=#ffd23f]%s[/color][/b] gold you spent (%d / %d ranks).\n%s" % [
-		_fmt(spent), Meta.owned_ranks(), MetaDefs.total_ranks(),
-		"Tap the price to buy the next rank." if TouchMode.enabled() else "Click the price to buy the next rank."]
+	_hint.text = "Refund gives back [b][color=#ffd23f]100%%[/color][/b] of the [b][color=#ffd23f]%s[/color][/b] gold you spent (%d / %d ranks)." % [
+		_fmt(spent), Meta.owned_ranks(), MetaDefs.total_ranks()]
 	if spent <= 0:
 		_armed = false
 	_style_refund()
