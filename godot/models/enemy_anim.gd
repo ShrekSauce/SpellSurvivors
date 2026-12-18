@@ -25,6 +25,17 @@ const PARAMS := {
 	"brute_king": {"step_hz": 0.5, "waddle_amp": 0.04, "bob_amp": 0.05,  "squash_amp": 0.10, "lag_amp": 0.03, "lean_amp": 0.03, "body_h": 3.7},
 }
 
+## The Hollow Sexton's three soul-wisps are a separate small mesh (hollow_sexton_wisp) that orbits him instead of being baked
+## into his body. Wisp k (0..2) at time `clock`: transform relative to the Sexton's feet (a slow weaving orbit, each at its own
+## height, spinning on its own axis). Presentation only; the renderer and the model viewer share it.
+const SEXTON_WISPS := 3
+static func sexton_wisp(k: int, clock: float) -> Transform3D:
+	var a := clock * 0.85 + k * TAU / 3.0
+	var r := 2.15 + 0.18 * sin(clock * 1.3 + k * 2.1)
+	var y := 1.15 + 0.95 * k + 0.28 * sin(clock * 1.7 + k * 2.4)
+	var sc := 1.5 + 0.1 * sin(clock * 3.1 + k)
+	return Transform3D(Basis(Vector3.UP, clock * 2.2 + k * 1.7) * Basis.from_scale(Vector3.ONE * sc), Vector3(sin(a) * r, y, cos(a) * r))
+
 static func material_for(model: String, base: ShaderMaterial) -> ShaderMaterial:
 	var m := base.duplicate() as ShaderMaterial
 	var p: Dictionary = PARAMS.get(model, {})

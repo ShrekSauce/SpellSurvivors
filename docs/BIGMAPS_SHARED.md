@@ -50,6 +50,5 @@ After adding a `class_name` file run `godot --headless --path godot --import` on
 - Shared edits I made outside the park files: `core/sim.gd` (MAP_PATHS, chest growth), `core/wave_director.gd` (`_spawn_boss`),
   `core/map_collision.gd` (dry zones), `content/map_def.gd` (fields), `scenes/arena.gd`, `scenes/camera_rig.gd` (overview fits big maps).
 
-## One-step switch (after user testing)
-In `scenes/ui/menu/map_select.gd` point the park/graveyard entries' ids to `park_big` / `graveyard_big` (or append entries), and set
-`Sim.DEFAULT_MAP`/menu backdrop only if wanted (the menu backdrop and intro force `"park"` on purpose and stay small).
+## Map select (done 2026-12-18)
+`park_big` ("Valley Run") and `graveyard_big` ("Fogmoor Crossing") are cards 3 and 4 in `scenes/ui/menu/map_select.gd` (small BIG tag, thumbnails `assets/maps/*_big_thumb.png`); the small maps stay cards 1 and 2. The menu backdrop and intro still force `"park"`. `core/audio.gd` `MAP_TRACKS` has the big ids. See DECISIONS.md "Big maps".

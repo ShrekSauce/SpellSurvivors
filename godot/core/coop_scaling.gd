@@ -10,11 +10,11 @@ const MAX_PLAYERS := 4
 const COUNT_CAP := 540
 
 ## Per player count n = 1..4 (index n - 1):
-const HP := [1.0, 1.6, 2.2, 2.8]         # ordinary enemy HP, x(1 + 0.6 (n-1))
+const HP := [1.0, 1.8, 2.6, 3.4]         # ordinary enemy HP, x(1 + 0.8 (n-1)); was 1.6 / 2.2 / 2.8 before the lives pass (bots won 12/12)
 const ELITE_HP := [1.0, 1.8, 2.6, 3.4]   # elite HP, x(1 + 0.8 (n-1))
 const BOSS_HP := [1.0, 1.75, 2.5, 3.25]  # boss HP, x(1 + 0.75 (n-1)): below x n, since a spread-out team never all hits it
-const SPAWN := [1.0, 1.35, 1.7, 2.05]    # alive quota, spawn rate and ambush pack size, x(1 + 0.35 (n-1))
-const XP := [1.0, 0.8, 0.67, 0.57]       # XP per gem, x1/(1 + 0.25 (n-1)): keeps the shared level pace near solo
+const SPAWN := [1.0, 1.5, 2.0, 2.5]      # alive quota, spawn rate and ambush pack size, x(1 + 0.5 (n-1)); was 1.35 / 1.7 / 2.05
+const XP := [1.0, 0.75, 0.6, 0.5]        # XP per gem, x1/(1 + 0.33 (n-1)): keeps the shared level pace near solo
 
 static func _at(table: Array, n: int) -> float:
 	return table[clampi(n, 1, MAX_PLAYERS) - 1]

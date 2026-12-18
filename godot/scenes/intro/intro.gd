@@ -7,8 +7,8 @@ extends Node
 ##
 ##   0.00-2.50  beat 1  grass-level push-in towards the wizard
 ##   2.50-4.50  beat 2  crane + orbit, red eyes open (a few, dozens, hundreds)
-##   4.50-5.80  beat 3  hero close-up, staff charges, world time slows (only the cutscene's own clock, never Engine.time_scale)
-##   5.78-7.00  beat 4  blast + white flash, logo slam, dissolve to the menu, bars open, logo settles onto the menu's logo
+##   4.50-5.50  beat 3  hero close-up, staff charges, world time slows (only the cutscene's own clock, never Engine.time_scale)
+##   5.50-7.00  beat 4  blast (shockwave, bodies thrown) 5.50-5.88, white flash, logo slam, dissolve to the menu, bars open, logo settles onto the menu's logo
 ##
 ## Dev flags (after `--`): --intro forces it, --no-intro suppresses it. Any other dev / test flag (any user arg at all)
 ## and headless runs skip it, so every existing flow behaves exactly as before.
@@ -24,6 +24,7 @@ const SKIP_FADE := 0.15
 const SKIP_GRACE := 0.25   # keys in the first moments (the launch click) don't skip
 const SCOPE := 2.39        # letterbox aspect
 const BLAST := IntroWorld.BLAST
+const WHITEOUT := 0.38     # the white-out starts this long after the staff fires: the shockwave and the thrown bodies are seen first
 const SWAP_AT := 5.93      # the menu is added while the flash is already nearly opaque
 const SLAM_AT := 5.98      # the logo hits when the screen is fully white
 const DISSOLVE_AT := 6.15
@@ -208,13 +209,15 @@ func _build_overlay() -> void:
 	_burst.visible = false
 	_root.add_child(_burst)
 	# letterbox (above the burst, below the white-out)
-	_bar_t = _bar(true)
-	_bar_b = _bar(false)
 	_flash = ColorRect.new()
 	_flash.color = Color(1, 1, 1, 0)
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_flash)
+	# letterbox bars sit ABOVE the white-out (a flash drawn over them turned the bars grey while it faded); they step aside
+	# only while the flash is nearly opaque, see _update_overlay
+	_bar_t = _bar(true)
+	_bar_b = _bar(false)
 	# logo + sparks
 	_logo = TextureRect.new()
 	_logo.texture = load(LOGO)
@@ -495,16 +498,19 @@ func _update_overlay(r: float) -> void:
 	_burst.visible = bt >= 0.0 and bt < 0.3
 	if _burst.visible and _world:
 		var sp := _world.camera.unproject_position(_world.crystal_pos) if not _world.camera.is_position_behind(_world.crystal_pos) else vp * 0.5
-		var s := lerpf(0.2, 7.0, IntroWorld.ease_out(bt / 0.3, 2.2))
+		var s := lerpf(0.2, 3.5, IntroWorld.ease_out(bt / 0.3, 2.2))
 		_burst.scale = Vector2.ONE * s
 		_burst.position = sp * (vp / Vector2(get_viewport().get_visible_rect().size)) - Vector2(128, 128)
-		_burst.modulate.a = 0.75 * (1.0 - IntroWorld.smoother((bt - 0.14) / 0.14))
+		_burst.modulate.a = 0.5 * (1.0 - IntroWorld.smoother(bt / 0.26))
 	var fa := 0.0
-	if r >= BLAST + 0.12:
-		fa = IntroWorld.smoother((r - (BLAST + 0.12)) / 0.08)
+	if r >= BLAST + WHITEOUT:
+		fa = IntroWorld.smoother((r - (BLAST + WHITEOUT)) / 0.1)
 		if r > SLAM_AT + 0.08:
 			fa = 1.0 - IntroWorld.ease_out((r - (SLAM_AT + 0.08)) / 0.55, 2.2)
 	_flash.color.a = fa
+	var bar_a := 1.0 - IntroWorld.smoother((fa - 0.55) / 0.35)   # full white-out: no bars; otherwise solid black
+	_bar_t.modulate.a = bar_a
+	_bar_b.modulate.a = bar_a
 	# dissolve the cutscene's 3D into the menu's own backdrop
 	_view.modulate.a = 1.0 - IntroWorld.smoother((r - 6.15) / 0.65)
 	if _menu:

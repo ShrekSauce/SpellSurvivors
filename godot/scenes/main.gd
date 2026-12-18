@@ -42,6 +42,7 @@ extends Node
 ##   --stress-hazards  with --stress: keep ~12 hazards (circles, puddles) live around the player
 ##   --shot-on=hazard|boss_phase|rock|shield|victory also wait for those events (victory: the run ended)
 ##   --overview      high top-down debug camera showing the whole map (use with --shot)
+##   --nohud         hide the HUD (with --shot)
 ##   --at=X,Z        start the player at this world position (e.g. --at=-3,39 beside a bridge)
 ##   --still         with --shot: the scripted player stands still instead of wandering
 ##   --debug-map     start with the F3 map overlay on (clearings, blockers, walkable edge)
@@ -113,6 +114,7 @@ var _until := 20.0
 var _shot_warn := false
 var _showcase := false
 var _overview := false
+var _nohud := false   # --nohud: hide the HUD (map thumbnails, clean screenshots)
 var _still := false
 var _pace := false
 var _stuck := 0.0
@@ -142,6 +144,7 @@ func _ready() -> void:
 	var stats_overlay := StatsOverlay.new()   # hold Tab: damage per spell; double-tap: team (scenes/ui/stats_overlay.gd)
 	stats_overlay.pause_menu = _pause
 	add_child(stats_overlay)
+	add_child(TipDirector.new())   # first-run tip cards (scenes/ui/tip_director.gd; off in dev / test runs)
 	if TouchMode.enabled():   # phone / --touch: joystick and pause on screen
 		var touch := TouchControls.new()
 		touch.pause_menu = _pause
@@ -296,6 +299,8 @@ func _ready() -> void:
 			die_at = float(a.substr(9))
 		elif a == "--overview":
 			_overview = true
+		elif a == "--nohud":
+			_nohud = true
 		elif a == "--pacetest":
 			_pace = true
 		elif a == "--still":
@@ -316,6 +321,8 @@ func _ready() -> void:
 			Sim.level_up.connect(_autopick)
 			Sim.chest_opened.connect(_autoclose)
 			Sim.pick_offered.connect(_autopick_pick)
+	if _nohud:
+		_hud.visible = false
 	if _overview:
 		_arena.rig.enter_overview()
 		for c in _arena.get_children():
@@ -1131,18 +1138,25 @@ func _measure_fps() -> void:
 	var frames := 0
 	var worst := 0.0
 	var sim_usec := 0
+	var draws := 0
+	var prims := 0
+	var objs := 0
 	var t0 := Time.get_ticks_usec()
 	var last := t0
 	while (Time.get_ticks_usec() - t0) < STRESS_MEASURE_SECONDS * 1e6:
 		await get_tree().process_frame
+		draws += int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		prims += int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+		objs += int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
 		var now := Time.get_ticks_usec()
 		worst = maxf(worst, (now - last) / 1000.0)
 		last = now
 		frames += 1
 		sim_usec += Sim.tick_usec
 	var secs := (last - t0) / 1e6
-	print("STRESS enemies=%d avg_fps=%.1f worst_frame_ms=%.1f avg_sim_ms=%.2f kills=%d level=%d" % [
-		Sim.enemies.count, frames / secs, worst, sim_usec / 1000.0 / frames, Sim.enemies.kills, Sim.progress.level])
+	print("STRESS enemies=%d avg_fps=%.1f worst_frame_ms=%.1f avg_sim_ms=%.2f kills=%d level=%d draws=%d prims=%d objects=%d" % [
+		Sim.enemies.count, frames / secs, worst, sim_usec / 1000.0 / frames, Sim.enemies.kills, Sim.progress.level,
+		draws / maxi(frames, 1), prims / maxi(frames, 1), objs / maxi(frames, 1)])
 
 
 # ------------------------------------------------------------------ phase 8 autoplay bot
@@ -1154,16 +1168,7 @@ func _parse_mmss(t: String) -> float:
 ## Plays the whole run with an AutoBot. The sim is ticked straight from this loop (many ticks per frame), so a 20 min
 ## run takes about a minute headless. Prints one BOT summary line (plus a BOTLOG line every 2 sim minutes).
 func _bot_revive_walk(b: AutoBot) -> void:
-	b.override_dir = Vector2.INF
-	var me: PlayerState = Sim.players.get(b.player_id)
-	if me == null or not me.alive:
-		return
-	for id in Sim.players:
-		var o: PlayerState = Sim.players[id]
-		if id != b.player_id and o.downed:
-			var to := o.pos - me.pos
-			b.override_dir = to.normalized() if to.length() > 0.8 else Vector2.ZERO
-			return
+	b.override_dir = Vector2.INF   # co-op lives (2026-12-18): nobody to revive any more, a fallen wizard drops back in by itself
 
 func _bot_run(seed_arg: int) -> void:
 	var skilled := _bot != "careless"   # "stationary" / "wander" pick upgrades like the skilled bot
@@ -1172,7 +1177,7 @@ func _bot_run(seed_arg: int) -> void:
 	var bot := AutoBot.new(skilled, Sim.run_seed if seed_arg < 0 else seed_arg)
 	if _bot == "stationary" or _bot == "wander":
 		bot.mode = _bot
-	var extra_bots: Array = []   # --bot-players=N: one more bot per extra wizard (they also walk to downed teammates)
+	var extra_bots: Array = []   # --bot-players=N: one more bot per extra wizard (2026-12-18: lives, no reviving)
 	for i in range(1, _bot_players):
 		var xb := AutoBot.new(skilled, (Sim.run_seed if seed_arg < 0 else seed_arg) + i * 101)
 		xb.player_id = i
@@ -1204,8 +1209,12 @@ func _bot_run(seed_arg: int) -> void:
 		if t >= next_log:
 			next_log += 60.0
 			var pl0: PlayerState = Sim.players[0]
-			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d" % [t, Sim.progress.level,
-				Sim.enemies.count, pl0.hp, pl0.max_hp, Sim.enemies.kills, Sim.gold, pl0.spells.size()])
+			var ready_altars := 0
+			for ai in Sim.altars.count:
+				if Sim.altars.state[ai] == AltarManager.State.READY:
+					ready_altars += 1
+			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d altars_ready=%d summons=%d goal=%s" % [t, Sim.progress.level,
+				Sim.enemies.count, pl0.hp, pl0.max_hp, Sim.enemies.kills, Sim.gold, pl0.spells.size(), ready_altars, Sim.altars.total_summons, bot._goal_kind if bot._goal != Vector2.INF else "-"])
 		if _bot_shot_at >= 0.0 and not shot_done and t >= _bot_shot_at:
 			shot_done = true
 			bot.resolve_pauses()
@@ -1253,6 +1262,12 @@ func _bot_run(seed_arg: int) -> void:
 	var taken: Array = []
 	for tt in pl.stats.taken_by_type:
 		taken.append("%s=%d" % [Sim.enemies.defs[tt].model_name() if tt >= 0 else "env", roundi(pl.stats.taken_by_type[tt])])
+	var hpm: Array = []
+	for v in bot.hp_lost_by_minute:
+		hpm.append(str(roundi(v)))
+	print("BOTHPM seed=%d lost_by_min=%s" % [Sim.run_seed, ",".join(hpm)])
+	print("BOTCHEST seed=%d summons=%d elite=%d map=%d champion=%d" % [Sim.run_seed, Sim.altars.total_summons, Sim.chests_by_source.get("elite", 0),
+		Sim.chests_by_source.get("map", 0), Sim.chests_by_source.get("champion", 0)])
 	print("BOTTAKEN seed=%d %s" % [Sim.run_seed, " ".join(taken)])
 	print("BOTMOVE seed=%d walked=%.0fm flee_share=%.0f%% walked_per_min=%.0fm hp30=%.0f%% hp60=%.0f%% hp120=%.0f%% first_hit=%.0fs first_close=%.0fs" % [Sim.run_seed, bot.distance,
 		100.0 * bot.flee_ticks / maxf(bot.decide_ticks, 1), bot.distance / maxf(tdie / 60.0, 0.1),
@@ -1398,13 +1413,7 @@ func _net_bot_step() -> void:
 	# walk to a downed teammate, or (--follow) stay near the host's wizard
 	_netbot.override_dir = Vector2.INF
 	if me.alive:
-		for id in Sim.players:
-			var o: PlayerState = Sim.players[id]
-			if id != Net.my_slot and o.downed:
-				var to := o.pos - me.pos
-				_netbot.override_dir = to.normalized() if to.length() > 0.8 else Vector2.ZERO
-				break
-		if _netbot.override_dir == Vector2.INF and _follow and Net.my_slot != 0:
+		if _follow and Net.my_slot != 0:
 			var lead: PlayerState = Sim.players.get(0)
 			if lead and lead.alive:
 				var d := lead.pos.distance_to(me.pos)
@@ -1450,7 +1459,7 @@ func _net_shots(t: float) -> void:
 		_take_net_shot("wait", "net_levelup_waiting.png", 0.8)
 	if not _shots_done.has("down"):
 		for id in Sim.players:
-			if Sim.players[id].downed and Sim.players[id].revive_progress > 0.6:
+			if Sim.players[id].downed and Sim.players[id].bleed_left < 3.0:
 				_take_net_shot("down", "net_downed.png", 0.1)
 				break
 

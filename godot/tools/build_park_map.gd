@@ -82,6 +82,9 @@ func _init() -> void:
 	# Phase 5 shrines (absolute world coordinates, checked clear of water, blockers and chests).
 	def.shrine_spots = PackedVector2Array([Vector2(-8, 14), Vector2(-30, -12), Vector2(12, -34), Vector2(43, -1), Vector2(-30, 30), Vector2(30, 16)])
 	def.curse_spots = PackedVector2Array([Vector2(38, -28), Vector2(-16, 32), Vector2(-34, 16)])
+	# Summoning altars (tools/place_altars.gd): 5 elite altars, 2 champion altars.
+	def.altar_spots = PackedVector2Array([Vector2(-42, 12), Vector2(38, 35), Vector2(-11, 44), Vector2(31, -3), Vector2(-7, -16)])
+	def.champion_altar_spots = PackedVector2Array([Vector2(-37, -39), Vector2(22, -41)])
 	for r in ISLAND_ROCKS:
 		def.island_rocks.append(Vector3(r[0] - 60, r[1] - 60, r[2]))
 	def.spawn = Vector2(SPAWN[0] - 60, SPAWN[1] - 60)

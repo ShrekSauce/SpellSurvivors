@@ -45,16 +45,9 @@ func _process(_delta: float) -> void:
 			m.area.position = at + Vector3(0, 0.04, 0)
 			var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
 			m.area_mat.albedo_color = Color(1.0, 0.25, 0.2, 0.18 + 0.12 * pulse)
-			var prog := clampf(pl.revive_progress / Sim.REVIVE_TIME, 0.0, 1.0)
-			m.fill.position = at + Vector3(0, 0.06, 0)
-			m.fill.scale = Vector3(prog, 1.0, prog)
 			m.status.position = at + Vector3(0, 2.1, 0)
-			if prog > 0.0:
-				m.status.text = "REVIVING %s  %d%%" % [Net.name_of(id), roundi(prog * 100.0)]
-				m.status.modulate = Color("#7dff9b")
-			else:
-				m.status.text = "DOWNED  %ds" % ceili(pl.bleed_left)
-				m.status.modulate = Color("#ff6a5a")
+			m.status.text = "BACK IN %ds" % ceili(pl.bleed_left)
+			m.status.modulate = Color("#ffb08a")
 		elif dead:
 			m.status.position = at + Vector3(0, 1.6, 0)
 			m.status.text = "DEAD"

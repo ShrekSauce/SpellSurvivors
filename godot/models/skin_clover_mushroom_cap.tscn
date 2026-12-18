@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_clover_mushroom_cap_Body.mesh.res" id="1_wqjk7"]
+[ext_resource type="ArrayMesh" path="res://models/skin_clover_mushroom_cap_Beret.mesh.res" id="2_36tnh"]
+[ext_resource type="ArrayMesh" path="res://models/skin_clover_mushroom_cap_Scarf.mesh.res" id="3_5lmkx"]
+[ext_resource type="ArrayMesh" path="res://models/skin_clover_mushroom_cap_Seed.mesh.res" id="4_upmnr"]
+
+[node name="Skin_clover_mushroom_cap" type="Node3D" unique_id=1222699855]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=132599367]
+mesh = ExtResource("1_wqjk7")
+
+[node name="Beret" type="MeshInstance3D" parent="." unique_id=1159738125]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.64, 0)
+mesh = ExtResource("2_36tnh")
+
+[node name="Scarf" type="MeshInstance3D" parent="." unique_id=626423148]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.41, 0.09)
+mesh = ExtResource("3_5lmkx")
+
+[node name="Seed" type="MeshInstance3D" parent="." unique_id=465903843]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, -0.225)
+mesh = ExtResource("4_upmnr")

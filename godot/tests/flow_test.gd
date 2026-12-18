@@ -124,6 +124,120 @@ func _kbd_levelup() -> int:
 		print("FAIL Space after release did not take the card"); fails += 1
 	return fails
 
+## Resolves whatever the pick queue shows (level-ups: first card, chests: close) so the sim runs again.
+func _drain_picks() -> void:
+	for i in 12:
+		var h: Dictionary = Sim.head_for(0)
+		if h.is_empty():
+			break
+		Sim.auto_resolve(0)
+		await _frames(3)
+	await _frames(4)
+
+func _ticks_again(label: String) -> int:
+	var t: int = Sim.tick
+	await _frames(40)
+	if Sim.tick <= t:
+		print("FAIL sim does not run after: ", label, " (paused=%s levelup_pause=%s)" % [Sim.paused, Sim.paused_for_levelup])
+		return 1
+	return 0
+
+## Interaction edge cases (QA 2026-12-18): queued picks, pause at odd moments, death during a pick, restart state.
+func _edge_cases() -> int:
+	var fails := 0
+	Sim.start_run(randi())   # what the menu's START RUN does
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	await _frames(10)
+	var root := get_tree().current_scene
+	var picker: LevelUpPicker = _find(root, "LevelUpPicker")
+	var chest: ChestPanel = _find(root, "ChestPanel")
+	var pm: PauseMenu = _find(root, "PauseMenu")
+	var end: EndScreen = _find(root, "EndScreen")
+	var hud: Hud = _find(root, "Hud")
+	var so: StatsOverlay = _find(root, "StatsOverlay")
+	Sim.waves.enabled = false
+	Sim.enemies.clear()
+	var p: PlayerState = Sim.players[0]
+	p.invulnerable = true
+	await _frames(100)   # past the run-start drop
+	fails += await _ticks_again("start")
+	# 1. a level-up arriving while a chest is open waits its turn; closing the chest shows it
+	Sim.open_chest(0, "elite", 3)
+	await _frames(10)
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(10)
+	if not (chest.visible and Sim.paused_for_levelup and not picker.visible):
+		print("FAIL level-up during a chest: chest=%s picker=%s" % [chest.visible, picker.visible]); fails += 1
+	Sim.close_chest(0)
+	await _frames(40)
+	if not picker.visible:
+		print("FAIL the queued level-up did not show after the chest closed"); fails += 1
+	# 2. two level-ups queued: both are answered one after the other
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(4)
+	await _drain_picks()
+	if picker.visible or chest.visible or Sim.paused_for_levelup or not Sim.head_for(0).is_empty():
+		print("FAIL queued level-ups left something open"); fails += 1
+	fails += await _ticks_again("queued level-ups")
+	# 3. pause during the run-start drop / a pick, then resume
+	pm.open()
+	await _frames(3)
+	var tp: int = Sim.tick
+	await _frames(20)
+	if not (pm.visible and Sim.paused and Sim.tick == tp):
+		print("FAIL pause freeze"); fails += 1
+	pm.close()
+	fails += await _ticks_again("pause / resume")
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	pm.open()   # Esc over a pick: either refused or harmless
+	await _frames(3)
+	pm.close()
+	await _drain_picks()
+	fails += await _ticks_again("pause over a pick")
+	# 4. Tab held when a pick opens: no stats panel over the cards; released, it works again
+	_kbd(KEY_TAB)
+	await _frames(3)
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	if so._held or so._me_panel.modulate.a > 0.1 and picker.visible:
+		print("FAIL stats panel shown over a pick while Tab is held"); fails += 1
+	_kbd(KEY_TAB, false)
+	await _drain_picks()
+	# 5. dying during a pick: the end screen shows, no pick UI is left, nothing is stuck paused
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	Sim._end_run(Sim.RunState.DEFEAT)
+	for i in 600:
+		await get_tree().process_frame
+		if end.visible:
+			break
+	await get_tree().create_timer(0.7).timeout
+	if not end.visible or picker.visible:
+		print("FAIL death during a pick: end=%s picker=%s" % [end.visible, picker.visible]); fails += 1
+	# 6. restart from the end screen: everything of the last run is gone
+	so._pin_me = true
+	hud._banner.show_text("Test banner")
+	end.primary_button.pressed.emit()
+	await _frames(30)
+	if end.visible or so._pin_me or hud._banner.is_showing() or picker.visible or chest.visible:
+		print("FAIL restart left state behind: end=%s pin=%s banner=%s" % [end.visible, so._pin_me, hud._banner.is_showing()]); fails += 1
+	if Sim.run_state != Sim.RunState.RUNNING or Sim.paused or Sim.paused_for_levelup:
+		print("FAIL restarted run is not running"); fails += 1
+	await _frames(100)
+	await _drain_picks()   # the drop's kills can level the new run up at once
+	fails += await _ticks_again("restart")
+	# 7. a banner waits out a pick screen instead of expiring behind it
+	hud._banner.clear()
+	hud._banner.show_text("Waits", "", Color.WHITE, "", 1, 0.3)
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	await get_tree().create_timer(1.0).timeout
+	if not hud._banner.is_showing():
+		print("FAIL banner expired behind a pick screen"); fails += 1
+	await _drain_picks()
+	return fails
+
 func _ready() -> void:
 	get_tree().current_scene = null # stay alive across change_scene_to_file
 	_run()
@@ -304,5 +418,6 @@ func _run() -> void:
 	if samples.size() == 3 and (samples[0] != samples[1] or samples[1] != samples[2]):
 		print("FAIL counts not flat: ", samples); fails += 1
 	GameSettings.set_wizard(saved_wizard)
+	fails += await _edge_cases()
 	print("FLOWTEST ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	get_tree().quit(fails)

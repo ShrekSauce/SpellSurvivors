@@ -10,7 +10,7 @@ const CARD_SIZE := Vector2(320, 427)
 const PASSIVE_SIZE := Vector2(320, 320) # ~75% of the spell card height
 const BANNER := {"spell_new": "★ NEW SPELL", "spell_level": "⚔ SPELL UPGRADE", "fusion": "✦ FUSION", "evolution": "✦ EVOLUTION",
 	"augment": "✚ AUGMENT"}
-const SPECIAL_NOTE := {"fusion": "Merges both. Frees a slot.", "evolution": "Spell evolves. Tome stays."}
+const SPECIAL_NOTE := {"fusion": "Merges both. Frees a slot.", "evolution": "Spell evolves."}
 const GREEN_HEX := "8fe38a"
 
 var index := 0
@@ -144,7 +144,7 @@ func _build_spell(card: Dictionary, visual: Dictionary, size_px: Vector2) -> voi
 		st.text += "\n[color=#%s]%s[/color]" % [("ffd23f" if card["type"] == "fusion" else "c9d2ff"), SPECIAL_NOTE[card["type"]]]
 	box.add_child(st)
 
-## FUSION: [parent A] -> (result gem) <- [parent B]. EVOLUTION: [spell] -> (result gem) <- [tome].
+## FUSION: [parent A] -> (result gem) <- [parent B]. EVOLUTION: [spell] -> (result gem).
 func _add_ingredients(card: Dictionary, gc: Vector2, size_px: Vector2) -> void:
 	var ing: Array = Sim.ingredient_visuals(card)
 	var side := 54.0

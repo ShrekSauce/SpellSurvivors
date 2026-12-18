@@ -5,7 +5,7 @@ extends RefCounted
 ## Juice, the HUD toasts and the damage numbers work unchanged). Positions are int16 centimetres (±327 m), angles one
 ## or two bytes. Pure functions, no state: NetHost encodes, NetClient decodes.
 
-const VERSION := 3
+const VERSION := 5   # 4: summoning altars section after the shrines; 5: co-op lives (u8 pool + regain progress) after the altars
 const POS_SCALE := 100.0
 
 # ---------------------------------------------------------------- string tables
@@ -119,6 +119,7 @@ const EVENTS := [
 	["boss_defeated", "v"], ["final_pressure_started", ""], ["landing_slam", "vf"],
 	["player_downed", "uv"], ["player_revived", "uv"], ["player_bled_out", "uv"],
 	["player_drop", "uvf"],   # run-start drop: (player, landing pos, seconds until impact)
+	["altar_started", "uvu"], ["altar_summoned", "uvu"],   # summoning altars: (index, altar pos, tier)
 ]
 ## Internal events (not Sim signals): a pickup appeared / changed (uid16, kind, pos, value) or disappeared (uid16).
 const EV_PICKUP_ADD := 250
@@ -332,6 +333,15 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 		put_q8(b, sm.progress(i), 255.0)
 		b.put_u8(sm.used[i])
 		b.put_8(sm.near_id[i])
+	var am := Sim.altars
+	b.put_u8(am.count)
+	for i in am.count:
+		put_q8(b, am.progress(i), 255.0)
+		b.put_u8(am.state[i])
+		b.put_8(am.near_id[i])
+		put_q8(b, am.cooldown_left_frac(i), 255.0)
+	b.put_u8(clampi(Sim.lives, 0, 255))
+	put_q8(b, Sim.lives_timer / maxf(PlayerState.CONFIG.coop_life_regen_s, 0.001), 255.0)
 	# players
 	b.put_u8(Sim.players.size())
 	for id in Sim.players:
@@ -553,6 +563,13 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 	for i in ns:
 		shrines.append([get_q8(b, 255.0), b.get_u8(), b.get_8()])
 	s.shrines = shrines
+	var na := b.get_u8()
+	var altars: Array = []
+	for i in na:
+		altars.append([get_q8(b, 255.0), b.get_u8(), b.get_8(), get_q8(b, 255.0)])
+	s.altars = altars
+	s.lives = b.get_u8()
+	s.lives_t = get_q8(b, 255.0)
 	var players := {}
 	var np := b.get_u8()
 	for k in np:

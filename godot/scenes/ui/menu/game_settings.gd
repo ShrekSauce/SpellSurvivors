@@ -23,6 +23,8 @@ var screen_shake := true    # light camera shake on hits, bombs and big blasts
 var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
 var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
 var intro_enabled := true   # opening cutscene at launch (scenes/intro/intro.gd; --intro forces it, --no-intro suppresses it)
+var tips_enabled := true   # first-run tip cards (core/tips.gd)
+var tips_seen: Array = []   # ids of tips already shown (never shown again until "Reset tips")
 var player_name := "" # co-op display name (PlayerName.clean, max 16); a random "Player123" until the player picks one
 var wizard := WizardDef.DEFAULT_ID # last wizard picked on the select screen (WizardDef id)
 
@@ -86,6 +88,8 @@ func load_settings() -> bool:
 	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
 	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
 	intro_enabled = bool(cfg.get_value("game", "intro", true))
+	tips_enabled = bool(cfg.get_value("tips", "enabled", true))
+	tips_seen = Array(cfg.get_value("tips", "seen", []))
 	player_name = PlayerName.clean(str(cfg.get_value("game", "name", "")))
 	var w := str(cfg.get_value("game", "wizard", WizardDef.DEFAULT_ID))
 	wizard = w if WizardDef.has_id(w) else WizardDef.DEFAULT_ID
@@ -104,6 +108,8 @@ func save_settings() -> int:
 	cfg.set_value("audio", "sfx", sfx_volume)
 	cfg.set_value("audio", "muted", muted)
 	cfg.set_value("game", "intro", intro_enabled)
+	cfg.set_value("tips", "enabled", tips_enabled)
+	cfg.set_value("tips", "seen", tips_seen)
 	cfg.set_value("game", "name", player_name)
 	cfg.set_value("game", "wizard", wizard)
 	cfg.set_value("game", "map", map)

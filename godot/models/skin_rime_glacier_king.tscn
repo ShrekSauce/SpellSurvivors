@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_glacier_king_Body.mesh.res" id="1_18hgh"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_glacier_king_Hood.mesh.res" id="2_rwg6j"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_glacier_king_Spikes.mesh.res" id="3_gh3y4"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_glacier_king_Crystal.mesh.res" id="4_dirxh"]
+
+[node name="Skin_rime_glacier_king" type="Node3D" unique_id=377219389]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1496839457]
+mesh = ExtResource("1_18hgh")
+
+[node name="Hood" type="MeshInstance3D" parent="." unique_id=1937085128]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = ExtResource("2_rwg6j")
+
+[node name="Spikes" type="MeshInstance3D" parent="." unique_id=1809099492]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+mesh = ExtResource("3_gh3y4")
+
+[node name="Crystal" type="MeshInstance3D" parent="." unique_id=1263520266]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.47, -0.2)
+mesh = ExtResource("4_dirxh")

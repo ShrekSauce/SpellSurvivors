@@ -18,7 +18,13 @@ var _spell_row: HBoxContainer
 var _tome_row: HBoxContainer
 var _loadout_sig := ""
 var _glows: Array = []      # [Panel, hint] recipe glow rings around loadout slots, pulsed in _process
-var _toast: Label           # "FUSED!" / "EVOLVED!" banner
+var _banner: RunBanner      # the single in-run text slot (fusions, objectives, boss, Shades...)
+var _boss_seen := false
+const OBJ_TITLES := ["Hold the circle", "Smash the totems", "Guard the crystal", "Timed hunt"]
+const OBJ_HINTS := ["Stand inside it until it fills", "Break them all before time runs out", "Keep it standing until the timer ends", "Cut down the marked horde in time"]
+const OBJ_WON := ["Circle held", "Totems smashed", "Crystal saved", "Hunt complete"]
+const OBJ_LOST := {"time": "Out of time", "ignored": "The marker faded", "crystal": "The crystal shattered"}
+const BOSS_ARRIVAL := {"Brute King": "The Brute King wakes", "Hollow Sexton": "The Hollow Sexton rings his bell"}
 const SLOT_BIG := 48.0
 const SLOT_SMALL := 38.0
 const GOLD := Color("#ffd23f")
@@ -27,7 +33,6 @@ var _gold_label: Label
 var _gold_shown := -1
 var _wind_shown := -1
 var _wind_icon: Control     # the revive core: lit while the player still has their second wind
-var _warn: PanelContainer   # "SURROUNDED!" pill, shown while an encircle ring is about to spawn
 # Boss bar (phase 4): name, hp bar with the two phase thresholds, and one pip per phase.
 const BOSS_RED := Color("#e0301f")
 const BOSS_DARK := Color("#3a0f0f")
@@ -109,21 +114,6 @@ func _ready() -> void:
 	grow.add_child(_gold_label)
 	_root.add_child(gpill)
 
-	_warn = PanelContainer.new()
-	_warn.theme_type_variation = "TitlePillLose"
-	_warn.anchor_left = 0.5
-	_warn.anchor_right = 0.5
-	_warn.anchor_top = 0.2
-	_warn.anchor_bottom = 0.2
-	_warn.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_warn.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_warn.resized.connect(func(): _warn.pivot_offset = _warn.size / 2.0)
-	var wl := _label("TitleLabelLose")
-	wl.text = "SURROUNDED!"
-	_warn.add_child(wl)
-	_warn.visible = false
-	_root.add_child(_warn)
-
 	_build_boss_bar()
 	_build_objective_ui()
 
@@ -138,29 +128,17 @@ func _ready() -> void:
 	_tome_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_tome_row)
 
-	_toast = Label.new()
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.anchor_left = 0.0
-	_toast.anchor_right = 1.0
-	_toast.anchor_top = 0.3
-	_toast.anchor_bottom = 0.3
-	_toast.add_theme_font_size_override("font_size", 96)
-	_toast.add_theme_color_override("font_outline_color", Color("#202340"))
-	_toast.add_theme_constant_override("outline_size", 22)
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	_toast.resized.connect(func(): _toast.pivot_offset = _toast.size / 2.0)
-	_root.add_child(_toast)
-	Sim.spell_fused.connect(func(_pid, _pos, id, _parents): _show_toast("FUSED!", Sim.spell_def(id).display_name, GOLD))
-	Sim.spell_evolved.connect(func(_pid, _pos, id, _from): _show_toast("EVOLVED!", Sim.spell_def(id).display_name, PRISM))
-	Sim.second_wind.connect(func(pid, _pos): if pid == local_player: _show_toast("SECOND WIND", "", Color("#8ff3ff")))
-	Sim.boss_phase.connect(func(ph, _pos): _show_toast("ENRAGED!" if ph >= 2 else "THE KING CHARGES", "", Color("#ff6a3d")))
-	Sim.objective_started.connect(func(k, _pos): _show_toast("OBJECTIVE", ObjectiveManager.NAMES[k], OBJ_GOLD, 56))
-	Sim.objective_succeeded.connect(func(_k, _pos): _show_toast("OBJECTIVE DONE!", "", OBJ_TEAL, 56))
-	Sim.objective_failed.connect(func(_k, _pos, reason): _show_toast("OBJECTIVE FAILED", reason, Color("#c9c9d9"), 56))
-	Sim.shrine_charged.connect(func(_i, _pos, pid): if pid == local_player: _show_toast("SHRINE CHARGED", "", OBJ_TEAL, 56))
-	Sim.curse_shrine_taken.connect(func(_i, _pos, pid, reward): if pid == local_player: _show_toast("CURSED", reward, Color("#c58bff"), 56))
-	Sim.final_pressure_started.connect(func(): _show_toast("THE SHADES COME", "kill the King or run", Color("#ff5aa8")))
+	_banner = RunBanner.new()
+	_root.add_child(_banner)
+	Sim.run_restarted.connect(func(): _banner.clear(); _boss_seen = false)   # PLAY AGAIN keeps this HUD: nothing from the last run may linger
+	Sim.spell_fused.connect(func(pid, _pos, id, _parents): if pid == local_player: _banner.show_text("Fused: " + Sim.spell_def(id).display_name, "A spell slot is free again", GOLD, "fuse", 2))
+	Sim.spell_evolved.connect(func(pid, _pos, id, _from): if pid == local_player: _banner.show_text("Evolved: " + Sim.spell_def(id).display_name, "", PRISM, "evolve", 2))
+	Sim.second_wind.connect(func(pid, _pos): if pid == local_player: _banner.show_text("Second wind", "Back on your feet", Color("#8ff3ff"), "core", 2))
+	Sim.objective_started.connect(func(k, _pos): _banner.show_text(OBJ_TITLES[k], OBJ_HINTS[k], OBJ_GOLD, "flag", 1, 2.0))
+	Sim.objective_succeeded.connect(func(k, _pos): _banner.show_text(OBJ_WON[k], "Claim your reward", OBJ_TEAL, "check", 1))
+	Sim.objective_failed.connect(func(k, _pos, reason): if reason != "cancelled": _banner.show_text(OBJ_LOST.get(reason, "Objective lost"), "", Color("#c9c9d9"), "cross", 1))
+	Sim.curse_shrine_taken.connect(func(_i, _pos, pid, reward): if pid == local_player: _banner.show_text("The curse takes hold", "Tougher foes, richer loot. You found " + ("a chest" if reward == "chest" else "gold"), Color("#c58bff"), "curse", 1))
+	Sim.final_pressure_started.connect(func(): _banner.show_text("The Shades are hunting you", "Fell the King, or run", Color("#ff5aa8"), "eye", 3, 2.2))
 
 	_dev = _label("DevLabel")
 	_dev.position = Vector2(20, 68 + SLOT_BIG + SLOT_SMALL + 24)
@@ -349,21 +327,6 @@ func _update_loadout(p: PlayerState) -> void:
 		else:
 			_tome_row.add_child(_slot(SLOT_SMALL, "", Color.WHITE, null, "", false, true))
 
-## Big banner for a fusion / evolution: pops in, holds, floats up and fades.
-func _show_toast(title: String, spell_name: String, color: Color, size := 96) -> void:
-	_toast.add_theme_font_size_override("font_size", size)
-	_toast.text = "%s\n%s" % [title, spell_name] if spell_name != "" else title
-	_toast.add_theme_color_override("font_color", color)
-	_toast.visible = true
-	_toast.modulate.a = 1.0
-	_toast.position.y = 0.0
-	_toast.scale = Vector2.ONE * 0.3
-	var tw := create_tween()
-	tw.tween_property(_toast, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_interval(1.6)
-	tw.tween_property(_toast, "modulate:a", 0.0, 0.5)
-	tw.tween_callback(func(): _toast.visible = false)
-
 ## The revive core icon: a gold diamond with a bright centre while the second wind is available, an empty outline after.
 func _draw_core() -> void:
 	var p: PlayerState = Sim.players.get(local_player)
@@ -439,15 +402,16 @@ func _process(_delta: float) -> void:
 		if ph != _boss_phase:
 			_boss_phase = ph
 			_boss_pips.queue_redraw()
-	var wl_left := Sim.waves.encircle_warn_left
-	_warn.visible = wl_left > 0.0
-	if _warn.visible:
-		# Chunky pop: slams in, then throbs and wobbles until the ring spawns.
-		var t := Sim.waves.encircle_warn_left
-		var age := 1.5 - t
-		var pop := 1.0 + 0.5 * maxf(0.0, 1.0 - age * 6.0)
-		_warn.scale = Vector2.ONE * (pop + 0.04 * sin(age * 14.0))
-		_warn.rotation = deg_to_rad(-2.0 + 2.5 * sin(age * 11.0))
+	if show_boss and not _boss_seen:
+		var bn := String(bi.get("name", ""))
+		_banner.show_text(BOSS_ARRIVAL.get(bn, "%s arrives" % bn), "", Color("#ff6a3d"), "bell" if bn == "Hollow Sexton" else "crown", 3, 2.2)
+	_boss_seen = show_boss
+	var slot_y := 50.0   # under the timer, or under the boss bar / objective panel when one is up
+	if _boss_panel.visible:
+		slot_y = _boss_panel.position.y + _boss_panel.size.y + 10.0
+	elif _obj_panel.visible:
+		slot_y = _obj_panel.position.y + _obj_panel.size.y + 10.0
+	_banner.top_y = slot_y
 	if _dev.visible:
 		_dev.text = "FPS %d\nEnemies %d  Kills %d\nSim %.2f ms  tick %d" % [
 			Engine.get_frames_per_second(), Sim.enemies.count, Sim.enemies.kills,

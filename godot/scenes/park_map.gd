@@ -28,6 +28,7 @@ var _was_in_water := false
 var _stamp_t := 0.0
 var _scan := 0
 var _big := false                                  # big map (def.boss_arena.z > 0): chunked MultiMeshes + district content
+const WHEEL_SCALE := 0.55   # Valley Run: a landmark, not a skyscraper (was 1.0: 14 u tall next to a 1.7 u wizard)
 var _rotor: MeshInstance3D                          # Ferris wheel rotor (turns slowly)
 var _wheel := Vector2.INF
 var _stall_pending: Array[Vector2] = []
@@ -219,11 +220,12 @@ func _build_blockers() -> void:
 				_stall_pending.append(Vector2(c.x, c.y))
 			"wheel_base":
 				_wheel = Vector2(c.x, c.y)
-				_add("wheel_frame", Transform3D(Basis.IDENTITY, Vector3(c.x, 0, c.y)), 1.0)
+				_add("wheel_frame", Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * WHEEL_SCALE), Vector3(c.x, 0, c.y)), 1.0)
 				_rotor = MeshInstance3D.new()
 				_rotor.mesh = BigProps.wheel_rotor()
 				_rotor.material_override = _solid_mat
-				_rotor.position = Vector3(c.x, 7.4, c.y)
+				_rotor.position = Vector3(c.x, 7.4 * WHEEL_SCALE, c.y)
+				_rotor.scale = Vector3.ONE * WHEEL_SCALE
 				add_child(_rotor)
 			"tower_ruin":
 				_add("tower_ruin", Transform3D(Basis(Vector3.UP, 0.4), Vector3(c.x, 0, c.y)), 1.0)

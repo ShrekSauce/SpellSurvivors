@@ -54,6 +54,7 @@ func _ready() -> void:
 	_box.add_theme_constant_override("separation", 6)
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_box)
+	Sim.run_restarted.connect(func(): _pin_me = false; _pin_team = false; _last_tab = -10.0)   # PLAY AGAIN keeps this node: a pinned panel must not carry over
 	_team_panel = StatsPanel.new()
 	_team_panel.team = true
 	_me_panel = StatsPanel.new()
@@ -300,7 +301,10 @@ class StatsPanel extends Control:
 			var lv: SpellInstance = pl.find_spell(id) if (pl and d) else null
 			if lv:
 				nm += " " + str(lv.level)
-			_txt(f, 30, y + 16, nm, 14, Color.WHITE, false, 92)
+			var nfs := 14   # long fusion names ("Satellite Battery 3") shrink to fit instead of being cut off
+			while nfs > 10 and f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs).x > 112.0:
+				nfs -= 1
+			_txt(f, 30, y + 16, nm, nfs, Color.WHITE, false, 114)
 			_txt(f, 168, y + 16, _num(r[1]), 14, Color.WHITE, true)
 			_txt(f, 214, y + 16, _num(r[2]), 13, StatsOverlay.DIM, true)
 			var share: float = r[2] / sum if sum > 0.0 else 0.0

@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_Body.mesh.res" id="1_rrym8"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_ArmL.mesh.res" id="2_wyumv"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_ArmR.mesh.res" id="3_cm6nj"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_Gem.mesh.res" id="4_6embn"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_Helm.mesh.res" id="5_m54qx"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_WingL.mesh.res" id="6_w7i6l"]
+[ext_resource type="ArrayMesh" path="res://models/skin_volt_thundercloud_WingR.mesh.res" id="7_isrd4"]
+
+[node name="Skin_volt_thundercloud" type="Node3D" unique_id=1133455395]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1667995568]
+mesh = ExtResource("1_rrym8")
+
+[node name="ArmL" type="MeshInstance3D" parent="." unique_id=392574912]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.29, 0.52, 0)
+mesh = ExtResource("2_wyumv")
+
+[node name="ArmR" type="MeshInstance3D" parent="." unique_id=571199574]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.29, 0.52, 0)
+mesh = ExtResource("3_cm6nj")
+
+[node name="Gem" type="MeshInstance3D" parent="." unique_id=1716543345]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, -0.185)
+mesh = ExtResource("4_6embn")
+
+[node name="Helm" type="MeshInstance3D" parent="." unique_id=1432817586]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.77, 0)
+mesh = ExtResource("5_m54qx")
+
+[node name="WingL" type="MeshInstance3D" parent="." unique_id=1066257214]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3, 0.9, 0)
+mesh = ExtResource("6_w7i6l")
+
+[node name="WingR" type="MeshInstance3D" parent="." unique_id=1654351506]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.9, 0)
+mesh = ExtResource("7_isrd4")

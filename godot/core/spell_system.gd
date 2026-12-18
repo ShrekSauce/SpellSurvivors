@@ -840,6 +840,7 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 
 const THORN_IDLE_SEARCH := 14.0   # idle aim: look this far for the densest cluster
 const THORN_IDLE_CLUSTER := 3.0
+const THORN_MOVE_ASSIST := 4.5    # moving: a cluster this close, outside the facing cone, becomes the aim
 
 ## A line of spikes along the wizard's facing (the last move direction) while moving; standing still it aims at the
 ## nearest enemy cluster. Spikes erupt one after another, outward.
@@ -851,6 +852,14 @@ func _fire_thorn(sp: SpellInstance, pl: PlayerState) -> bool:
 		var target := _enemies.densest(pl.pos, THORN_IDLE_SEARCH, THORN_IDLE_CLUSTER)
 		if target != Vector2.INF and target.distance_squared_to(pl.pos) > 0.04:
 			dir = (target - pl.pos).normalized()
+	else:
+		# Moving: the line follows the facing, but when nothing stands in that cone and a cluster is close behind or beside
+		# (a wizard running away from the horde) it turns to the cluster so the spikes do not whiff (2026-12-18, Clover).
+		var near := _enemies.densest(pl.pos, THORN_MOVE_ASSIST, THORN_IDLE_CLUSTER)
+		if near != Vector2.INF and near.distance_squared_to(pl.pos) > 0.04:
+			var nd := (near - pl.pos).normalized()
+			if nd.dot(dir) < 0.34:   # more than ~70 degrees off the facing
+				dir = nd
 	var log: Array = []
 	var rad := radius_for(sp, pl)
 	var root := d.status_time * pl.duration_mult

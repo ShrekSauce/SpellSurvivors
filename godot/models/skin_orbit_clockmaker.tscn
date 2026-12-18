@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_Body.mesh.res" id="1_nq34g"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_HandR.mesh.res" id="2_p2llu"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_HandL.mesh.res" id="3_qde3g"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_Hat.mesh.res" id="4_7hodj"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_Staff.mesh.res" id="5_b03b3"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_clockmaker_Watch.mesh.res" id="6_eadqy"]
+
+[node name="Skin_orbit_clockmaker" type="Node3D" unique_id=52325254]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=923225616]
+mesh = ExtResource("1_nq34g")
+
+[node name="HandR" type="MeshInstance3D" parent="." unique_id=768598515]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.42, 0)
+mesh = ExtResource("2_p2llu")
+
+[node name="HandL" type="MeshInstance3D" parent="." unique_id=1093158652]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.24, 0.42, 0)
+mesh = ExtResource("3_qde3g")
+
+[node name="Hat" type="MeshInstance3D" parent="." unique_id=141057446]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.64, 0)
+mesh = ExtResource("4_7hodj")
+
+[node name="Staff" type="MeshInstance3D" parent="." unique_id=2046691277]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.4, 0.31, -0.1)
+mesh = ExtResource("5_b03b3")
+
+[node name="Watch" type="MeshInstance3D" parent="." unique_id=1812647249]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("6_eadqy")

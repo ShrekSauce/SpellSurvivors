@@ -37,16 +37,18 @@ Co-op for 2–4 players. One player hosts and the others join, either **online w
 - **Chests and shrines** belong to whoever touches them.
 - **Objectives** are shared, and each player picks their own augment.
 - **Second Wind** is per player.
-- **Downed:** at 0 HP you go down instead of dying.
-  - A teammate standing within about 2 m of you for **3 s** revives you at 40% HP.
-  - If nobody revives you within **30 s**, you are dead for the rest of the run.
+- **Shared lives (2026-12-18, replaces downed / revive):** the team has one pool of **9 lives** (heart counter on the left of the HUD, it pulses when a life is lost or regained).
+  - At 0 HP a wizard spends one life and drops back in from the sky about **4 s** later at full HP, next to the surviving teammates' centre (their death spot if nobody else is up), with the usual landing slam and **2.5 s** of invulnerability.
+  - While the pool is below 9 it regains **1 life every 2 minutes** (the timer only runs while below the max).
+  - A death with **no life left** ends the run for everyone. Solo is unchanged (no pool, just Second Wind).
+  - Numbers live in `PlayerConfig` (`coop_lives`, `coop_life_regen_s`, `coop_respawn_delay`, `coop_respawn_invuln`). Code: `Sim._go_down` / `_tick_lives` / `_respawn`. Wire: snapshot version 5 adds the pool and the regain progress; the fall reuses `player_drop`, the landing reuses `landing_slam` and `player_revived`.
 - **Difficulty scales with the number of players** who started the run: more and tougher enemies (bosses and elites most), and a little less XP per gem. It is fixed at the start, so a disconnect does not make the run easier. Numbers: `godot/core/coop_scaling.gd`.
-- The run ends when every player is down or dead (or when the boss falls).
+- The run ends when a wizard dies with the pool empty (or when the boss falls).
 - Pause (Esc) opens the menu for you only. The game keeps running for everyone else.
 
 ## Run-start drop (2026-12-17)
 - All wizards drop in together: the host's sim holds the run clock at 0 while the opening crowd converges on the landing spot, then each wizard lands (`DROP_STAGGER` = 0.15 s apart, so the blasts overlap) and kills the ordinary enemies within `Sim.LANDING_RADIUS`. The run clock starts at the first landing.
-- Wire: one new event `player_drop(player, pos, delay)` (end of `NetCodec.EVENTS`) and the existing `landing_slam`. Clients keep their own input lock from `player_drop` (`Sim.drop_locked`) and draw the fall in `PlayerView` / `DropFx`. Revive / respawn don't use it. `--no-drop` skips it.
+- Wire: one new event `player_drop(player, pos, delay)` (end of `NetCodec.EVENTS`) and the existing `landing_slam`. Clients keep their own input lock from `player_drop` (`Sim.drop_locked`) and draw the fall in `PlayerView` / `DropFx`. A co-op respawn reuses the same event and slam (without freezing the world). `--no-drop` skips the run-start drop.
 - The dash is gone from the base game (the input byte stays on the wire for compatibility; `PlayerState.can_dash` is off).
 
 ## Disconnects
@@ -68,7 +70,7 @@ These go after `--` on the Godot command line. Always add `--position -10000,-10
 | `--name=Foo` | co-op display name for this run |
 | `--port=N` | port to host on (default 24680) |
 | `--autostart=N` | host: start as soon as N players are ready |
-| `--netbot` | a bot plays the local wizard (it also answers picks and revives teammates) |
+| `--netbot` | a bot plays the local wizard (it also answers picks) |
 | `--netstats` | print a NETSTATS line every 2 s (bandwidth, snapshot size, sim ms, fps, rtt) |
 | `--wizard=<id>` | wizard to bring into the lobby (orbit, kiln, rime, clover, volt, dusk) |
 | `--map=<park\|graveyard>` | map the host starts with (also the solo dev flag) |

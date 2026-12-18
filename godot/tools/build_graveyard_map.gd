@@ -121,6 +121,9 @@ func _place_spots(def: MapDef) -> void:
 		def.shrine_spots.append(_nudge(col, def, Vector2(w[0], w[1]), placed))
 	for w in CURSES:
 		def.curse_spots.append(_nudge(col, def, Vector2(w[0], w[1]), placed))
+	# Summoning altars (tools/place_altars.gd): 5 elite altars, 2 champion altars.
+	def.altar_spots = PackedVector2Array([Vector2(40, 32), Vector2(-39, 31), Vector2(-3, -25), Vector2(24, -8), Vector2(-6, 30)])
+	def.champion_altar_spots = PackedVector2Array([Vector2(-37, -39), Vector2(36, -38)])
 
 func _nudge(col: MapCollision, def: MapDef, want: Vector2, placed: Array[Vector2]) -> Vector2:
 	var best := want

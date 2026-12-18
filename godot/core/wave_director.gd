@@ -403,6 +403,28 @@ func _decorate(i: int, kind: int) -> void:
 	if kind == 1:
 		_enemies.roll_mods(i, _rng, 2 if elapsed >= MODS_AFTER else 1)
 
+## Altar summons (AltarManager): one elite (random modifier, two after 12:00) or a champion (two modifiers, much more HP)
+## at `at`, from the current minute's elite-eligible types. Each earlier use of the altar adds ALTAR_USE_HP. Returns the
+## enemy's uid, or -1 when nothing could be spawned. Elite HP uses the co-op elite row like the old automatic elites.
+const CHAMPION_HP := 3.0       # champion HP on top of the elite multiplier
+const CHAMPION_MODS := 2
+func spawn_altar_enemy(at: Vector2, champion: bool, uses: int) -> int:
+	var row := _table.row_at(elapsed)
+	var tid := _pick_elite_type(row)
+	if tid < 0:
+		for t in _unlocked(row):
+			if _cfg.enemy_types[t].can_be_elite:
+				tid = t
+				break
+	if tid < 0 or _enemies.count >= _cfg.max_alive + 20:
+		return -1
+	var hp_mult := _hp_mult(1) * (1.0 + AltarManager.USE_HP_GROWTH * uses) * (CHAMPION_HP if champion else 1.0)
+	var i := _enemies.spawn(tid, at, 1, hp_mult, false)
+	_enemies.roll_mods(i, _rng, CHAMPION_MODS if champion else (2 if elapsed >= MODS_AFTER else 1))
+	if champion:
+		_enemies.mods[i] |= EnemyManager.MOD_CHAMPION
+	return _enemies.uid[i]
+
 func _random_alive(players: Dictionary) -> PlayerState:
 	var alive: Array = []
 	for id in players:

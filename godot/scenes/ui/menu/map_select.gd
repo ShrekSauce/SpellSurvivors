@@ -1,7 +1,7 @@
 class_name MapSelect
 extends CanvasLayer
 ## "Choose your map" step, in the wizard select's card style: one navy card per map with a top-down thumbnail
-## (assets/maps/<id>_thumb.png, a screenshot of the map) and its name. Mouse, left / right / 1-2, Enter starts,
+## (assets/maps/<id>_thumb.png, a screenshot of the map) and its name. Mouse, left / right / 1-4, Enter starts,
 ## Esc / BACK steps back. It never starts the run itself: it emits `chosen(map_id)` (solo: the menu starts the run;
 ## co-op lobby: the host's pick goes to Net.set_map).
 
@@ -18,7 +18,13 @@ const MAPS: Array[Dictionary] = [
 		"blurb": "Meadow, pond and boulders", "thumb": "res://assets/maps/park_thumb.png"},
 	{"id": "graveyard", "name": "Graveyard", "tag": "TWILIGHT", "color": Color("#aeffdb"),
 		"blurb": "Ruined chapel, ring road, fog", "thumb": "res://assets/maps/graveyard_thumb.png"},
+	# Extra maps (4x the area, a fixed boss arena with a beacon + screen-edge arrow): same look, small BIG tag.
+	{"id": "park_big", "name": "Valley Run", "tag": "OPEN GROUND", "color": Color("#8fd16a"), "big": true,
+		"blurb": "A big valley with a lake, hedge garden and fairground", "thumb": "res://assets/maps/park_big_thumb.png"},
+	{"id": "graveyard_big", "name": "Fogmoor Crossing", "tag": "TWILIGHT", "color": Color("#aeffdb"), "big": true,
+		"blurb": "Bell tower, fogmoor and the Ossuary Pit", "thumb": "res://assets/maps/graveyard_big_thumb.png"},
 ]
+const ROW_WIDTH := 1200.0   # all cards plus gaps fit this (1280 px wide screens)
 
 var selected := 0
 var _cards: Array[MapCard] = []
@@ -59,11 +65,13 @@ func _ready() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(center)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 40)
+	var gap := 40.0 if MAPS.size() <= 2 else 24.0
+	var card_w := minf(MapCard.WIDTH, (ROW_WIDTH - gap * (MAPS.size() - 1)) / MAPS.size())
+	row.add_theme_constant_override("separation", int(gap))
 	center.add_child(row)
 	for i in MAPS.size():
 		var c := MapCard.new()
-		c.setup(MAPS[i], i)
+		c.setup(MAPS[i], i, card_w)
 		c.focus_entered.connect(select.bind(i))
 		c.activated.connect(_on_go)
 		row.add_child(c)
@@ -146,8 +154,7 @@ func _input(event: InputEvent) -> void:
 class MapCard extends Control:
 	signal activated
 
-	const WIDTH := 430.0
-	const HEIGHT := 360.0
+	const WIDTH := 430.0   # the widest a card gets (2 maps); more maps shrink every card to fit one row
 	const LIFT := 8.0
 
 	var info: Dictionary
@@ -157,9 +164,12 @@ class MapCard extends Control:
 	var _hover := false
 	var _tween: Tween
 
-	func setup(p_info: Dictionary, index: int) -> void:
+	func setup(p_info: Dictionary, index: int, width := WIDTH) -> void:
 		info = p_info
-		custom_minimum_size = Vector2(WIDTH, HEIGHT + LIFT)
+		var well_h := roundf((width - 16.0) * 222.0 / 414.0)
+		var small := width < 400.0
+		var height := well_h + (104.0 if small else 138.0)
+		custom_minimum_size = Vector2(width, height + LIFT)
 		focus_mode = Control.FOCUS_ALL
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -181,7 +191,7 @@ class MapCard extends Control:
 		well.color = PIC_BG
 		well.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		well.position = Vector2(8, 8)
-		well.size = Vector2(WIDTH - 16, 222)
+		well.size = Vector2(width - 16, well_h)
 		_holder.add_child(well)
 		var pic := TextureRect.new()
 		pic.texture = load(info.thumb) as Texture2D
@@ -201,19 +211,39 @@ class MapCard extends Control:
 		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_holder.add_child(num)
 		var col := VBoxContainer.new()
-		col.position = Vector2(10, 238)
-		col.size = Vector2(WIDTH - 20, HEIGHT - 242)
+		col.position = Vector2(10, well_h + 16)
+		col.size = Vector2(width - 20, height - well_h - 20)
 		col.add_theme_constant_override("separation", 0)
 		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_holder.add_child(col)
-		col.add_child(_label(info.tag, 17, info.color, 0))
-		col.add_child(_label(info.name, 40, Color.WHITE, 0))
+		col.add_child(_label(info.tag, 15 if small else 17, info.color, 0))
+		col.add_child(_label(info.name, 30 if small else 40, Color.WHITE, 0))
+		if info.get("big", false):
+			_add_big_tag(width)
 		pass # blurb hidden (user request)  #col.add_child(_label(info.blurb, 18, Color(1, 1, 1, 0.85), 0))
 		mouse_entered.connect(func(): _hover = true; _refresh())
 		mouse_exited.connect(func(): _hover = false; _refresh())
 		focus_entered.connect(_refresh)
 		focus_exited.connect(_refresh)
 		set_selected(false)
+
+	## Small "BIG" pill in the picture's top-right corner.
+	func _add_big_tag(width: float) -> void:
+		var tag := Label.new()
+		tag.text = "BIG"
+		tag.add_theme_font_size_override("font_size", 18)
+		tag.add_theme_color_override("font_color", NAVY)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = info.color
+		sb.set_corner_radius_all(10)
+		sb.content_margin_left = 12
+		sb.content_margin_right = 12
+		sb.content_margin_top = 1
+		sb.content_margin_bottom = 2
+		tag.add_theme_stylebox_override("normal", sb)
+		tag.position = Vector2(width - 16.0 - 52.0, 14)
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_holder.add_child(tag)
 
 	func _label(text: String, size: int, color: Color, outline: int) -> Label:
 		var l := Label.new()

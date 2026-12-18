@@ -313,6 +313,14 @@ func _apply_now(s: Dictionary) -> void:
 		sm.fill[i] = s.shrines[i][0] * sm.need(i)
 		sm.used[i] = s.shrines[i][1]
 		sm.near_id[i] = s.shrines[i][2]
+	var am := Sim.altars
+	for i in mini(am.count, s.altars.size()):
+		am.fill[i] = s.altars[i][0] * am.need(i)
+		am.state[i] = s.altars[i][1]
+		am.near_id[i] = s.altars[i][2]
+		am.timer[i] = s.altars[i][3] * AltarManager.COOLDOWN[am.tier[i]] if am.state[i] == AltarManager.State.DORMANT else 0.0
+	Sim.lives = s.lives
+	Sim.lives_timer = s.lives_t * PlayerState.CONFIG.coop_life_regen_s
 	var om := Sim.objectives
 	var ob: Dictionary = s.objective
 	om.state = ob.state

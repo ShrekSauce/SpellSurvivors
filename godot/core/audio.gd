@@ -25,7 +25,7 @@ const MUSIC_TRIM_DB := 5.0        # measured (tests/audio_test.gd): music ~9 dB 
 const SFX_TRIM_DB := -4.0        # a busy late-game mix sat on the master limiter without it
 const PAN_MAX := 0.5              # "light" stereo pan
 const SILENT_DB := -80.0
-const MAP_TRACKS := {"park": "run_park", "graveyard": "run_graveyard"}
+const MAP_TRACKS := {"park": "run_park", "graveyard": "run_graveyard", "park_big": "run_park", "graveyard_big": "run_graveyard"}
 const MUSIC_DB := {"menu_uku": 1.5, "run_park": 0.0, "run_graveyard": 0.0, "boss": -3.0}
 ## SpellDef.Kind (in enum order) -> sound tag: cast_<tag> / hit_<tag>
 const KIND_TAGS := ["bolt", "orbit", "nova", "fireball", "chain", "thorn", "beam", "glaive", "wisp"]
@@ -489,6 +489,9 @@ func _connect_sim() -> void:
 	Sim.boss_defeated.connect(func(_p): play("boss_defeated"))
 	Sim.shrine_charged.connect(func(_i, p, _pid): play("shrine", p))
 	Sim.curse_shrine_taken.connect(func(_i, p, _pid, _r): play("curse", p))
+	# Summoning altars reuse existing cues (no new sample): the wave warning when the summon starts, a pitched phase hit when it lands.
+	Sim.altar_started.connect(func(_i, p, _t): play("wave_warn", p))
+	Sim.altar_summoned.connect(func(_i, p, t): play("boss_phase", p, 1.25 if t == 0 else 0.9))
 	Sim.objective_started.connect(func(_k, _p): play("obj_start"))
 	Sim.objective_succeeded.connect(func(_k, _p): play("obj_win"))
 	Sim.objective_failed.connect(func(_k, _p, _r): play("obj_fail"))

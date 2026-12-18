@@ -14,6 +14,7 @@ func _check(ok: bool, what: String) -> void:
 func _frames(n: int) -> void:
 	for i in n:
 		await get_tree().physics_frame
+	await get_tree().process_frame   # polled state (Tab hold, the stick) is read in _process; physics ticks can run several per frame
 
 ## Test coordinates are viewport units (1280x720 canvas); real events arrive in window pixels and the viewport maps them.
 func _w(pos: Vector2) -> Vector2:

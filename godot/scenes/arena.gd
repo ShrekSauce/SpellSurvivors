@@ -26,6 +26,7 @@ func _ready() -> void:
 	add_child(PickupRenderer.new())
 	add_child(ChestRenderer.new())
 	add_child(ShrineRenderer.new())
+	add_child(AltarRenderer.new())
 	add_child(ObjectiveRenderer.new())
 	add_child(DamageNumbers.new())
 	var juice := Juice.new()

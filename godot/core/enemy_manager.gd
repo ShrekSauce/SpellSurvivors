@@ -30,6 +30,8 @@ const SEP_MAX_NEIGHBORS := 6
 const SEP_WEIGHT := 1.5
 const ACCEL := 10.0
 const HASH_CELL := 2.0
+const BOSS_CATCHUP_FROM := 45.0   # big maps: beyond this distance to the nearest player the boss speeds up (x1 at 45 u, up to x3.5)
+const BOSS_CATCHUP_MAX := 2.5
 const FLASH_TIME := 0.1
 const LEGACY_SPEEDS := [4.8, 2.8, 1.6] # pre-retune speeds for the first three types (--legacy)
 
@@ -57,6 +59,8 @@ const MOD_SUMMONER := 32
 const MOD_NAMES := {MOD_VOLATILE: "Volatile", MOD_MOLTEN: "Molten", MOD_HASTED: "Hasted", MOD_SHIELDED: "Shielded",
 	MOD_VAMPIRIC: "Vampiric", MOD_SUMMONER: "Summoner"}
 const ALL_MODS := [MOD_VOLATILE, MOD_MOLTEN, MOD_HASTED, MOD_SHIELDED, MOD_VAMPIRIC, MOD_SUMMONER]
+## Marker bit (never rolled): an altar champion (AltarManager). Drawn bigger, labelled, drops the big chest.
+const MOD_CHAMPION := 64
 const HASTED_MULT := 1.4        # Hasted: +40% speed
 const SHIELD_REDUCTION := 0.7   # Shielded: -70% damage until the shield pops
 const SHIELD_HP_FRAC := 0.3     # ... which happens once it has taken this share of its max hp (after the reduction)
@@ -105,6 +109,8 @@ var hazards: HazardManager                 # set by Sim; telegraphed attacks, pu
 var rng_haz: SimRng                        # hazard targeting (spitter scatter, meteor spots): a seeded stream set by Sim
 ## Live boss summary for the HUD (updated every tick the boss lives): {} when none, else {name, frac, phase, uid}.
 var boss_info: Dictionary = {}
+## Modifier bits of the enemy whose death is being announced (valid inside the enemy_died handlers only).
+var dead_mods := 0
 
 var pos := PackedVector2Array()
 var prev_pos := PackedVector2Array()   # position at previous tick, for interpolation
@@ -169,6 +175,7 @@ var _split_ids := PackedInt32Array()       # SPLIT: the sim type id of each type
 var _spawn_q: Array = []                   # deferred spawns [type, pos, kind, hp_mult] (splits, summons): flushed after the tick
 var _aura_reduction := 0.6
 var _cur_tv := Vector2.ZERO               # velocity of the nearest player (set per enemy in _move)
+var _boss_hurry := false             # big maps: the boss is far from every player (see BOSS_CATCHUP_FROM)
 var _teleport := Vector2.INF              # set by a behaviour that wants to jump (burrower surfacing)
 
 func _init(p_defs: Array[EnemyDef], arena_half: float, p_legacy := false, capacity: int = 1024) -> void:
@@ -335,6 +342,11 @@ func _move(dt: float) -> void:
 			touch = _t_radius[t] + decoy_radius
 		if bh == EnemyDef.Behavior.WARDEN:
 			_warden_aura(i, t, p)
+		_boss_hurry = false
+		if bh == EnemyDef.Behavior.BOSS and dist > BOSS_CATCHUP_FROM and m != null and m.def.boss_arena.z > 0.0:
+			# Big maps: the boss spawns at the fixed arena, possibly 150+ u from everyone; it hurries (no attacks) until near a player.
+			spd *= 1.0 + minf((dist - BOSS_CATCHUP_FROM) / 25.0, BOSS_CATCHUP_MAX)
+			_boss_hurry = true
 		match bh:
 			EnemyDef.Behavior.SPITTER:
 				desired = _spitter_desire(i, t, p, best, dist, spd, dt)
@@ -485,6 +497,11 @@ func _contact_damage(dt: float, players: Dictionary) -> void:
 			if (mods[j] & MOD_VAMPIRIC) != 0:
 				hp[j] = minf(hp_max[j], hp[j] + hp_max[j] * VAMPIRIC_HEAL)
 			break
+
+## Per-map scale on ranged / hazard damage (MapDef.ranged_damage_mult); contact damage and the claimed-ground strike are unaffected.
+var ranged_mult := 1.0
+func ranged(dmg: float, src_type: int) -> float:
+	return dmg * ranged_mult if src_type >= 0 else dmg
 
 ## `from` is where the blow came from (an enemy or shot position); it gives the player_hurt event its direction.
 func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.INF) -> void:
@@ -869,7 +886,9 @@ func _sweep_dead() -> void:
 			var ks: PlayerStats = stats.get(last_hit_owner[i])
 			if ks:
 				ks.kills += 1
+			dead_mods = mods[i]
 			enemy_died.emit(pos[i], type[i], elite[i] != 0)
+			dead_mods = 0
 			_on_kill(i)
 			if burn_t[i] > 0.0 and spread_owners.has(burn_owner[i]):
 				_spread_q.append_array(PackedFloat32Array([pos[i].x, pos[i].y, burn_dps[i],
@@ -1093,7 +1112,7 @@ func _boss_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: f
 				timer[i] = 3.0 - 0.45 * phase[i]
 			return Vector2.ZERO
 	timer[i] -= dt
-	if timer[i] <= 0.0 and hazards != null:
+	if timer[i] <= 0.0 and hazards != null and not _boss_hurry:
 		_boss_attack(i, t, p, best, dist, to, d)
 	if state[i] != ST_APPROACH:
 		return Vector2.ZERO
@@ -1213,7 +1232,7 @@ func _sexton_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: 
 				timer[i] = 3.2 - 0.5 * phase[i]
 			return Vector2.ZERO
 	timer[i] -= dt
-	if timer[i] <= 0.0 and hazards != null:
+	if timer[i] <= 0.0 and hazards != null and not _boss_hurry:
 		_sexton_attack(i, t, p, best, dist, to, d)
 	if state[i] != ST_APPROACH:
 		return Vector2.ZERO
@@ -1332,6 +1351,8 @@ func roll_mods(i: int, rng: SimRng, n: int) -> void:
 ## "Volatile Shielded" etc. for the label above an elite.
 func mod_text(i: int) -> String:
 	var parts: Array = []
+	if (mods[i] & MOD_CHAMPION) != 0:
+		parts.append("Champion")
 	for m in ALL_MODS:
 		if (mods[i] & m) != 0:
 			parts.append(MOD_NAMES[m])

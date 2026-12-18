@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_Body.mesh.res" id="1_1er3c"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_Hood.mesh.res" id="2_nppvs"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_Crescent.mesh.res" id="3_kvsmh"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_HandL.mesh.res" id="4_l50ik"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_HandR.mesh.res" id="5_ey70x"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_night_owl_Gem.mesh.res" id="6_p6a1b"]
+
+[node name="Skin_dusk_night_owl" type="Node3D" unique_id=2047166157]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1778951787]
+mesh = ExtResource("1_1er3c")
+
+[node name="Hood" type="MeshInstance3D" parent="." unique_id=1391867666]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("2_nppvs")
+
+[node name="Crescent" type="MeshInstance3D" parent="." unique_id=770990027]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0.07)
+mesh = ExtResource("3_kvsmh")
+
+[node name="HandL" type="MeshInstance3D" parent="." unique_id=786370028]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3, 0.33, -0.04)
+mesh = ExtResource("4_l50ik")
+
+[node name="HandR" type="MeshInstance3D" parent="." unique_id=2109962910]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.33, -0.04)
+mesh = ExtResource("5_ey70x")
+
+[node name="Gem" type="MeshInstance3D" parent="." unique_id=157431140]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -0.17)
+mesh = ExtResource("6_p6a1b")

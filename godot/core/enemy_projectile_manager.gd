@@ -55,7 +55,7 @@ func tick(dt: float, players: Dictionary) -> void:
 					continue
 				var hit_r := radius[i] + PlayerState.RADIUS
 				if pl.pos.distance_squared_to(p) <= hit_r * hit_r:
-					_enemies.hurt_player(pl, damage[i], src_type[i], p - vel[i] * 0.1) # shots pass through hurt i-frames
+					_enemies.hurt_player(pl, _enemies.ranged(damage[i], src_type[i]), src_type[i], p - vel[i] * 0.1) # shots pass through hurt i-frames
 					hit_player.emit(p)
 					dead = true
 					break

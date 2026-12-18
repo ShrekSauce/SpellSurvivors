@@ -35,7 +35,9 @@ var _p_low := false
 var _gfx_hi: Button
 var _gfx_lo: Button
 var _name_edit: LineEdit
-var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true}   # pending values of the juice toggles
+var _scroll: ScrollContainer
+var _rows: VBoxContainer
+var _juice := {"damage_numbers": true, "screen_shake": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true}   # pending values of the juice toggles
 var _juice_btns: Dictionary = {}   # key -> [NO button, YES button]
 
 func _ready() -> void:
@@ -71,12 +73,23 @@ func _ready() -> void:
 	h.add_theme_color_override("font_color", INK)
 	box.add_child(h)
 
+	# The rows scroll when the panel would not fit the window (720p, touch mode's taller rows): APPLY / BACK stay visible.
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	box.add_child(_scroll)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 6)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(rows)
+	_rows = rows
+
 	_size_opt = OptionButton.new()
 	_size_opt.focus_mode = Control.FOCUS_ALL
 	_style_option(_size_opt)
 	_size_opt.item_selected.connect(func(i): _p_size = _sizes[i])
 	var size_row := _row("Window size", _size_opt)
-	box.add_child(size_row)
+	rows.add_child(size_row)
 
 	var seg := HBoxContainer.new()
 	seg.add_theme_constant_override("separation", 0)
@@ -87,7 +100,7 @@ func _ready() -> void:
 	seg.add_child(_fs_off)
 	seg.add_child(_fs_on)
 	var full_row := _row("Fullscreen", seg)
-	box.add_child(full_row)
+	rows.add_child(full_row)
 	if TouchMode.is_phone():   # the phone always runs fullscreen at its own size
 		size_row.visible = false
 		full_row.visible = false
@@ -98,7 +111,12 @@ func _ready() -> void:
 	_name_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
 	_name_edit.add_theme_font_size_override("font_size", 22)
 	_name_edit.add_theme_color_override("font_color", INK)
-	box.add_child(_row("Co-op name", _name_edit))
+	_name_edit.add_theme_stylebox_override("normal", _flat(Color("#f4f4f4"), 12, 3, false, Vector4(10, 4, 10, 4)))   # the default LineEdit look is dark grey: ink on it was hard to read
+	var nf := _flat(Color.WHITE, 12, 3, false, Vector4(10, 4, 10, 4))
+	nf.border_color = Color("#4aa3ff")   # a white ring would vanish on the white panel
+	_name_edit.add_theme_stylebox_override("focus", nf)
+	_name_edit.add_theme_stylebox_override("read_only", _flat(Color("#dddddd"), 12, 3, false, Vector4(10, 4, 10, 4)))
+	rows.add_child(_row("Co-op name", _name_edit))
 
 	var vol := _vol_slider(_on_volume)
 	_slider = vol[0]
@@ -116,17 +134,17 @@ func _ready() -> void:
 		_mute_btn.add_theme_color_override(c, INK)
 	_mute_btn.toggled.connect(_on_mute)
 	vol[2].add_child(_mute_btn)
-	box.add_child(_row("Master volume", vol[2]))
+	rows.add_child(_row("Master volume", vol[2]))
 	var mus := _vol_slider(_on_music_volume)
 	_music_slider = mus[0]
 	_music_pct = mus[1]
-	box.add_child(_row("Music", mus[2]))
+	rows.add_child(_row("Music", mus[2]))
 	var sfx := _vol_slider(_on_sfx_volume)
 	_sfx_slider = sfx[0]
 	_sfx_pct = sfx[1]
-	box.add_child(_row("Effects", sfx[2]))
+	rows.add_child(_row("Effects", sfx[2]))
 
-	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["intro_enabled", "Intro cutscene"]]:
+	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["intro_enabled", "Intro cutscene"], ["tips_enabled", "Tips"]]:
 		var jseg := HBoxContainer.new()
 		jseg.add_theme_constant_override("separation", 0)
 		var off := _seg_button("OFF", true)
@@ -136,7 +154,15 @@ func _ready() -> void:
 		jseg.add_child(off)
 		jseg.add_child(on)
 		_juice_btns[spec[0]] = [off, on]
-		box.add_child(_row(spec[1], jseg, true))
+		rows.add_child(_row(spec[1], jseg, true))
+
+	var tips_reset := _seg_button("RESET", true)   # forget which tips were shown (takes effect at once)
+	tips_reset.toggle_mode = false
+	tips_reset.custom_minimum_size.x = 130
+	tips_reset.pressed.connect(func():
+		Tips.reset()
+		tips_reset.text = "DONE")
+	rows.add_child(_row("Reset tips", tips_reset, true))
 
 	var gseg := HBoxContainer.new()
 	gseg.add_theme_constant_override("separation", 0)
@@ -146,7 +172,7 @@ func _ready() -> void:
 	_gfx_hi.pressed.connect(func(): _set_gfx(false))
 	gseg.add_child(_gfx_lo)
 	gseg.add_child(_gfx_hi)
-	box.add_child(_row("Graphics", gseg, false))
+	rows.add_child(_row("Graphics", gseg, false))
 
 	var btns := HBoxContainer.new()
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -204,7 +230,13 @@ func open() -> void:
 	_sfx_pct.text = "%d%%" % roundi(_p_sfx * 100.0)
 	_mute_btn.set_pressed_no_signal(_p_mute)
 	visible = true
+	_fit_scroll()
 	_apply.grab()
+
+## Rows get the height they need, capped so the header and the APPLY / BACK row stay on screen.
+func _fit_scroll() -> void:
+	var avail := _root.size.y - 190.0   # header + buttons + panel padding
+	_scroll.custom_minimum_size.y = minf(_rows.get_combined_minimum_size().y, maxf(avail, 160.0))
 
 func close() -> void:
 	if not visible:

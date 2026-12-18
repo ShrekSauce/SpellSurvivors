@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_librarian_Body.mesh.res" id="1_70s51"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_librarian_HandR.mesh.res" id="2_tvpmh"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_librarian_HandL.mesh.res" id="3_y4oi8"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_librarian_Hat.mesh.res" id="4_odsq7"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_librarian_Staff.mesh.res" id="5_hxlrd"]
+
+[node name="Skin_orbit_librarian" type="Node3D" unique_id=433243387]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=2094866560]
+mesh = ExtResource("1_70s51")
+
+[node name="HandR" type="MeshInstance3D" parent="." unique_id=1242351988]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.42, 0)
+mesh = ExtResource("2_tvpmh")
+
+[node name="HandL" type="MeshInstance3D" parent="." unique_id=1879534954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.24, 0.42, 0)
+mesh = ExtResource("3_y4oi8")
+
+[node name="Hat" type="MeshInstance3D" parent="." unique_id=1477882942]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.64, 0)
+mesh = ExtResource("4_odsq7")
+
+[node name="Staff" type="MeshInstance3D" parent="." unique_id=820393601]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.4, 0.31, -0.1)
+mesh = ExtResource("5_hxlrd")

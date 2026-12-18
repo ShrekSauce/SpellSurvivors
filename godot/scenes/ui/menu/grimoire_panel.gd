@@ -114,7 +114,6 @@ func _ingredient_icons(d: SpellDef) -> Array:
 			out.append(Sim.spell_def(pid))
 	else:
 		out.append(Sim.spell_def(d.evolves_from))
-		out.append(Sim.stat_def(d.evolve_tome))
 	return out
 
 func _tile(d: SpellDef, accent: Color) -> Control:

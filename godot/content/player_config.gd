@@ -7,4 +7,9 @@ extends Resource
 @export var dash_time := 0.32  # doubled with the halved speed: same dash distance
 @export var dash_cooldown := 1.2
 @export var base_max_hp := 100.0    # starting max HP (Max HP tome and shrines add to it)
+## Co-op lives (2026-12-18): the team shares one pool; a wizard at 0 HP spends one and drops back in from the sky.
+@export var coop_lives := 9
+@export var coop_life_regen_s := 120.0      # one life comes back this often while the pool is below the max
+@export var coop_respawn_delay := 4.0       # seconds from death to the landing
+@export var coop_respawn_invuln := 2.5      # seconds nothing can hurt the wizard after landing
 @export var hurt_cooldown := 0.5    # seconds of invulnerability (i-frames) after any hit

@@ -47,8 +47,11 @@ extends Resource
 @export var luck_per_minute := 0.05
 
 @export_group("End of run")
-@export var gold_per_kill := 0.125    # gold = kills * this + level * gold_per_level
-@export var gold_per_level := 2.0
+@export var gold_per_kill := 0.05    # meta gold = kills * this + level * gold_per_level + minutes survived * gold_per_minute (+ win bonus)
+@export var gold_per_level := 3.0
+@export var gold_per_minute := 45.0   # the main driver: survival time (about 900 for a full 20 minutes)
+@export var gold_kill_cap := 600       # kills alone can pay at most this much (a very strong build must not skip the whole shop)
+@export var gold_win_bonus := 1000
 
 @export_group("Loot")
 @export var gold_drop_chance := 0.10      # per normal kill: one coin (x1 value 75%, x3 value 25%)
@@ -105,5 +108,11 @@ func xp_to_next(level: int) -> float:
 		xp += late_xp_coef * pow(level - late_xp_start, late_xp_power)
 	return roundf(xp)
 
-func gold_for(kills: int, level: int) -> int:
-	return int(kills * gold_per_kill + level * gold_per_level)
+## Meta gold of a run, split into its parts (what the end screen lists): kills, level, time survived, win bonus.
+func gold_parts(kills: int, level: int, seconds: float = 0.0, won: bool = false) -> Dictionary:
+	return {"kills": mini(int(kills * gold_per_kill), gold_kill_cap), "level": int(level * gold_per_level), "time": int(seconds / 60.0 * gold_per_minute),
+		"win": gold_win_bonus if won else 0}
+
+func gold_for(kills: int, level: int, seconds: float = 0.0, won: bool = false) -> int:
+	var p := gold_parts(kills, level, seconds, won)
+	return int(p["kills"]) + int(p["level"]) + int(p["time"]) + int(p["win"])

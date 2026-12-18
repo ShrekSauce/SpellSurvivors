@@ -264,6 +264,11 @@ func _add_big(def: MapDef) -> void:
 		def.bridge_centers.append(c)
 		def.bridge_sizes.append(Vector2(PIER_W, b[3]))
 		def.bridge_angles.append(0.0)
+	# Two short plank bridges where the Old Post Road fords the brook (it was drawn under the water there).
+	for br in [[Vector2(54.1, -83.76), -0.41], [Vector2(84.12, -40.28), 1.715]]:
+		def.bridge_centers.append(br[0])
+		def.bridge_sizes.append(Vector2(8.0, 5.4))
+		def.bridge_angles.append(br[1])
 	# Stepping stones across the brook: tiny dry patches.
 	for s in _L["stones"]:
 		var c := _o(s[0], s[1])
@@ -353,6 +358,17 @@ func _finish_big(def: MapDef) -> void:
 		def.shrine_spots.append(MapBuildUtil.nudge(col, _o(w[0], w[1]), placed))
 	for w in _L["curses_new"]:
 		def.curse_spots.append(MapBuildUtil.nudge(col, _o(w[0], w[1]), placed))
+	# A curse shrine in the middle of the 8 u pier would plug the only lane across Heron Lake: move it to the north bank.
+	for i in def.curse_spots.size():
+		var cp := def.curse_spots[i]
+		if absf(cp.x - 116.0) < 6.0 and cp.y > -66.0 and cp.y < 4.0:
+			var np := MapBuildUtil.nudge(col, Vector2(124.0, -72.0), placed)
+			print("curse shrine %s moved off the pier -> %s" % [cp, np])
+			def.curse_spots[i] = np
+	# Summoning altars (tools/place_altars.gd elite=10 champ=4)
+	def.altar_spots = PackedVector2Array([Vector2(117, 48), Vector2(-57, -35), Vector2(60, -16), Vector2(-53, 39), Vector2(51, 52),
+		Vector2(5, -46), Vector2(74, -77), Vector2(120, -20), Vector2(-27, 0), Vector2(-13, 58)])
+	def.champion_altar_spots = PackedVector2Array([Vector2(126, -137), Vector2(66, -140), Vector2(137, -78), Vector2(12, -109)])
 	var want := def.spawn
 	def.spawn = MapBuildUtil.find_clear(col, want, 12.0)
 	print("spawn %s -> %s (12 u clear disc)" % [want, def.spawn])

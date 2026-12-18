@@ -40,6 +40,8 @@ var _wander_left := 0.0
 var _goal := Vector2.INF
 var _goal_kind := ""
 var _goal_until := 0.0
+var _stuck_ref := Vector2.INF
+var _stuck_since := 0.0
 var _dash_next := false
 var _blacklist: Dictionary = {}   # "kind:index" -> sim time until which it is ignored
 var _obj_skip: Dictionary = {}    # objective start count -> bool (skip this one)
@@ -48,6 +50,8 @@ var _obj_seen := -1
 var hp_low := 1.0
 var hp_low_at := 0.0
 var min_hp_by_minute: Array = []
+var hp_lost_by_minute: Array = []   # HP lost (sum of per-tick drops) in each run minute, player_id's wizard
+var _prev_hp := -1.0
 var second_wind_at := -1.0
 var picks_log: Array = []
 var chests_bought := 0
@@ -74,6 +78,11 @@ func step() -> void:
 		min_hp_by_minute.append(1.0)
 	var f := pl.hp / pl.max_hp
 	min_hp_by_minute[m] = minf(min_hp_by_minute[m], f)
+	while hp_lost_by_minute.size() <= m:
+		hp_lost_by_minute.append(0.0)
+	if _prev_hp >= 0.0 and pl.hp < _prev_hp:
+		hp_lost_by_minute[m] += _prev_hp - pl.hp
+	_prev_hp = pl.hp
 	for mark in [30, 60, 120]:
 		if t >= mark and not hp_at.has(mark):
 			hp_at[mark] = f
@@ -170,17 +179,25 @@ func _decide_skilled(pl: PlayerState, t: float) -> void:
 		flee_ticks += 1
 		if first_flee_at < 0.0:
 			first_flee_at = t
+	# anti-stuck: a goal behind a fence or blocker that the steering cannot reach is dropped and ignored for a while
+	if p.distance_to(_stuck_ref) > 0.8:
+		_stuck_ref = p
+		_stuck_since = t
+	elif _goal != Vector2.INF and t - _stuck_since > 4.0 and not (_goal_kind in ["altar", "shrine", "hold", "stand"] and p.distance_to(_goal) < 2.5):
+		_blacklist[_goal_kind + str(_goal)] = t + 90.0
+		_goal = Vector2.INF
+		_stuck_since = t
 	# goal selection (only while the crowd is not on top of us)
 	_pick_goal(pl, t, closest, ep.size())
 	var goal_dir := Vector2.ZERO
 	if _goal != Vector2.INF:
 		var to := _goal - p
 		var gd := to.length()
-		if gd < 0.8 and _goal_kind != "stand":
+		if gd < 0.8 and _goal_kind != "stand" and _goal_kind != "altar":
 			_goal = Vector2.INF
 		else:
 			goal_dir = to / maxf(gd, 0.001)
-			if _goal_kind in ["shrine", "hold"] and gd < 1.2:
+			if _goal_kind in ["shrine", "hold", "altar"] and gd < 1.2:
 				goal_dir = Vector2.ZERO   # in the circle: stand
 	# hazards
 	var hz := _hazard_snapshot()
@@ -284,7 +301,7 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 	if _goal != Vector2.INF and t > _goal_until:
 		_blacklist[_goal_kind + str(_goal)] = t + 45.0
 		_goal = Vector2.INF
-	if closest < 3.5 and _goal_kind != "shrine":
+	if closest < 3.5 and _goal_kind != "shrine" and not (_goal_kind == "altar" and pl.hp / pl.max_hp > 0.6 and near_n <= 14):
 		# crowd on top of us: the goal waits (but a shrine we stand in is worth finishing if calm enough)
 		if _goal != Vector2.INF and near_n > 14:
 			_goal = Vector2.INF
@@ -295,6 +312,11 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 			# shrine used up -> drop it
 			for i in Sim.shrines.count:
 				if Sim.shrines.pos[i] == _goal and Sim.shrines.used[i] != 0:
+					_goal = Vector2.INF
+		if _goal_kind == "altar":
+			# the altar was summoned (or is spent) / we are hurt -> drop the goal
+			for i in Sim.altars.count:
+				if Sim.altars.pos[i] == _goal and (Sim.altars.state[i] != AltarManager.State.READY or pl.hp / pl.max_hp < 0.5):
 					_goal = Vector2.INF
 		if _goal_kind == "hold" and Sim.objectives.state == ObjectiveManager.State.NONE:
 			_goal = Vector2.INF
@@ -308,7 +330,7 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 		var bd := 20.0
 		var pk := Sim.pickups
 		for i in pk.count:
-			if pk.kind[i] == PickupManager.KIND_FOOD:
+			if pk.kind[i] == PickupManager.KIND_FOOD and not _blocked("food" + str(pk.pos[i]), t):
 				var d := pk.pos[i].distance_to(p)
 				if d < bd:
 					bd = d
@@ -352,6 +374,23 @@ func _pick_goal(pl: PlayerState, t: float, closest: float, near_n: int) -> void:
 	if si >= 0 and near_n < 30:
 		_set_goal(Sim.shrines.pos[si], "shrine", t, 35.0)
 		return
+	# summoning altars (the only elite / chest source now): when healthy and the crowd is manageable.
+	# Elite altars from the start; champion altars once the build has some punch (after 6:00 and nearly full hp).
+	if hp_frac > 0.7 and near_n < 34:
+		var ai := -1
+		var ad := 70.0
+		for i in Sim.altars.count:
+			if Sim.altars.state[i] != AltarManager.State.READY or _blocked("altar" + str(Sim.altars.pos[i]), t):
+				continue
+			if Sim.altars.tier[i] == AltarManager.Tier.CHAMPION and (t < 360.0 or hp_frac < 0.95):
+				continue
+			var d3: float = Sim.altars.pos[i].distance_to(p)
+			if d3 < ad:
+				ad = d3
+				ai = i
+		if ai >= 0:
+			_set_goal(Sim.altars.pos[ai], "altar", t, 40.0)
+			return
 	# objectives: take roughly every other one
 	var o := Sim.objectives
 	if o.state != ObjectiveManager.State.NONE and hp_frac > 0.5:
@@ -477,12 +516,6 @@ func _card_score(c: Dictionary, pl: PlayerState) -> float:
 				"armor": 36.0, "regen": 34.0, "duration": 34.0, "move_speed": 30.0, "magnet": 26.0, "xp": 28.0,
 				"luck": 24.0, "curse": -50.0}.get(id, 20.0)
 			base *= 1.0 + 0.1 * float(c.get("mult", 1.0) - 1.0)
-			# the tome an owned max-ish spell evolves with
-			for e in Sim.PROGRESSION.evolution_pool:
-				if e.evolve_tome == id:
-					var sp := pl.find_spell(e.evolves_from)
-					if sp != null and sp.level >= 5:
-						base += 30.0
 			return base
 	return 0.0
 

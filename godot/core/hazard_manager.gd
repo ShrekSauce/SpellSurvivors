@@ -236,7 +236,7 @@ func _burst(i: int, players: Dictionary) -> void:
 		for id in players:
 			var pl: PlayerState = players[id]
 			if _can_hurt(pl) and pl.pos.distance_squared_to(p) <= r * r:
-				enemies.hurt_player(pl, dmg[i], src_type[i], p)
+				enemies.hurt_player(pl, enemies.ranged(dmg[i], src_type[i]), src_type[i], p)
 	if (flags[i] & F_ENEMIES) != 0:
 		enemies.hazard_blast(p, r, enemy_dmg[i], owner[i])
 	if puddle_t[i] > 0.0:
@@ -253,7 +253,7 @@ func _fire_line(i: int, players: Dictionary) -> void:
 			var rel := pl.pos - pos[i]
 			var along := rel.dot(d)
 			if along >= 0.0 and along <= length[i] and absf(rel.cross(d)) <= radius[i]:
-				enemies.hurt_player(pl, dmg[i], src_type[i], pos[i])
+				enemies.hurt_player(pl, enemies.ranged(dmg[i], src_type[i]), src_type[i], pos[i])
 	fired.emit(Kind.LINE, pos[i], radius[i], style[i], d, length[i])
 
 func _zone_hit(i: int, players: Dictionary) -> void:
@@ -261,7 +261,7 @@ func _zone_hit(i: int, players: Dictionary) -> void:
 	for id in players:
 		var pl: PlayerState = players[id]
 		if _can_hurt(pl) and pl.pos.distance_squared_to(pos[i]) <= r * r:
-			enemies.hurt_player(pl, dmg[i] * ZONE_TICK, src_type[i], pos[i])
+			enemies.hurt_player(pl, enemies.ranged(dmg[i] * ZONE_TICK, src_type[i]), src_type[i], pos[i])
 
 func _remove(i: int) -> void:
 	count -= 1

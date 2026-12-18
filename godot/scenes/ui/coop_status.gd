@@ -17,6 +17,14 @@ var _chips: HBoxContainer
 var _chip_nodes: Dictionary = {}  # player id -> [panel, label]
 var _wait: PanelContainer
 var _wait_label: Label
+# Shared life pool (2026-12-18): a heart and the number, a small regain countdown, a pulse when it changes.
+var _lives_panel: PanelContainer
+var _lives_heart: Control
+var _lives_num: Label
+var _lives_sub: Label
+var _lives_pulse := 0.0
+var _lives_dir := 0
+var _lives_seen := -1
 
 func _ready() -> void:
 	layer = 11   # over the level-up cards (10), so the chips stay visible while choosing
@@ -31,6 +39,8 @@ func _ready() -> void:
 	_team.add_theme_constant_override("separation", 6)
 	_team.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_team)
+	_build_lives()
+	Sim.lives_changed.connect(_on_lives_changed)
 	_chips = HBoxContainer.new()
 	_chips.alignment = BoxContainer.ALIGNMENT_CENTER
 	_chips.anchor_right = 1.0
@@ -56,9 +66,75 @@ func _ready() -> void:
 	_root.add_child(_wait)
 	_wait.visible = false
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_update_lives(delta)
 	_update_team()
 	_update_chips()
+
+func _build_lives() -> void:
+	_lives_panel = PanelContainer.new()
+	_lives_panel.theme_type_variation = "HudPill"
+	_lives_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lives_panel.add_child(row)
+	_lives_heart = Control.new()
+	_lives_heart.custom_minimum_size = Vector2(28, 24)
+	_lives_heart.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lives_heart.draw.connect(_draw_heart)
+	row.add_child(_lives_heart)
+	_lives_num = Label.new()
+	_lives_num.add_theme_font_size_override("font_size", 26)
+	_lives_num.add_theme_color_override("font_color", Color.WHITE)
+	_lives_num.add_theme_color_override("font_outline_color", NAVY)
+	_lives_num.add_theme_constant_override("outline_size", 8)
+	_lives_num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_lives_num)
+	_lives_sub = Label.new()
+	_lives_sub.add_theme_font_size_override("font_size", 14)
+	_lives_sub.add_theme_color_override("font_color", Color("#cfd2f5"))
+	_lives_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_lives_sub)
+	_team.add_child(_lives_panel)
+
+func _on_lives_changed(_n: int, delta: int) -> void:
+	if delta != 0:
+		_lives_pulse = 1.0
+		_lives_dir = delta
+
+func _update_lives(delta: float) -> void:
+	_lives_panel.visible = Sim.players.size() > 1
+	if _lives_seen >= 0 and Sim.lives != _lives_seen and _lives_pulse <= 0.0:   # a client: the count arrives in snapshots
+		_on_lives_changed(Sim.lives, signi(Sim.lives - _lives_seen))
+	_lives_seen = Sim.lives
+	_lives_pulse = maxf(0.0, _lives_pulse - delta * 1.6)
+	_lives_num.text = "%d" % Sim.lives
+	var cfg := PlayerState.CONFIG
+	if Sim.lives < cfg.coop_lives:
+		var left := ceili(cfg.coop_life_regen_s - Sim.lives_timer)
+		_lives_sub.text = "+1 in %d:%02d" % [left / 60, left % 60]
+	else:
+		_lives_sub.text = ""
+	var warn := Sim.lives <= 2
+	_lives_num.add_theme_color_override("font_color", Color("#ff6a5a") if warn else Color.WHITE)
+	_lives_heart.pivot_offset = _lives_heart.size * 0.5
+	_lives_heart.scale = Vector2.ONE * (1.0 + 0.45 * _lives_pulse)
+	_lives_heart.modulate = Color(1, 1, 1).lerp(Color("#ff4a4a") if _lives_dir < 0 else Color("#7dff9b"), _lives_pulse * 0.8)
+	_lives_heart.queue_redraw()
+
+func _draw_heart() -> void:
+	var c := Vector2(14, 12)
+	var pts := PackedVector2Array()
+	for k in 28:   # the classic parametric heart, scaled to the 28 x 24 box
+		var a := TAU * k / 28.0
+		var x := 16.0 * pow(sin(a), 3.0)
+		var y := -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
+		pts.append(c + Vector2(x, y) * 0.72)
+	var col := Color("#ff4a5e") if Sim.lives > 0 else Color("#6b6f86")
+	_lives_heart.draw_colored_polygon(pts, col)
+	pts.append(pts[0])
+	_lives_heart.draw_polyline(pts, NAVY, 2.0)
 
 func _update_team() -> void:
 	for id in Sim.players:
@@ -75,8 +151,8 @@ func _update_team() -> void:
 		bar.value = pl.hp
 		var connected: bool = not Net.entry_for_slot(id).is_empty() and Net.entry_for_slot(id).get("connected", true)
 		if pl.downed:
-			st.text = "DOWNED %ds" % ceili(pl.bleed_left)
-			st.add_theme_color_override("font_color", Color("#ff6a5a"))
+			st.text = "BACK IN %ds" % ceili(pl.bleed_left)
+			st.add_theme_color_override("font_color", Color("#ff9a8a"))
 		elif not pl.alive:
 			st.text = "DEAD"
 			st.add_theme_color_override("font_color", Color("#c9c9d9"))
@@ -157,7 +233,7 @@ func _update_chips() -> void:
 	var mine := Net.pick_status.has(Sim.local_player_id) or not Sim.head_for(Sim.local_player_id).is_empty()
 	_wait.visible = not mine
 	if _wait.visible:
-		_wait_label.text = "WAITING FOR TEAMMATES  ·  %ds" % ceili(slowest)
+		_wait_label.text = "Waiting for teammates  ·  %ds" % ceili(slowest)
 
 func _make_chip(id: int) -> Array:
 	var p := PanelContainer.new()

@@ -4,3 +4,4 @@ builds/
 __pycache__/
 relay/node_modules/
 relay/.wrangler/
+scratch_bal/

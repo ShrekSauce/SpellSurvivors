@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_volcano_heart_Body.mesh.res" id="1_u4sm8"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_volcano_heart_Helmet.mesh.res" id="2_0b24m"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_volcano_heart_Flame.mesh.res" id="3_06xi8"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_volcano_heart_ArmL.mesh.res" id="4_lfs6n"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_volcano_heart_ArmR.mesh.res" id="5_jeasr"]
+
+[node name="Skin_kiln_volcano_heart" type="Node3D" unique_id=201492268]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=30168479]
+mesh = ExtResource("1_u4sm8")
+
+[node name="Helmet" type="MeshInstance3D" parent="." unique_id=1702142741]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("2_0b24m")
+
+[node name="Flame" type="MeshInstance3D" parent="." unique_id=1022709887]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+mesh = ExtResource("3_06xi8")
+
+[node name="ArmL" type="MeshInstance3D" parent="." unique_id=1383647001]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.4, 0)
+mesh = ExtResource("4_lfs6n")
+
+[node name="ArmR" type="MeshInstance3D" parent="." unique_id=1354796563]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.4, 0)
+mesh = ExtResource("5_jeasr")

@@ -144,7 +144,7 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 		_cards.append(cv)
 	_subtitle.text = ("%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else "") \
 		+ ("Tap a card to select it, tap it again to take it" if TouchMode.enabled() \
-			else "A/D choose  ·  Space select  ·  W/S charges  ·  1 / 2 / 3  ·  R reroll  ·  X skip  ·  B banish highlighted")
+			else "A/D choose  ·  Space select  ·  R reroll  ·  X skip  ·  B banish this card")
 	visible = true
 	_shown_at = Time.get_ticks_msec()
 	if not redraw:

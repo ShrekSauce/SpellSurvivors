@@ -137,7 +137,7 @@ func _build_connect(box: VBoxContainer) -> void:
 	jrow.alignment = BoxContainer.ALIGNMENT_CENTER
 	jrow.add_theme_constant_override("separation", 14)
 	_code_edit = LineEdit.new()
-	_code_edit.placeholder_text = "Room code or IP  (e.g. 7KD3Q or 192.168.1.17)"
+	_code_edit.placeholder_text = "Room code, e.g. 7KD3Q, or IP"
 	_code_edit.custom_minimum_size = Vector2(430, 64 if TouchMode.enabled() else 58)
 	_code_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT   # Android shows its keyboard when tapped
 	_code_edit.add_theme_font_size_override("font_size", 22)

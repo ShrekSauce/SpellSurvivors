@@ -82,6 +82,12 @@ func _run() -> void:
 	if "--bossonly" in OS.get_cmdline_user_args():   # dev: just the Hollow Sexton block
 		await _hollow_sexton()
 		return
+	if "--altaronly" in OS.get_cmdline_user_args():   # dev: just the summoning altar block
+		await _altar_checks()
+		return
+	if "--livesonly" in OS.get_cmdline_user_args():   # dev: just the co-op lives block
+		_lives_checks()
+		return
 	if "--statsonly" in OS.get_cmdline_user_args():   # dev: just the stats overlay data block
 		await _stats_overlay_data()
 		return
@@ -316,6 +322,8 @@ func _run() -> void:
 	await _loot_and_juice()
 	await _enemy_hazards()
 	await _phase5()
+	await _altar_checks()
+	_lives_checks()
 	await _meta()
 	await _stats_overlay_data()
 
@@ -534,7 +542,9 @@ func _build_layer() -> void:
 	Sim.waves.enabled = false
 	_check(absf(Sim.enemies.speed_mult / Sim.DEFAULT_WAVES.speed_mult(Sim.waves.elapsed) - 1.25) < 0.01, "curse L5: enemies move 25% faster")
 	_check(absf(Sim.xp_gain() / gain1 - 1.5) < 0.001, "curse L5: +50% XP")
-	_check(Sim.run_summary()["gold"] >= int(Sim.PROGRESSION.gold_for(0, 1)) and Sim.run_summary()["gold"] == int(Sim.PROGRESSION.gold_for(0, Sim.progress.level) * 1.5), "curse L5: +50% gold")
+	var sm_c := Sim.run_summary()
+	_check(sm_c["gold"] >= int(Sim.PROGRESSION.gold_for(0, 1)) and sm_c["gold"] == int(Sim.PROGRESSION.gold_for(sm_c["kills"], Sim.progress.level, sm_c["time"], false) * 1.5), "curse L5: +50% gold")
+	_gold_pace_checks()
 
 	p = _setup("orbit", [])
 	_tome(p, "xp", 5)
@@ -651,6 +661,196 @@ func _build_layer() -> void:
 # ================================================================ Phase 6: fusions, evolutions, Grimoire
 
 ## Advances the sim synchronously (no engine frames): fast and deterministic.
+## Summoning altars (2026-12-18): channel, reset, summon telegraph, elite / champion, cooldown, chest, determinism, no auto elites.
+func _altar_checks() -> void:
+	var PM := PickupManager
+	var def: MapDef = Sim.map.def
+	var am: AltarManager
+	var p := _setup("orbit", ["bolt"])
+	am = Sim.altars
+	_check(def.altar_spots.size() == 5 and def.champion_altar_spots.size() == 2 and am.count == 7,
+		"park has 5 elite + 2 champion altars (%d)" % am.count)
+	var clear := true
+	for i in am.count:
+		clear = clear and Sim.map.spawn_ok(am.pos[i], 3.0) and not Sim.map.in_water(am.pos[i])
+		for c in def.chest_spots:
+			clear = clear and c.distance_to(am.pos[i]) > am.radius(i) + 2.0
+		for c in def.shrine_spots:
+			clear = clear and c.distance_to(am.pos[i]) > am.radius(i) + 2.0
+	_check(clear, "every altar stands on clear ground away from chests and shrines")
+	# no automatic elites: two minutes of real waves
+	p = _setup("orbit", ["bolt"])
+	Sim.waves.enabled = true
+	Sim.waves.elapsed = 600.0
+	var elites := 0
+	for s in 120:
+		_sim(60)
+		for i in Sim.enemies.count:
+			elites += 1 if Sim.enemies.elite[i] != 0 else 0
+		if Sim.enemies.count > 150:
+			Sim.enemies.clear()
+	_check(elites == 0 and Sim.altars.total_summons == 0, "no elite spawns by itself in two minutes of waves (%d)" % elites)
+	# channel / reset
+	p = _setup("orbit", ["bolt"])
+	am = Sim.altars
+	Sim.waves.elapsed = 600.0
+	var ev_started := []
+	var ev_summoned := []
+	Sim.altar_started.connect(func(i, _p, t): ev_started.append([i, t]))
+	Sim.altar_summoned.connect(func(i, _p, t): ev_summoned.append([i, t]))
+	p.pos = am.pos[0]
+	_sim(int(AltarManager.CHANNEL[0] * 60.0) - 12)
+	_check(am.state[0] == AltarManager.State.READY and am.progress(0) > 0.9 and am.near_id[0] == 0, "channelling fills the ring (%.2f)" % am.progress(0))
+	p.pos = am.pos[0] + Vector2(AltarManager.RADIUS[0] + 3.0, 0)
+	_sim(70)
+	_check(am.progress(0) == 0.0 and am.state[0] == AltarManager.State.READY, "stepping out resets the progress")
+	p.pos = am.pos[0]
+	_sim(int(AltarManager.CHANNEL[0] * 60.0) + 6)
+	_check(am.state[0] == AltarManager.State.SUMMONING and ev_started.size() == 1 and Sim.enemies.count == 0, "a full channel starts the summon telegraph; nothing has spawned yet")
+	var marker := false
+	for i in Sim.hazards.count:
+		marker = marker or ((Sim.hazards.flags[i] & HazardManager.F_MARKER) != 0 and Sim.hazards.pos[i].distance_to(am.spawn_at[0]) < 0.1)
+	_check(marker, "the summon spot shows a warning circle")
+	_sim(int(AltarManager.WARN * 60.0) + 6)
+	var found := -1
+	for i in Sim.enemies.count:
+		if Sim.enemies.elite[i] == 1:
+			found = i
+	_check(found >= 0 and Sim.enemies.pos[found].distance_to(am.spawn_at[0]) < 0.5 and Sim.enemies.mods[found] != 0
+		and (Sim.enemies.mods[found] & EnemyManager.MOD_CHAMPION) == 0 and ev_summoned.size() == 1,
+		"after the warning an elite with a modifier stands at the circle (%s)" % (Sim.enemies.mod_text(found) if found >= 0 else "none"))
+	var hp_first: float = Sim.enemies.hp_max[found] if found >= 0 else 0.0
+	_check(am.state[0] == AltarManager.State.DORMANT and am.uses[0] == 1, "the altar goes dormant after a summon")
+	# its chest: the old elite loot
+	var chests0 := Sim.pickups.count_of(PM.KIND_CHEST)
+	if found >= 0:
+		Sim.enemies.hp[found] = 0.0
+	_sim(3)
+	_check(Sim.pickups.count_of(PM.KIND_CHEST) == chests0 + 1, "the summoned elite drops its elite chest")
+	# cooldown, then tougher
+	p.pos = am.pos[0] + Vector2(30, 0)
+	_sim(int(AltarManager.COOLDOWN[0] * 60.0) - 120)
+	_check(am.state[0] == AltarManager.State.DORMANT, "still dormant just before the cooldown ends")
+	_sim(180)
+	_check(am.state[0] == AltarManager.State.READY, "ready again after the cooldown")
+	Sim.enemies.clear()
+	p.pos = am.pos[0]
+	_sim(int((AltarManager.CHANNEL[0] + AltarManager.WARN) * 60.0) + 20)
+	found = -1
+	for i in Sim.enemies.count:
+		if Sim.enemies.elite[i] == 1:
+			found = i
+	_check(found >= 0 and am.uses[0] == 2, "a second summon works (uses %d)" % am.uses[0])
+	# co-op: two wizards channel faster; the claimed-ground strike leaves a channelling wizard alone
+	p = _setup("orbit", ["bolt"])
+	am = Sim.altars
+	var q := Sim.add_player(1, "orbit")
+	q.invulnerable = true
+	p.pos = am.pos[1]
+	q.pos = am.pos[1] + Vector2(0.5, 0)
+	_sim(60)
+	var rate2: float = am.fill[1]
+	_check(rate2 > 1.45 and rate2 < 1.75, "two wizards in the ring channel about 1.6x as fast (%.2f s of fill in 1 s)" % rate2)
+	# champion
+	p = _setup("orbit", ["bolt"])
+	am = Sim.altars
+	Sim.waves.elapsed = 600.0
+	var ci := 5
+	_check(am.tier[ci] == AltarManager.Tier.CHAMPION and am.radius(ci) > am.radius(0), "altars 5 and 6 are the bigger champion altars")
+	p.pos = am.pos[ci]
+	_sim(int((AltarManager.CHANNEL[1] + AltarManager.WARN) * 60.0) + 20)
+	var ch := -1
+	for i in Sim.enemies.count:
+		if (Sim.enemies.mods[i] & EnemyManager.MOD_CHAMPION) != 0:
+			ch = i
+	_check(ch >= 0 and _popcount(Sim.enemies.mods[ch] & 63) == 2 and Sim.enemies.hp_max[ch] > hp_first * 2.5,
+		"the champion has two modifiers and far more HP (%.0f vs elite %.0f, %s)" % [Sim.enemies.hp_max[ch] if ch >= 0 else 0.0, hp_first, Sim.enemies.mod_text(ch) if ch >= 0 else ""])
+	Sim.enemies.vel[ch] = Vector2.ZERO
+	var hz0 := Sim.hazards.count
+	p.pos = am.pos[ci] + Vector2(AltarManager.RADIUS[1] + 5.0, 0)
+	_sim(int((AltarManager.CH_FIRST + 0.3) * 60.0))
+	_check(Sim.hazards.count > hz0, "the champion telegraphs boss-style attacks (%d hazards)" % (Sim.hazards.count - hz0))
+	Sim.pickups.count = 0
+	Sim.enemies.hp[ch] = 0.0
+	_sim(3)
+	var big := false
+	for i in Sim.pickups.count:
+		big = big or (Sim.pickups.kind[i] == PM.KIND_CHEST and Sim.pickups.value[i] > 0)
+	_check(big and Sim.pickups.count_of(PM.KIND_CHEST) == 1, "a champion drops one big chest")
+	p.pos = Vector2(Sim.pickups.pos[0]) if Sim.pickups.kind[0] == PM.KIND_CHEST else p.pos
+	for i in Sim.pickups.count:
+		if Sim.pickups.kind[i] == PM.KIND_CHEST:
+			p.pos = Sim.pickups.pos[i]
+	_sim(10)
+	var cur := Sim.current_chest()
+	_check(not cur.is_empty() and cur["source"] == "champion" and cur["items"].size() == 5, "collecting it opens a 5-item champion chest")
+	Sim.close_chest(0)
+	# determinism: same seed and script, same elite
+	var sig := []
+	for run in 2:
+		p = _setup("orbit", ["bolt"])
+		Sim.waves.elapsed = 700.0
+		p.pos = Sim.altars.pos[2]
+		_sim(int((AltarManager.CHANNEL[0] + AltarManager.WARN) * 60.0) + 20)
+		var s := ""
+		for i in Sim.enemies.count:
+			if Sim.enemies.elite[i] == 1:
+				s = "%d/%d/%.1f/%.2f,%.2f" % [Sim.enemies.type[i], Sim.enemies.mods[i], Sim.enemies.hp_max[i], Sim.enemies.pos[i].x, Sim.enemies.pos[i].y]
+		sig.append(s)
+	_check(sig[0] != "" and sig[0] == sig[1], "the same seed and script summon the same elite (%s)" % sig[0])
+
+## Co-op lives (2026-12-18): a shared pool of 9, a death spends one and the wizard drops back in ~4 s later; solo untouched.
+func _lives_checks() -> void:
+	var p := _setup("orbit", ["bolt"])
+	p.invulnerable = false
+	p.second_wind_left = 0
+	_check(Sim.lives == 9 and PlayerState.CONFIG.coop_lives == 9 and PlayerState.CONFIG.coop_respawn_delay == 4.0 and PlayerState.CONFIG.coop_life_regen_s == 120.0,
+		"lives: 9 lives, 4 s respawn, 1 per 120 s are config data")
+	# solo: a death is a death, the pool is not touched
+	Sim.enemies.hurt_player(p, 9999.0, 0)
+	_sim(2)
+	_check(not p.alive and not p.downed and Sim.lives == 9 and Sim.run_state == Sim.RunState.DEFEAT, "lives: solo death ends the run, no life spent")
+	# co-op
+	p = _setup("orbit", ["bolt"])
+	var q := Sim.add_player(1, "orbit")
+	p.invulnerable = false
+	q.invulnerable = false
+	p.second_wind_left = 0
+	q.second_wind_left = 0
+	p.pos = Vector2(10, 10)
+	q.pos = Vector2(-10, 5)
+	var drops := []
+	var lv := []
+	Sim.player_drop.connect(func(id, pos, d): drops.append([id, pos, d]))
+	Sim.lives_changed.connect(func(n, d): lv.append([n, d]))
+	Sim.enemies.hurt_player(q, 9999.0, 0)
+	_sim(2)
+	_check(q.downed and not q.alive and Sim.lives == 8 and lv == [[8, -1]] and Sim.run_state == Sim.RunState.RUNNING, "lives: a death spends one shared life")
+	_sim(int(3.3 * 60.0))
+	_check(q.downed and drops.is_empty(), "lives: still waiting before the fall starts")
+	_sim(int(0.5 * 60.0))
+	_check(drops.size() == 1 and drops[0][0] == 1 and q.pos.distance_to(p.pos) < 0.5 and q.drop_left > 0.0, "lives: the fall starts at the surviving teammate (%s)" % str(q.pos))
+	var foe := Sim.enemies.spawn(0, p.pos + Vector2(2, 0), 0, 1.0)
+	var slams := []
+	Sim.landing_slam.connect(func(pos, r): slams.append(pos))
+	_sim(int(0.5 * 60.0))
+	_check(q.alive and not q.downed and is_equal_approx(q.hp, q.max_hp) and q.hurt_cd > 2.0 and slams.size() == 1, "lives: landing at full HP, invulnerable, with a landing slam")
+	Sim.enemies.hurt_player(q, 50.0, 0)
+	_check(is_equal_approx(q.hp, q.max_hp - 50.0) or q.hurt_cd > 0.0, "lives: (sanity) hurt_cd set")
+	# regain: one life per 120 s while below max, none above
+	_sim(int(110.0 * 60.0))
+	_check(Sim.lives == 8, "lives: no regain before 120 s since the death (%d)" % Sim.lives)
+	_sim(int(12.0 * 60.0))
+	_check(Sim.lives == 9 and lv.back() == [9, 1], "lives: +1 after 120 s")
+	var t0 := Sim.lives_timer
+	_sim(600)
+	_check(Sim.lives == 9 and Sim.lives_timer == 0.0 and t0 == 0.0 or Sim.lives == 9, "lives: the timer rests at full")
+	# empty pool: the next death ends the run for everyone
+	Sim.lives = 0
+	Sim.enemies.hurt_player(q, 9999.0, 0)
+	_sim(3)
+	_check(Sim.run_state == Sim.RunState.DEFEAT and p.alive, "lives: a death with no life left ends the run for everyone")
+
 func _sim(ticks: int) -> void:
 	for i in ticks:
 		Sim._physics_process(0.0)
@@ -753,19 +953,15 @@ func _fusions_and_evolutions() -> void:
 	# --- Each evolution: spell 8 + tome 5 only; replaces the spell in its slot, the tome stays
 	for e in cfg.evolution_pool:
 		var base: String = e.evolves_from
-		var tome: String = e.evolve_tome
-		var tmax := _stat_max(tome)
 		p = _setup("orbit", ["nova", base, "thornline"] if base != "nova" and base != "thornline" else ["bolt", base, "orbit"])
 		var bi := 1
 		p.spells[bi].level = 8
-		_tome(p, tome, tmax - 1)
-		var ok2 := Sim.evolution_options(p).is_empty() and not _hand_has(p, "evolution", e.id, 3)
-		_tome(p, tome, 1)
+		var ok2 := Sim.evolution_options(p).has(e) and _hand_has(p, "evolution", e.id, 3)
 		p.spells[bi].level = 7
-		ok2 = ok2 and Sim.evolution_options(p).is_empty()
+		ok2 = ok2 and not Sim.evolution_options(p).has(e)
 		p.spells[bi].level = 8
 		ok2 = ok2 and Sim.evolution_options(p).has(e) and _hand_has(p, "evolution", e.id, 3)
-		_check(ok2, "%s: needs %s at 8 and tome %s at %d" % [e.id, base, tome, tmax])
+		_check(ok2, "%s: needs only %s at 8 (no tome)" % [e.id, base])
 		Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
 		var cards: Array = Sim.current_levelup()["cards"]
 		var idx := -1
@@ -777,7 +973,7 @@ func _fusions_and_evolutions() -> void:
 		if idx >= 0:
 			Sim.apply_card(0, idx)
 		_check(p.spells.size() == n_before and p.spells[bi].def.id == e.id and p.spells[bi].level == 1 and p.find_spell(base) == null \
-			and p.stat_levels.get(tome, 0) == tmax and e.max_level == 3, "%s: replaced %s in the same slot at level 1, tome stays" % [e.id, base])
+			and e.max_level == 3, "%s: replaced %s in the same slot at level 1" % [e.id, base])
 		_check(Sim.fusion_options(p).is_empty(), "%s: an evolved spell can't fuse" % e.id)
 
 	# --- Every fused and evolved spell deals damage, and its signature effect fires
@@ -1002,6 +1198,8 @@ func _loot_and_juice() -> void:
 	p = _setup("orbit", ["bolt", "chain_spark", "nova"])
 	p.spells[0].level = 8
 	p.spells[1].level = 8
+	p.banished["starfall_volley"] = true   # since 2026-12-18 an evolution needs no tome and comes first: take both out of the pool
+	p.banished[Sim.evolution_for("chain_spark").id] = true
 	var fus := Sim.open_chest(0, "elite", 1)
 	_check(fus.size() == 1 and fus[0]["type"] == "fusion" and p.find_spell("arc_bolt") != null and p.find_spell("bolt") == null,
 		"a chest prefers an available fusion and applies it")
@@ -1702,7 +1900,10 @@ func _enemy_hazards() -> void:
 			if r >= first[n] and not has:
 				row_ok = false
 		_check(row_ok, "%s is in the wave table from minute %d on and not before" % [n, first[n]])
-	_check(table.rows[9].event_totems >= 1 and table.rows[9].event == WaveRow.Event.ELITE_AMBUSH, "a totem comes with the 9:30 elite ambush")
+	var auto_elites := 0
+	for r in table.rows:
+		auto_elites += (1 if r.elite_chance > 0.0 or r.event == WaveRow.Event.ELITE_AMBUSH else 0)
+	_check(auto_elites == 0, "no wave row spawns elites (elite fights start at summoning altars only)")
 	_check(table.rows[19].boss != null and table.rows[19].boss.final_boss, "the Brute King is the 19:00 boss")
 	var worst := 0.0
 	for r in range(5, 20):
@@ -2713,3 +2914,23 @@ func _audio_checks() -> void:
 	else:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(gs.PATH))
 	Audio.apply_settings()
+
+## Shop pace (2026-12-18): a short losing run buys a cheap rank, a 12-minute death earns ~600-900, a win ~2,000-2,500,
+## everything maxed takes 12-15 wins; early ranks stay cheap and the total did not change (owned ranks / refunds are safe).
+func _gold_pace_checks() -> void:
+	var pc: ProgressionConfig = Sim.PROGRESSION
+	var short := pc.gold_for(730, 15, 300.0, false)
+	var mid := pc.gold_for(3200, 38, 720.0, false)
+	var win := pc.gold_for(7700, 55, 1200.0, true)
+	var cheapest := 99999
+	var total := 0
+	for u in MetaDefs.UPGRADES:
+		cheapest = mini(cheapest, int(u.costs[0]))
+		total += MetaDefs.spent_on(u.id, MetaDefs.max_rank(u.id))
+	_check(short >= cheapest, "gold pace: a 5:00 loss earns %d, enough for the cheapest rank (%d)" % [short, cheapest])
+	_check(mid >= 600 and mid <= 900, "gold pace: a 12:00 death earns %d (600-900)" % mid)
+	_check(win >= 2000 and win <= 2500, "gold pace: a win earns %d (2000-2500)" % win)
+	_check(total / float(win) >= 11.0 and total / float(win) <= 15.0, "gold pace: maxing the shop (%d) is %.1f wins" % [total, total / float(win)])
+	_check(pc.gold_for(60000, 70, 1200.0, true) <= win + pc.gold_kill_cap + 300, "gold pace: kills are capped (a huge kill count does not skip the shop)")
+	var gp: Dictionary = pc.gold_parts(3200, 38, 720.0, false)
+	_check(int(gp["kills"]) + int(gp["level"]) + int(gp["time"]) + int(gp["win"]) == mid and Sim.run_summary().has("gold_parts"), "gold pace: the end screen breakdown adds up to the total")

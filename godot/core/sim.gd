@@ -87,6 +87,9 @@ signal boss_phase(phase: int, pos: Vector2)
 # ---- Interactables, team objectives and augments (phase 5)
 ## A charge shrine filled (the sim pauses for the buff pick) / a curse shrine was taken: `reward` is "chest" or "gold".
 signal shrine_charged(index: int, pos: Vector2, player_id: int)
+## Summoning altars (AltarManager): the channel finished and the warning circle appeared / the elite or champion stepped out. tier 0 elite, 1 champion.
+signal altar_started(index: int, pos: Vector2, tier: int)
+signal altar_summoned(index: int, pos: Vector2, tier: int)
 signal curse_shrine_taken(index: int, pos: Vector2, player_id: int, reward: String)
 ## A team objective appeared / began / was won / was lost (ObjectiveManager.Kind, position of the clearing).
 signal objective_started(kind: int, pos: Vector2)
@@ -109,6 +112,8 @@ signal boss_defeated(pos: Vector2)
 signal pending_changed
 ## A co-op player fell (no second wind left) and bleeds out unless a teammate stands next to them.
 signal player_downed(player_id: int, pos: Vector2)
+## The team's shared co-op life pool changed (`delta` -1 a life was spent, +1 one came back, 0 = synced from the host).
+signal lives_changed(lives: int, delta: int)
 signal player_revived(player_id: int, pos: Vector2)
 ## A downed player bled out (dead for the rest of the run).
 signal player_bled_out(player_id: int, pos: Vector2)
@@ -116,6 +121,8 @@ signal player_bled_out(player_id: int, pos: Vector2)
 signal player_removed(player_id: int)
 ## The target time passed with the boss alive: the Gardener's Shades start hunting.
 signal final_pressure_started
+## The claimed-ground strike was telegraphed under a wizard who stood still (presentation only: the first-run tip listens).
+signal claim_telegraph(player_id: int, pos: Vector2)
 
 const MAP_PATHS := {
 	"park": "res://content/maps/park.tres",
@@ -143,6 +150,13 @@ var rng_combat: SimRng   # crit rolls
 var rng_loot: SimRng     # gold / pickup / chest rolls (own stream so loot never shifts drops or cards)
 var rng_haz: SimRng      # hazard targeting (spitter scatter, meteor spots)
 var rng_obj: SimRng      # shrine buff rolls, objective schedule / clearings, augment offers
+## Dev stats: chests opened this run by source ("elite" | "map" | "champion").
+var chests_by_source: Dictionary = {}
+## Co-op lives: the team shares `lives` (PlayerConfig.coop_lives at the start); host-authoritative, synced in snapshots.
+var lives := 9
+var lives_timer := 0.0           # seconds into the current regain (runs only while lives < max)
+var _defeat_pending := false     # a wizard died with no life left: the run ends for everyone
+var altars: AltarManager         # summoning altars: the only source of elite fights (no automatic elites)
 var shrines: ShrineManager       # charge and curse shrines standing on the map
 var objectives: ObjectiveManager # team objectives on the event clearings
 var hazards: HazardManager
@@ -195,11 +209,9 @@ var _pending: Array = []       # queued level-ups, each {player_id, level, cards
 var _sid := 0                  # serial of the next pending entry (clients spot a new head by it)
 
 # ---- Co-op (M2). Solo never touches these: with one player every rule below falls back to the solo behaviour.
-const DOWN_BLEED := 30.0       # a downed co-op player bleeds out after this many seconds ...
-const REVIVE_TIME := 3.0       # ... unless a living teammate stands within REVIVE_RADIUS for this long
+# Lives replaced downed / revive (2026-12-18): see PlayerConfig.coop_*. These two only size the (now unused) revive wire field and marker disc.
+const REVIVE_TIME := 3.0
 const REVIVE_RADIUS := 2.2
-const REVIVE_HP := 0.4         # share of max HP a revived player gets back
-const REVIVE_INVULN := 1.5
 ## The player this machine controls (the UI shows their picks and HUD). 0 in solo and on the host.
 var local_player_id := 0
 ## Network client mirror: the sim never ticks; scenes/net/net_client.gd writes the host's snapshots into the managers.
@@ -279,8 +291,12 @@ func start_run(p_seed: int) -> void:
 	waves = WaveDirector.new(DEFAULT_WAVES, rng_waves, enemies, arena_half, legacy_tuning)
 	waves.map = map
 	waves.boss_override = map.def.boss
+	enemies.ranged_mult = map.def.ranged_damage_mult
 	run_players = 1
 	waves.coop_n = 1
+	lives = PlayerState.CONFIG.coop_lives
+	lives_timer = 0.0
+	_defeat_pending = false
 	projectiles = ProjectileManager.new(enemies, arena_half)
 	spells = SpellSystem.new(enemies, projectiles)
 	spells.bolt_speed_mult = 20.0 / 15.0 if legacy_tuning else 1.0
@@ -294,6 +310,9 @@ func start_run(p_seed: int) -> void:
 	shrines = ShrineManager.new(map.def.shrine_spots, map.def.curse_spots)
 	shrines.charged.connect(_on_shrine_charged)
 	shrines.cursed.connect(_on_shrine_cursed)
+	altars = AltarManager.new(map.def.altar_spots, map.def.champion_altar_spots)
+	altars.summon_started.connect(altar_started.emit)
+	altars.summoned.connect(altar_summoned.emit)
 	objectives = ObjectiveManager.new(enemies, waves, map, rng_obj)
 	objectives.started.connect(objective_started.emit)
 	objectives.engaged.connect(objective_engaged.emit)
@@ -356,11 +375,13 @@ func _check_run_end() -> void:
 		var p: PlayerState = players[id]
 		if p.alive:
 			any_alive = true
-		elif p.stats.died_at < 0.0 and not p.downed:
+		elif p.downed:
+			any_alive = true   # waiting for the drop back in: a life was spent, the run goes on
+		elif p.stats.died_at < 0.0:
 			p.stats.died_at = run_time()
 	if _victory_pending:
 		_end_run(RunState.VICTORY)
-	elif not any_alive and not players.is_empty():
+	elif _defeat_pending or (not any_alive and not players.is_empty()):
 		_end_run(RunState.DEFEAT)
 	elif run_time() >= DEFAULT_WAVES.run_length:
 		if not DEFAULT_WAVES.has_final_boss():
@@ -411,10 +432,17 @@ func run_summary() -> Dictionary:
 		for k in st.damage_by_spell:
 			by_spell[k] = by_spell.get(k, 0.0) + st.damage_by_spell[k]
 		per_player[id] = st.to_dict()
-	return {"state": run_state, "time": run_result.get("time", run_time()),
+	var gt: float = run_result.get("time", run_time())
+	var won := run_state == RunState.VICTORY
+	var gold_parts: Dictionary = PROGRESSION.gold_parts(kills, progress.level, gt, won)
+	var curse_mult := 1.0 + curse_level()
+	for k in gold_parts:
+		gold_parts[k] = int(gold_parts[k] * curse_mult)   # shown rows scale with Curse like the total
+	return {"state": run_state, "time": gt,
 		"killer_type": run_result.get("killer_type", -1), "boss_killed": run_result.get("boss_killed", false), "boss_name": run_result.get("boss_name", ""), "kills": kills,
 		"level": progress.level, "damage_dealt": dealt, "damage_taken": taken,
-		"gold": int(PROGRESSION.gold_for(kills, progress.level) * (1.0 + curse_level())),
+		"gold": int(PROGRESSION.gold_for(kills, progress.level, gt, won) * (1.0 + curse_level())),
+		"gold_parts": gold_parts,
 		"gold_picked_up": gold_earned,
 		"damage_by_spell": by_spell, "per_player": per_player}
 
@@ -535,9 +563,10 @@ func _physics_process(_delta: float) -> void:
 	pickups.tick(tick_dt, players)
 	chests.tick(tick_dt, players, gold)
 	shrines.tick(tick_dt, players)
+	altars.tick(tick_dt, players, waves, enemies, hazards)
 	objectives.tick(tick_dt, players, run_time())
 	if players.size() > 1:
-		_tick_downed()
+		_tick_lives()
 	_check_run_end()
 	# A dash is an edge trigger: consume it so it fires once per command.
 	for id in _commands:
@@ -558,9 +587,12 @@ func _tick_claims(dt: float) -> void:
 		if not p.alive or p.downed:
 			p.claim_anchor = Vector2.INF
 			continue
-		var in_shrine := false   # charging a shrine means standing still on purpose: that is never punished
+		var in_shrine := false   # charging a shrine or channelling an altar means standing still on purpose: never punished
 		for si in shrines.count:
 			if shrines.near_id[si] == id:
+				in_shrine = true
+		for ai in altars.count:
+			if altars.near_id[ai] == id and altars.state[ai] != AltarManager.State.DORMANT:
 				in_shrine = true
 		if in_shrine:
 			p.claim_t = 0.0
@@ -577,6 +609,7 @@ func _tick_claims(dt: float) -> void:
 		p.claim_anchor = p.pos
 		var i := hazards.spawn_circle(p.pos, w.claim_radius, w.claim_delay, w.claim_damage * enemies.contact_damage_mult,
 			HazardManager.Style.DANGER, -1, HazardManager.F_SKY)
+		claim_telegraph.emit(id, p.pos)
 		if i >= 0:
 			hazards.puddle_t[i] = w.claim_puddle_life
 			hazards.puddle_r[i] = w.claim_radius
@@ -585,6 +618,8 @@ func _tick_claims(dt: float) -> void:
 ## The run-start drop. While any wizard is still in the air: enemies keep moving (the opening crowd converges on the
 ## landing spot), nothing else ticks and `tick` does not advance. Returns true while it owns this physics step.
 func _drop_phase(t0: int) -> bool:
+	if tick > 0:
+		return false   # only the run start freezes the world; a co-op respawn drop (see _tick_lives) runs inside normal ticks
 	var any := false
 	for id in players:
 		if players[id].drop_left > 0.0:
@@ -692,12 +727,19 @@ func _on_enemy_died(p: Vector2, type_id: int, is_elite: bool) -> void:
 	for i in n:
 		var off := rng_drops.unit_circle() * rng_drops.randf_range(0.0, 0.8 if is_elite else 0.3)
 		pickups.spawn(p + off, v, rng_drops)
-	_drop_loot(p, is_elite)
+	_drop_loot(p, is_elite, (enemies.dead_mods & EnemyManager.MOD_CHAMPION) != 0)
 
 ## Gold, power pickups and elite chests (all from the loot stream). Normal enemies: a coin 10% of the time and a
 ## power pickup 0.4%; elites: a pile of gold, their chest and a power pickup half the time.
-func _drop_loot(p: Vector2, is_elite: bool) -> void:
+func _drop_loot(p: Vector2, is_elite: bool, champion := false) -> void:
 	var pc := PROGRESSION
+	if champion:
+		# An altar champion: a lot of gold, the big chest (value 1 marks it, 5 items) and a power pickup.
+		for i in pc.elite_gold_coins * 3:
+			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 2.0), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
+		pickups.spawn(p, 1, rng_loot, PickupManager.KIND_CHEST)
+		pickups.spawn(p + rng_loot.unit_circle() * 1.6, 0, rng_loot, _roll_pickup_kind())
+		return
 	if is_elite:
 		for i in pc.elite_gold_coins:
 			pickups.spawn(p + rng_loot.unit_circle() * rng_loot.randf_range(0.3, 1.4), pc.elite_gold_value, rng_loot, PickupManager.KIND_GOLD)
@@ -752,7 +794,10 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 			pickup_collected.emit("freeze", pos, player_id)
 			freeze_started.emit(PROGRESSION.freeze_time)
 		PickupManager.KIND_CHEST:
-			open_chest(player_id, "elite")
+			if amount > 0:
+				open_chest(player_id, "champion", CHAMPION_CHEST_ITEMS)
+			else:
+				open_chest(player_id, "elite")
 
 ## Team XP multiplier: the XP tome and Curse's bonus, averaged over living players (XP is a shared pool).
 func xp_gain() -> float:
@@ -914,20 +959,19 @@ func fusion_options(pl: PlayerState) -> Array:
 			out.append(f)
 	return out
 
-## Evolutions this player can take right now: the base spell at max level and its tome at max.
+## Evolutions this player can take right now: the base spell at max level (no tome needed since 2026-12-18; `evolve_tome` stays in the data, unused).
 func evolution_options(pl: PlayerState) -> Array:
 	var out: Array = []
 	for e in PROGRESSION.evolution_pool:
 		if pl.banished.has(e.id):
 			continue
 		var sp := pl.find_spell(e.evolves_from)
-		var sd := stat_def(e.evolve_tome)
-		if sp != null and sp.level >= sp.def.max_level and sd != null and pl.stat_levels.get(e.evolve_tome, 0) >= sd.max_level:
+		if sp != null and sp.level >= sp.def.max_level:
 			out.append(e)
 	return out
 
 ## Recipes one step from ready, for the HUD glow: {spell_id: "fusion"|"evolution", ...} for ready ones and
-## "fusion_near"/"evolution_near" when one level is missing; tomes of evolutions map the same way under their id.
+## "fusion_near"/"evolution_near" when one level is missing (tomes no longer take part in evolutions).
 func recipe_hints(pl: PlayerState) -> Dictionary:
 	var out := {}
 	for f in PROGRESSION.fusion_pool:
@@ -945,20 +989,13 @@ func recipe_hints(pl: PlayerState) -> Dictionary:
 					out[x.def.id] = "fusion_near"
 	for e in PROGRESSION.evolution_pool:
 		var sp := pl.find_spell(e.evolves_from)
-		var sd := stat_def(e.evolve_tome)
-		if sp == null or sd == null:
+		if sp == null:
 			continue
-		var tl: int = pl.stat_levels.get(e.evolve_tome, 0)
-		var miss := (sp.def.max_level - sp.level) + (sd.max_level - tl)
-		if tl == 0 and miss > 0:
-			continue
+		var miss := sp.def.max_level - sp.level
 		if miss == 0:
 			out[sp.def.id] = "evolution"
-			out["tome:" + sd.id] = "evolution"
-		elif miss == 1:
-			if not out.has(sp.def.id):
-				out[sp.def.id] = "evolution_near"
-			out["tome:" + sd.id] = "evolution_near"
+		elif miss == 1 and not out.has(sp.def.id):
+			out[sp.def.id] = "evolution_near"
 	return out
 
 func stat_def(id: String) -> StatCardDef:
@@ -986,7 +1023,6 @@ func ingredient_visuals(card: Dictionary) -> Array:
 			out.append(card_visual({"type": "spell_new", "id": pid}))
 	elif card["type"] == "evolution":
 		out.append(card_visual({"type": "spell_new", "id": card["from"]}))
-		out.append(card_visual({"type": "stat", "id": card["tome"]}))
 	return out
 
 ## Dev: card index -> forced rarity id (e.g. ["rare", "epic"]; the last entry repeats). Empty = real rolls.
@@ -1293,6 +1329,7 @@ func open_chest(player_id: int, source := "elite", forced_count := -1) -> Array:
 	var pl: PlayerState = players.get(player_id)
 	if pl == null or not pl.alive:
 		return []
+	chests_by_source[source] = chests_by_source.get(source, 0) + 1
 	var items := roll_chest(pl, source, forced_count)
 	_pending.append({"player_id": player_id, "chest": true, "items": items, "source": source, "sid": _next_sid()})
 	if not paused_for_levelup:
@@ -1378,6 +1415,7 @@ func _second_wind(pl: PlayerState) -> bool:
 # ---------------------------------------------------------------- Shrines, objectives and augments (phase 5)
 
 const AUGMENT_FALLBACK_GOLD := 100   # an objective reward when no spell can take an augment
+const CHAMPION_CHEST_ITEMS := 5      # altar champion chest: always 5 items (an available evolution / fusion comes first)
 const CURSE_GOLD := 150              # curse shrine: the gold reward (before the curse bonus)
 const CURSE_CHEST_ODDS := 0.5        # curse shrine: chance the reward is a 3-item chest instead of gold
 const CURSE_CHEST_ITEMS := 3
@@ -1555,56 +1593,85 @@ func _on_lethal(pl: PlayerState) -> bool:
 	if _second_wind(pl):
 		return true
 	if players.size() > 1:
-		_go_down(pl)
-		return true
+		return _go_down(pl)
 	return false
 
-func _go_down(pl: PlayerState) -> void:
+## Co-op death: one life is spent and the wizard drops back in after PlayerConfig.coop_respawn_delay (see _tick_lives).
+## With the pool empty there is no way back: the wizard dies and the run ends for everyone.
+func _go_down(pl: PlayerState) -> bool:
 	pl.hp = 0.0
 	pl.alive = false
-	pl.downed = true
-	pl.bleed_left = DOWN_BLEED
-	pl.revive_progress = 0.0
 	pl.dash_time_left = 0.0
 	pl.moving = false
+	if lives <= 0:
+		_defeat_pending = true
+		return false
+	lives -= 1
+	pl.downed = true
+	pl.bleed_left = PlayerState.CONFIG.coop_respawn_delay   # seconds until the landing
+	pl.drop_sent = false
+	pl.revive_progress = 0.0
 	player_downed.emit(pl.id, pl.pos)
+	lives_changed.emit(lives, -1)
+	return true
 
-## Downed players bleed out; a living teammate standing next to one fills the revive (it drains when they step away).
-func _tick_downed() -> void:
-	var dt := tick_dt
+## Shared life pool regain, and the wizards waiting to drop back in: after the delay minus DROP_FALL they are placed near the
+## living teammates' centre (their death spot if nobody else is up), fall, and land with the usual landing slam.
+func _tick_lives() -> void:
+	var cfg := PlayerState.CONFIG
+	if lives < cfg.coop_lives:
+		lives_timer += tick_dt
+		if lives_timer >= cfg.coop_life_regen_s:
+			lives_timer = 0.0
+			lives += 1
+			lives_changed.emit(lives, 1)
+	else:
+		lives_timer = 0.0
 	for id in players:
 		var pl: PlayerState = players[id]
 		if not pl.downed:
 			continue
-		var helped := false
-		for jd in players:
-			var o: PlayerState = players[jd]
-			if o.alive and o.pos.distance_squared_to(pl.pos) <= REVIVE_RADIUS * REVIVE_RADIUS:
-				helped = true
-				break
-		if helped:
-			pl.revive_progress += dt
-			if pl.revive_progress >= REVIVE_TIME:
-				revive_player(pl)
-			continue
-		pl.revive_progress = maxf(0.0, pl.revive_progress - dt * 0.5)
-		pl.bleed_left -= dt
+		pl.bleed_left -= tick_dt
+		if not pl.drop_sent and pl.bleed_left <= DROP_FALL:
+			pl.drop_sent = true
+			pl.pos = _respawn_point(pl)
+			pl.prev_pos = pl.pos
+			pl.drop_left = maxf(pl.bleed_left, 0.01)
+			player_drop.emit(id, pl.pos, pl.drop_left)
+		if pl.drop_left > 0.0:
+			pl.drop_left = maxf(pl.bleed_left, 0.0)
 		if pl.bleed_left <= 0.0:
-			pl.downed = false
-			pl.bleed_left = 0.0
-			pl.stats.died_at = run_time()
-			player_bled_out.emit(pl.id, pl.pos)
+			_respawn(pl)
 
-func revive_player(pl: PlayerState) -> void:
+func _respawn_point(pl: PlayerState) -> Vector2:
+	var sum := Vector2.ZERO
+	var n := 0
+	var nearest := Vector2.INF
+	for id in players:
+		var o: PlayerState = players[id]
+		if o != pl and o.alive and o.drop_left <= 0.0:
+			sum += o.pos
+			n += 1
+			if nearest == Vector2.INF or o.pos.distance_squared_to(pl.pos) < nearest.distance_squared_to(pl.pos):
+				nearest = o.pos
+	if n == 0:
+		return pl.pos
+	var c := sum / n
+	return c if map.spawn_ok(c, 0.8) else nearest
+
+func _respawn(pl: PlayerState) -> void:
+	var inv: float = PlayerState.CONFIG.coop_respawn_invuln
 	pl.downed = false
 	pl.alive = true
+	pl.drop_left = 0.0
 	pl.revive_progress = 0.0
 	pl.bleed_left = 0.0
-	pl.hp = pl.max_hp * REVIVE_HP
-	pl.wind_invuln = REVIVE_INVULN
-	pl.hurt_cd = maxf(pl.hurt_cd, REVIVE_INVULN)
+	pl.hp = pl.max_hp
+	pl.wind_invuln = inv
+	pl.hurt_cd = maxf(pl.hurt_cd, inv)
 	pl.stats.killed_by_type = -1
 	pl.stats.died_at = -1.0
+	_land(pl)
 	player_revived.emit(pl.id, pl.pos)
 
 ## A player leaves the run for good (network disconnect after the grace period). Their stats stay for the scoreboard

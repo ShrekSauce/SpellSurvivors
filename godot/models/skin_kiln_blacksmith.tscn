@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_blacksmith_Body.mesh.res" id="1_svufk"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_blacksmith_Helmet.mesh.res" id="2_sreud"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_blacksmith_Flame.mesh.res" id="3_d4nrc"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_blacksmith_ArmL.mesh.res" id="4_dh60k"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_blacksmith_ArmR.mesh.res" id="5_uw4qw"]
+
+[node name="Skin_kiln_blacksmith" type="Node3D" unique_id=168797861]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1197818907]
+mesh = ExtResource("1_svufk")
+
+[node name="Helmet" type="MeshInstance3D" parent="." unique_id=1339837036]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("2_sreud")
+
+[node name="Flame" type="MeshInstance3D" parent="." unique_id=1355302251]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+mesh = ExtResource("3_d4nrc")
+
+[node name="ArmL" type="MeshInstance3D" parent="." unique_id=1223418932]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.4, 0)
+mesh = ExtResource("4_dh60k")
+
+[node name="ArmR" type="MeshInstance3D" parent="." unique_id=126662562]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.4, 0)
+mesh = ExtResource("5_uw4qw")

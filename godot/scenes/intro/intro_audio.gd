@@ -11,8 +11,8 @@ extends RefCounted
 const RATE := 22050
 const BED_LEN := 7.3
 const RISER_LEN := 3.3
-const RISER_AT := 2.45
-const BLAST_AT := 5.8
+const RISER_AT := 2.2
+const BLAST_AT := 5.5
 
 var _bed: AudioStreamWAV
 var _riser: AudioStreamWAV
@@ -111,8 +111,8 @@ func update(r: float, speed: float) -> void:
 		# fade in over 0.9 s, swell towards the blast, drop away right at it
 		var v := -9.0 + 7.0 * clampf((r - 2.0) / 3.7, 0.0, 1.0)
 		v = lerpf(-40.0, v, clampf(r / 0.9, 0.0, 1.0))
-		if r > 5.7:
-			v -= 40.0 * clampf((r - 5.7) / 0.1, 0.0, 1.0)
+		if r > 5.4:
+			v -= 40.0 * clampf((r - 5.4) / 0.1, 0.0, 1.0)
 		_bed_p.volume_db = v
 		_bed_p.pitch_scale = 0.8 + 0.2 * speed
 	if not _riser_done and r >= RISER_AT:

@@ -22,7 +22,7 @@ const ANTICIPATE := [0.0, 0.3, 0.5, 0.8]
 const LAND_HOLD := [0.6, 0.8, 1.0, 1.3]   # how long the landed reels stay before the cards appear
 const AUTO_TAKE_S := 7.0                   # the cards take themselves after this long
 const SKIP_GRACE_MS := 250
-const TIER_TITLES := ["TREASURE!", "RARE FIND!", "EPIC!", "LEGENDARY!"]
+const TIER_TITLES := ["TREASURE", "RARE FIND", "EPIC FIND", "LEGENDARY FIND"]
 const REEL_W := {1: 240.0, 3: 220.0, 5: 186.0}
 const REEL_GAP := {1: 0.0, 3: 30.0, 5: 16.0}
 
@@ -90,7 +90,7 @@ func _ready() -> void:
 	_root.add_child(_stage)
 
 	_title = Label.new()
-	_title.text = "TREASURE!"
+	_title.text = "TREASURE"
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title.anchor_right = 1.0
 	_title.anchor_top = 0.04
@@ -244,7 +244,7 @@ func _show(player_id: int, items: Array, source: String) -> void:
 	var n := items.size()
 	_subtitle.text = "%s  ·  %s" % ["Gold chest" if source == "map" else "Elite chest", "%d upgrade%s" % [n, "" if n == 1 else "s"]]
 	_tier = _force_tier if _force_tier >= 0 else chest_tier(items)
-	_title.text = "TREASURE!"
+	_title.text = "TREASURE"
 	_title.add_theme_color_override("font_color", GOLD)
 	_title.scale = Vector2.ONE
 	KbdNav.arm()   # a held Space / Enter must be released and pressed again before it skips or takes
@@ -690,8 +690,8 @@ func _fx_tag(item: Dictionary, at: Vector2) -> void:
 	var t := ""
 	match str(item["type"]):
 		"gold": t = "+%d" % int(item["amount"])
-		"fusion": t = "FUSED!"
-		"evolution": t = "EVOLVED!"
+		"fusion": t = "Fused"
+		"evolution": t = "Evolved"
 		"spell_level", "stat": t = "+1 level"
 		_: t = "NEW"
 	var l := Label.new()

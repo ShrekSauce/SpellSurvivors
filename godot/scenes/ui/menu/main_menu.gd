@@ -70,6 +70,7 @@ func _ready() -> void:
 	Sim.enter_idle() # fresh sim, frozen while the menu shows; also resets Engine.time_scale
 	_build_world()
 	_build_ui()
+	TipDirector.menu_tip(_ui_root)
 	var shot := ""
 	var open_settings := false
 	var open_select := false

@@ -184,7 +184,12 @@ func _show(s: Dictionary) -> void:
 	_clear(_stats_box)
 	var rows := [["Kills", _fmt(s["kills"])], ["Level", str(s["level"])],
 		["Damage dealt", _fmt(roundi(s["damage_dealt"]))],
-		["Damage taken", _fmt(roundi(s["damage_taken"]))], ["Gold earned", "%s gold" % _fmt(s["gold"]) + ("" if Meta.suppressed else " banked")]]
+		["Damage taken", _fmt(roundi(s["damage_taken"]))]]
+	var gp: Dictionary = s.get("gold_parts", {})   # where the gold came from (kills / levels / time / win bonus)
+	for gk in [["kills", "Gold: kills"], ["level", "Gold: levels"], ["time", "Gold: time survived"], ["win", "Gold: victory bonus"]]:
+		if int(gp.get(gk[0], 0)) > 0:
+			rows.append([gk[1], "+%s" % _fmt(int(gp[gk[0]]))])
+	rows.append(["Gold earned", "%s gold" % _fmt(s["gold"]) + ("" if Meta.suppressed else " banked")])
 	_show_banner()
 	for i in rows.size():
 		_stats_box.add_child(_stat_row(rows[i][0], rows[i][1], i < rows.size() - 1))

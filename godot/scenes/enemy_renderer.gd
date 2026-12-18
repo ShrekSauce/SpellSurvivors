@@ -37,6 +37,8 @@ class Layer extends RefCounted:
 
 var _layers: Array[Layer] = []   # index = type * 3 + kind (0 normal, 1 elite, 2 boss)
 var _crowns: Layer
+var _wisps: Layer          # the Hollow Sexton's orbiting soul-wisps (EnemyAnim.sexton_wisp), 3 per Sexton
+var _sexton_type := -1
 var _behavior := PackedInt32Array()
 var _tele_time := PackedFloat32Array()
 var _charge_len := PackedFloat32Array()
@@ -60,6 +62,8 @@ func _ready() -> void:
 		_behavior.append(d.behavior)
 		_tele_time.append(maxf(d.telegraph_time, 0.01))
 		_charge_len.append(d.charge_speed * d.charge_time)
+		if model == "hollow_sexton":
+			_sexton_type = _tints.size() - 1
 		var mesh: Mesh = load(MODEL_DIR + model + ".mesh.res")
 		var mat_n: Material = EnemyAnim.material_for(model, MATERIAL)   # per-type walk animation
 		var mat_e: Material = EnemyAnim.material_for(model, MATERIAL_ELITE)
@@ -79,6 +83,7 @@ func _ready() -> void:
 		_layers.append(elite)
 		_layers.append(boss)
 	_crowns = _make_layer(load(MODEL_DIR + "elite_crown.mesh.res"), MATERIAL, 1.0, 0.0, false)
+	_wisps = _make_layer(load(MODEL_DIR + "hollow_sexton_wisp.mesh.res"), MATERIAL, 1.0, 0.0, false)   # emissive via the UV mask: no glow needed
 	_line_mm = MultiMesh.new()
 	_line_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_line_mm.use_colors = true
@@ -160,19 +165,24 @@ func _process(_delta: float) -> void:
 	for l in _layers:
 		l.count = 0
 	_crowns.count = 0
+	_wisps.count = 0
 	for i in n:
 		var k := elites[i]
 		_layers[types[i] * 3 + k].count += 1
 		if k != 0:
 			_crowns.count += 1
+		if types[i] == _sexton_type:
+			_wisps.count += EnemyAnim.SEXTON_WISPS
 	for l in _layers:
 		_grow(l)
 	_grow(_crowns)
+	_grow(_wisps)
 
 	# Pass 2: write (count doubles as the write cursor).
 	for l in _layers:
 		l.count = 0
 	_crowns.count = 0
+	_wisps.count = 0
 	var lines := 0
 	var ug: Array[Vector2] = []   # burrowers underground this frame (dirt trail heads)
 	for i in n:
@@ -201,6 +211,8 @@ func _process(_delta: float) -> void:
 				sn = -v.x * inv
 				cs = -v.y * inv
 		var s := l.scale
+		if kind == 1 and (em.mods[i] & EnemyManager.MOD_CHAMPION) != 0:
+			s *= 1.4   # altar champion
 		var glow := 0.0
 		var bh := _behavior[t]
 		if bh == EnemyDef.Behavior.BURROWER and (state[i] == EnemyManager.ST_BURROW or state[i] == EnemyManager.ST_ERUPT):
@@ -235,6 +247,17 @@ func _process(_delta: float) -> void:
 		elif slow_t[i] > 0.0:
 			tint = TINT_CHILL
 		b[o + 12] = tint.r; b[o + 13] = tint.g; b[o + 14] = tint.b; b[o + 15] = 1.0 - glow
+		if t == _sexton_type:
+			for wk in EnemyAnim.SEXTON_WISPS:
+				var wx := EnemyAnim.sexton_wisp(wk, clock + fposmod(em.uid[i] * 0.37, 6.0))
+				var wo := _wisps.count * STRIDE
+				_wisps.count += 1
+				var wb := _wisps.buf
+				var wo3 := wx.origin + Vector3(p.x, 0.0, p.y)
+				wb[wo] = wx.basis.x.x; wb[wo + 1] = wx.basis.y.x; wb[wo + 2] = wx.basis.z.x; wb[wo + 3] = wo3.x
+				wb[wo + 4] = wx.basis.x.y; wb[wo + 5] = wx.basis.y.y; wb[wo + 6] = wx.basis.z.y; wb[wo + 7] = wo3.y
+				wb[wo + 8] = wx.basis.x.z; wb[wo + 9] = wx.basis.y.z; wb[wo + 10] = wx.basis.z.z; wb[wo + 11] = wo3.z
+				wb[wo + 12] = 1.0; wb[wo + 13] = 1.0; wb[wo + 14] = 1.0; wb[wo + 15] = 1.0
 		if kind != 0:
 			# Floating crown above the head, slowly spinning and bobbing.
 			var co := _crowns.count * STRIDE
@@ -256,6 +279,7 @@ func _process(_delta: float) -> void:
 	for l in _layers:
 		_commit(l)
 	_commit(_crowns)
+	_commit(_wisps)
 
 # Instance counts are final after pass 2: upload.
 func _commit(l: Layer) -> void:

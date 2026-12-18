@@ -104,6 +104,22 @@ func _build_p4() -> void:
 		if not ENEMIES.has(P4[i]):
 			_reg(P4[i], _add_enemy(P4[i], p, mat, Color(1, 1, 1, 1)))
 			_pos[P4[i]] = p
+			if P4[i] == "hollow_sexton":   # the soul-wisps are separate meshes (EnemyRenderer orbits them): show them at a fixed moment
+				var wm := MultiMesh.new()
+				wm.transform_format = MultiMesh.TRANSFORM_3D
+				wm.use_colors = true
+				wm.mesh = load("res://models/hollow_sexton_wisp.mesh.res")
+				wm.instance_count = EnemyAnim.SEXTON_WISPS
+				var clk := float(_args.get("wclock", 0.9))
+				for wk in EnemyAnim.SEXTON_WISPS:
+					var wx := EnemyAnim.sexton_wisp(wk, clk)
+					wm.set_instance_transform(wk, Transform3D(wx.basis, wx.origin + p))
+					wm.set_instance_color(wk, Color.WHITE)
+				var wmi := MultiMeshInstance3D.new()
+				wmi.multimesh = wm
+				wmi.material_override = mat
+				add_child(wmi)
+				_reg(P4[i], wmi)
 		else:
 			_add_enemy(P4[i], p, mat, Color(1, 1, 1, 1))
 

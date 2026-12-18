@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_birthday_candle_Body.mesh.res" id="1_s2hg6"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_birthday_candle_Helmet.mesh.res" id="2_pvkq6"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_birthday_candle_Flame.mesh.res" id="3_knnkk"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_birthday_candle_ArmL.mesh.res" id="4_c88gi"]
+[ext_resource type="ArrayMesh" path="res://models/skin_kiln_birthday_candle_ArmR.mesh.res" id="5_xuig3"]
+
+[node name="Skin_kiln_birthday_candle" type="Node3D" unique_id=318606191]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1255071069]
+mesh = ExtResource("1_s2hg6")
+
+[node name="Helmet" type="MeshInstance3D" parent="." unique_id=1730310028]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("2_pvkq6")
+
+[node name="Flame" type="MeshInstance3D" parent="." unique_id=186802129]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+mesh = ExtResource("3_knnkk")
+
+[node name="ArmL" type="MeshInstance3D" parent="." unique_id=825834285]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.4, 0)
+mesh = ExtResource("4_c88gi")
+
+[node name="ArmR" type="MeshInstance3D" parent="." unique_id=920751537]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.4, 0)
+mesh = ExtResource("5_xuig3")

@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_Body.mesh.res" id="1_3igua"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_Hood.mesh.res" id="2_1j8qw"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_Crescent.mesh.res" id="3_qr2ia"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_HandL.mesh.res" id="4_qljb7"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_HandR.mesh.res" id="5_d7grl"]
+[ext_resource type="ArrayMesh" path="res://models/skin_dusk_sleepwalker_Gem.mesh.res" id="6_txfqv"]
+
+[node name="Skin_dusk_sleepwalker" type="Node3D" unique_id=281313432]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=130281550]
+mesh = ExtResource("1_3igua")
+
+[node name="Hood" type="MeshInstance3D" parent="." unique_id=1904045988]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = ExtResource("2_1j8qw")
+
+[node name="Crescent" type="MeshInstance3D" parent="." unique_id=1731565573]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0.07)
+mesh = ExtResource("3_qr2ia")
+
+[node name="HandL" type="MeshInstance3D" parent="." unique_id=148826164]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3, 0.33, -0.04)
+mesh = ExtResource("4_qljb7")
+
+[node name="HandR" type="MeshInstance3D" parent="." unique_id=409382565]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.33, -0.04)
+mesh = ExtResource("5_d7grl")
+
+[node name="Gem" type="MeshInstance3D" parent="." unique_id=976754705]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -0.17)
+mesh = ExtResource("6_txfqv")

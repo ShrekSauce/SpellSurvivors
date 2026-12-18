@@ -10,8 +10,9 @@ const OUT := "res://models/"
 
 # Palette from art/concepts/boss_hollow_sexton.png: plum coat + hood, orange stitching, cream ribs, grey mittens/spade,
 # amber eyes + gold bell, mint soul-wisps.
-var SX_P0 := BM.H("#2B1E33"); var SX_P1 := BM.H("#5A3068"); var SX_P2 := BM.H("#7E3F80"); var SX_P3 := BM.H("#9A57A5")
-var SX_P4 := BM.H("#B07DC0"); var SX_ORANGE := BM.H("#FF9A2E"); var SX_GOLD := BM.H("#FFC13A"); var SX_CREAM := BM.H("#F3E3C4")
+# (second pass, 2026-12-18: plum steps lifted ~12% in value / saturation so the coat still reads purple under graveyard light)
+var SX_P0 := BM.H("#3A2646"); var SX_P1 := BM.H("#703C86"); var SX_P2 := BM.H("#9549A0"); var SX_P3 := BM.H("#B060BE")
+var SX_P4 := BM.H("#C890D8"); var SX_ORANGE := BM.H("#FF9A2E"); var SX_GOLD := BM.H("#FFC13A"); var SX_CREAM := BM.H("#F3E3C4")
 var SX_TAN := BM.H("#C7AB9A"); var SX_MITT := BM.H("#9D8D8C"); var SX_GREY := BM.H("#787680"); var SX_DGREY := BM.H("#504E58")
 var SX_BROWN := BM.H("#85563A"); var SX_MINT := BM.H("#8FF5C8"); var SX_TEAL := BM.H("#4AA585"); var SX_VOID := BM.H("#07050C")
 var SX_EYE := BM.H("#FFA21F")
@@ -26,6 +27,7 @@ func _init() -> void:
 		_manifest = JSON.parse_string(mf.get_as_text())
 		mf.close()
 	_save("hollow_sexton", _sexton(), 3.8)
+	_save("hollow_sexton_wisp", _wisp_mesh(), 0.7)   # one soul-wisp: drawn 3x per Sexton by scenes/enemy_renderer.gd, orbiting him
 	var f := FileAccess.open(OUT + "manifest.json", FileAccess.WRITE)
 	f.store_string(JSON.stringify(_manifest, "\t"))
 	f.close()
@@ -78,12 +80,15 @@ func _sexton() -> BM.MB:
 	# shoulders / hood collar
 	b.box(Vector3(0, 2.28, 0.05), Vector3(2.0, 0.34, 1.35), SX_P2, 0.0, Vector2(0.8, 0.85), false, true)
 	# --- hood: big, leaning back, tip curls forward
-	var hp := [Vector3(0, 2.1, 0.0), Vector3(0, 2.8, 0.02), Vector3(0, 3.3, 0.16), Vector3(0, 3.7, 0.48), Vector3(0, 3.98, 0.86),
-		Vector3(-0.04, 4.24, 0.7), Vector3(-0.38, 4.28, 0.42), Vector3(-0.62, 4.06, 0.28)]
-	var hr := [Vector2(1.12, 1.02), Vector2(1.02, 0.95), Vector2(0.84, 0.76), Vector2(0.52, 0.46), Vector2(0.32, 0.28), Vector2(0.22, 0.2), Vector2(0.15, 0.13), 0.0]
+	# second pass: a big slouchy pointed hood whose upper third flops over towards the character's left (-X, image-right in the
+	# front view) and ends in a hooked tip that points down: a clear hook silhouette from the front and from the game camera.
+	var hp := [Vector3(0, 2.05, 0.0), Vector3(0, 2.75, 0.04), Vector3(0, 3.3, 0.16), Vector3(0, 3.75, 0.34), Vector3(-0.1, 4.05, 0.46),
+		Vector3(-0.45, 4.22, 0.46), Vector3(-0.85, 4.2, 0.36), Vector3(-1.18, 4.0, 0.2), Vector3(-1.32, 3.72, 0.06), Vector3(-1.3, 3.5, -0.02)]
+	var hr := [Vector2(1.14, 1.04), Vector2(1.04, 0.96), Vector2(0.86, 0.78), Vector2(0.62, 0.56), Vector2(0.46, 0.42), Vector2(0.36, 0.32),
+		Vector2(0.28, 0.25), Vector2(0.2, 0.18), Vector2(0.12, 0.11), 0.0]
 	var hood := func(i: int, k: int) -> Color:
-		return [SX_P3, SX_P4.lerp(SX_P3, 0.5), SX_P2, SX_P3, SX_P4.lerp(SX_P3, 0.5), SX_P2][k % 6]
-	b.tube(hp, hr, 6, hood, Vector3(0, 0, -1), 0.0, false, true)
+		return [SX_P3, SX_P4.lerp(SX_P3, 0.45), SX_P3.lerp(SX_P2, 0.5), SX_P2, SX_P3, SX_P4.lerp(SX_P3, 0.45), SX_P3.lerp(SX_P2, 0.5), SX_P2][k % 8]
+	b.tube(hp, hr, 8, hood, Vector3(0, 0, -1), 0.0, false, true)
 	# hollow face and the lit brim around it
 	b.sphere(Vector3(0, 2.5, -0.72), Vector3(0.7, 0.66, 0.42), 8, 4, SX_VOID)
 	var arc := []
@@ -118,9 +123,12 @@ func _sexton() -> BM.MB:
 	# --- spade: brown shaft, big flat-topped grey blade that narrows to a point at the shaft
 	b.tube([Vector3(1.52, 0.0, -0.72), Vector3(1.52, 2.2, -0.72), Vector3(1.52, 3.3, -0.72)], [0.085, 0.085, 0.085], 5, SX_BROWN, Vector3(0, 0, -1), 0.0, true, true)
 	var bl := func(i: int, k: int) -> Color:
-		return SX_MITT.lerp(SX_GREY, 0.2) if k == 1 or k == 2 else SX_GREY
-	b.tube([Vector3(1.52, 3.12, -0.72), Vector3(1.52, 3.7, -0.72), Vector3(1.52, 4.45, -0.72)],
-		[Vector2(0.05, 0.05), Vector2(0.78, 0.14), Vector2(0.84, 0.12)], 6, bl, Vector3(0, 0, -1), 0.0, true, true)
+		return SX_MITT.lerp(SX_GREY, 0.2) if (k == 1 or k == 2 or k == 5) else (SX_GREY.lerp(SX_DGREY, 0.25) if k == 3 or k == 4 else SX_GREY)
+	# second pass: a real spade profile (narrow neck, shoulders, rounded cutting edge) with a lit rim, not a flat slab
+	b.tube([Vector3(1.52, 3.1, -0.72), Vector3(1.52, 3.4, -0.72), Vector3(1.52, 3.82, -0.72), Vector3(1.52, 4.2, -0.72), Vector3(1.52, 4.42, -0.72), Vector3(1.52, 4.5, -0.72)],
+		[Vector2(0.06, 0.06), Vector2(0.42, 0.1), Vector2(0.82, 0.11), Vector2(0.84, 0.1), Vector2(0.62, 0.08), Vector2(0.26, 0.05)], 8, bl, Vector3(0, 0, -1), 0.0, true, true)
+	b.tube([Vector3(1.52, 3.28, -0.72), Vector3(1.52, 3.54, -0.72)], [Vector2(0.13, 0.17), Vector2(0.3, 0.19)], 6, SX_DGREY, Vector3(0, 0, -1), 0.0, true, true)   # socket where blade meets shaft
+	b.box(Vector3(1.52, 0.0 + 2.95, -0.72), Vector3(0.2, 0.1, 0.14), SX_DGREY, 0.0, Vector2.ONE, true, true)
 	# --- bell-lantern: brown ring + gold bell, emissive so it glows
 	var ring := []
 	var rr := []
@@ -135,26 +143,32 @@ func _sexton() -> BM.MB:
 		[0.1, 0.2, 0.27, 0.35, 0.46], 8, belc, Vector3(0, 0, -1), 0.55, true, true)
 	b.tube([Vector3(-1.52, 0.12, -0.5), Vector3(-1.52, 0.04, -0.5)], [0.47, 0.46], 8, SX_ORANGE, Vector3(0, 0, -1), 0.5, false, false)
 	b.sphere(Vector3(-1.52, 0.02, -0.5), Vector3(0.1, 0.09, 0.1), 5, 2, SX_GOLD.lerp(Color.WHITE, 0.4), 1.0)
-	# --- three soul-wisps (emissive swirls) orbiting
-	_wisp(b, Vector3(0.95, 3.4, -1.0), 1.0)
-	_wisp(b, Vector3(-1.75, 2.9, -0.45), -1.0)
-	_wisp(b, Vector3(0.75, 0.75, -1.4), 1.0)
+	# (the three soul-wisps are NOT baked in any more: hollow_sexton_wisp is a separate mesh that EnemyRenderer orbits around him)
 	return b
 
-## One "6"-shaped wisp: a glowing head with a tail that curls up and over (drawn in the XY plane, facing the camera).
-func _wisp(b: BM.MB, c: Vector3, flip: float) -> void:
-	var o := [Vector2(0, 0), Vector2(-0.03, 0.2), Vector2(0.04, 0.38), Vector2(0.18, 0.47), Vector2(0.3, 0.38), Vector2(0.26, 0.26), Vector2(0.15, 0.27)]
-	var rad := [0.19, 0.16, 0.13, 0.1, 0.075, 0.055, 0.0]
+## One soul-wisp, origin at its centre: a glowing head with a tail that spirals up around the vertical axis (a helix, so it
+## reads from every side while it orbits). Smooth taper, 7 sides, no hard slab; fully emissive (UV mask 1): no glow needed.
+func _wisp_mesh() -> BM.MB:
+	var b := BM.MB.new()
 	var pts := []
-	for q in o:
-		pts.append(c + Vector3(q.x * flip, q.y, 0))
-	b.tube(pts, rad, 5, SX_MINT, Vector3(0, 0, -1), 1.0, true, true)
-	b.sphere(c + Vector3(0, 0.02, 0), Vector3(0.2, 0.2, 0.2), 6, 3, SX_MINT.lerp(Color.WHITE, 0.2), 1.0)
+	var rad := []
+	var n := 11
+	for i in n:
+		var t := float(i) / (n - 1)
+		var a := t * TAU * 0.85 + 0.3
+		var r := 0.02 + 0.17 * pow(t, 0.8)
+		pts.append(Vector3(cos(a) * r, -0.2 + 0.56 * pow(t, 0.85), sin(a) * r))
+		rad.append(0.0 if i == n - 1 else 0.14 * pow(1.0 - t, 0.75) + 0.016)
+	var col := func(i: int, k: int) -> Color:
+		return SX_MINT.lerp(Color.WHITE, 0.25) if i < 3 else (SX_MINT if i < 7 else SX_MINT.lerp(SX_TEAL, 0.35))
+	b.tube(pts, rad, 7, col, Vector3(0, 0, -1), 1.0, true, true)
+	b.sphere(Vector3(0, -0.19, 0), Vector3(0.23, 0.21, 0.23), 8, 4, SX_MINT.lerp(Color.WHITE, 0.4), 1.0)
+	return b
 
 func _seam(b: BM.MB, hp: Array, hr: Array) -> void:
 	# stitched seam: orange cross-stitch bars laid along the hood's front and back ridge (oriented to the slope)
 	for side in [-1.0, 1.0]:
-		for i in 5:
+		for i in 4:
 			if side < 0.0 and i < 1:
 				continue   # the front seam stops above the face
 			var seg: float = (hp[i + 1] - hp[i]).length()

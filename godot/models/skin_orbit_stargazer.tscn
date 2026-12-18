@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_stargazer_Body.mesh.res" id="1_1dbwy"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_stargazer_HandR.mesh.res" id="2_j3m62"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_stargazer_HandL.mesh.res" id="3_3a5vu"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_stargazer_Hat.mesh.res" id="4_c3akk"]
+[ext_resource type="ArrayMesh" path="res://models/skin_orbit_stargazer_Staff.mesh.res" id="5_tkkkw"]
+
+[node name="Skin_orbit_stargazer" type="Node3D" unique_id=94191672]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=790656511]
+mesh = ExtResource("1_1dbwy")
+
+[node name="HandR" type="MeshInstance3D" parent="." unique_id=1400932451]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.42, 0)
+mesh = ExtResource("2_j3m62")
+
+[node name="HandL" type="MeshInstance3D" parent="." unique_id=2089070362]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.24, 0.42, 0)
+mesh = ExtResource("3_3a5vu")
+
+[node name="Hat" type="MeshInstance3D" parent="." unique_id=230009393]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.64, 0)
+mesh = ExtResource("4_c3akk")
+
+[node name="Staff" type="MeshInstance3D" parent="." unique_id=316772050]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.4, 0.31, -0.1)
+mesh = ExtResource("5_tkkkw")

@@ -120,16 +120,28 @@
 		"tris": 482.0
 	},
 	"hollow_sexton": {
-		"crown_y": 4.53,
+		"crown_y": 4.629,
 		"forward": "-Z",
-		"height": 4.45,
+		"height": 4.549,
 		"size": [
-			4.477,
-			4.52,
-			2.644
+			4.329,
+			4.619,
+			2.228
 		],
 		"target": 3.8,
-		"tris": 1458
+		"tris": 1300.0
+	},
+	"hollow_sexton_wisp": {
+		"crown_y": 0.44,
+		"forward": "-Z",
+		"height": 0.36,
+		"size": [
+			0.425,
+			0.76,
+			0.425
+		],
+		"target": 0.7,
+		"tris": 188.0
 	},
 	"imp": {
 		"crown_y": 0.67,
@@ -142,6 +154,245 @@
 		],
 		"target": 0.62,
 		"tris": 216.0
+	},
+	"skin_clover_gardener": {
+		"forward": "-Z",
+		"height": 0.951,
+		"parts": [
+			"Body",
+			"Beret",
+			"Scarf",
+			"Seed"
+		],
+		"tris": 996,
+		"wizard": "clover"
+	},
+	"skin_clover_mushroom_cap": {
+		"forward": "-Z",
+		"height": 1.258,
+		"parts": [
+			"Body",
+			"Beret",
+			"Scarf",
+			"Seed"
+		],
+		"tris": 1000,
+		"wizard": "clover"
+	},
+	"skin_clover_scarecrow": {
+		"forward": "-Z",
+		"height": 1.07,
+		"parts": [
+			"Body",
+			"Beret",
+			"Scarf",
+			"Seed"
+		],
+		"tris": 778,
+		"wizard": "clover"
+	},
+	"skin_dusk_eclipse": {
+		"forward": "-Z",
+		"height": 1.36,
+		"parts": [
+			"Body",
+			"Hood",
+			"Crescent",
+			"HandL",
+			"HandR",
+			"Gem"
+		],
+		"tris": 936,
+		"wizard": "dusk"
+	},
+	"skin_dusk_night_owl": {
+		"forward": "-Z",
+		"height": 1.33,
+		"parts": [
+			"Body",
+			"Hood",
+			"Crescent",
+			"HandL",
+			"HandR",
+			"Gem"
+		],
+		"tris": 880,
+		"wizard": "dusk"
+	},
+	"skin_dusk_sleepwalker": {
+		"forward": "-Z",
+		"height": 1.238,
+		"parts": [
+			"Body",
+			"Hood",
+			"Crescent",
+			"HandL",
+			"HandR",
+			"Gem"
+		],
+		"tris": 880,
+		"wizard": "dusk"
+	},
+	"skin_kiln_birthday_candle": {
+		"forward": "-Z",
+		"height": 1.3,
+		"parts": [
+			"Body",
+			"Helmet",
+			"Flame",
+			"ArmL",
+			"ArmR"
+		],
+		"tris": 638,
+		"wizard": "kiln"
+	},
+	"skin_kiln_blacksmith": {
+		"forward": "-Z",
+		"height": 1.14,
+		"parts": [
+			"Body",
+			"Helmet",
+			"Flame",
+			"ArmL",
+			"ArmR"
+		],
+		"tris": 610,
+		"wizard": "kiln"
+	},
+	"skin_kiln_volcano_heart": {
+		"forward": "-Z",
+		"height": 1.235,
+		"parts": [
+			"Body",
+			"Helmet",
+			"Flame",
+			"ArmL",
+			"ArmR"
+		],
+		"tris": 1130,
+		"wizard": "kiln"
+	},
+	"skin_orbit_clockmaker": {
+		"forward": "-Z",
+		"height": 1.07,
+		"parts": [
+			"Body",
+			"HandR",
+			"HandL",
+			"Hat",
+			"Staff",
+			"Watch"
+		],
+		"tris": 1484,
+		"wizard": "orbit"
+	},
+	"skin_orbit_librarian": {
+		"forward": "-Z",
+		"height": 1.33,
+		"parts": [
+			"Body",
+			"HandR",
+			"HandL",
+			"Hat",
+			"Staff"
+		],
+		"tris": 720,
+		"wizard": "orbit"
+	},
+	"skin_orbit_stargazer": {
+		"forward": "-Z",
+		"height": 1.07,
+		"parts": [
+			"Body",
+			"HandR",
+			"HandL",
+			"Hat",
+			"Staff"
+		],
+		"tris": 1048,
+		"wizard": "orbit"
+	},
+	"skin_rime_glacier_king": {
+		"forward": "-Z",
+		"height": 1.24,
+		"parts": [
+			"Body",
+			"Hood",
+			"Spikes",
+			"Crystal"
+		],
+		"tris": 438,
+		"wizard": "rime"
+	},
+	"skin_rime_hot_cocoa": {
+		"forward": "-Z",
+		"height": 1.32,
+		"parts": [
+			"Body",
+			"Hood",
+			"Spikes",
+			"Crystal"
+		],
+		"tris": 618,
+		"wizard": "rime"
+	},
+	"skin_rime_snowed_in": {
+		"forward": "-Z",
+		"height": 1.12,
+		"parts": [
+			"Body",
+			"Hood",
+			"Spikes",
+			"Crystal",
+			"Scarf"
+		],
+		"tris": 860,
+		"wizard": "rime"
+	},
+	"skin_volt_courier": {
+		"forward": "-Z",
+		"height": 1.01,
+		"parts": [
+			"Body",
+			"ArmL",
+			"ArmR",
+			"Gem",
+			"Helm",
+			"WingL",
+			"WingR"
+		],
+		"tris": 666,
+		"wizard": "volt"
+	},
+	"skin_volt_thundercloud": {
+		"forward": "-Z",
+		"height": 1.12,
+		"parts": [
+			"Body",
+			"ArmL",
+			"ArmR",
+			"Gem",
+			"Helm",
+			"WingL",
+			"WingR"
+		],
+		"tris": 1246,
+		"wizard": "volt"
+	},
+	"skin_volt_tin_rod": {
+		"forward": "-Z",
+		"height": 1.453,
+		"parts": [
+			"Body",
+			"ArmL",
+			"ArmR",
+			"Gem",
+			"Helm",
+			"WingL",
+			"WingR"
+		],
+		"tris": 768,
+		"wizard": "volt"
 	},
 	"spitter": {
 		"crown_y": 0.87,

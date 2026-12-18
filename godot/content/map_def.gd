@@ -39,6 +39,16 @@ extends Resource
 ## Curse shrines (x, z): dark obelisks. A short hold gives a reward and one permanent curse stack.
 @export var curse_spots := PackedVector2Array()
 
+## Damage scale on enemy projectiles, telegraphed attacks and ground zones on this map (contact damage and the claimed-ground strike
+## are not scaled). Per-map balance knob: the graveyard's fog and mist make its ranged enemies harder to read.
+@export var ranged_damage_mult := 1.0
+
+## Summoning altars (2026-12-18, core/altar_manager.gd): stand in the ring to summon an elite (altar_spots) or a champion
+## mini-boss (champion_altar_spots). Open ground, clear of chests / shrines / water / blockers (tools/place_altars.gd picks
+## them). Big maps just fill these two arrays; empty = no altars on that map.
+@export var altar_spots := PackedVector2Array()
+@export var champion_altar_spots := PackedVector2Array()
+
 ## The final boss of this map; null = whatever the wave table schedules (the park's Brute King).
 @export var boss: EnemyDef
 

@@ -185,6 +185,12 @@ func _init(root: Node3D) -> void:
 # ------------------------------------------------------------------------------------------ events (public API)
 
 ## Move speed in m/s (world), set every frame; step rate follows it.
+## Makes the idle fidgets reproducible (the opening cutscene must look the same on every launch).
+func seed_idle(seed_value: int) -> void:
+	_rng.seed = seed_value
+	_t = 7.0
+	_fid_cd = 3.5
+
 func set_speed(v: float) -> void:
 	_spd_t = maxf(v, 0.0)
 

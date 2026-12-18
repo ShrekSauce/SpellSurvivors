@@ -12,8 +12,13 @@ const P := Vector3(6.0, 0.0, 24.0)       # where the wizard stands (a clearing o
 const WIZ_SCALE := 1.5
 const B2 := 2.5
 const B3 := 4.5
-const B4 := 5.8
-const BLAST := 5.78                       # the staff fires
+const B4 := 5.5
+const BLAST := 5.5                        # the staff fires; the white-out starts 0.38 s later so the hit is seen
+const CHARGE_T0 := 4.55                   # the staff starts charging
+const CHARGE_LEN := 0.95
+const FRONT_R := 30.6                     # the shockwave front: radius F(t) = FRONT_R * (1 - (1 - t / FRONT_T)^3), see intro_*.gdshader
+const FRONT_T := 0.42
+const IDLE_SEED := 20261217               # the wizard rig idles identically on every launch
 const MOON_DIR := Vector3(0.12, 0.3, -1.0)
 
 var low := false
@@ -57,6 +62,8 @@ var _eye_count := 0
 var _rng := RandomNumberGenerator.new()
 var _eye_times := PackedFloat32Array()    # for the audio ticks
 var _off: PackedStringArray = []
+var _cloth: Array[Dictionary] = []        # secondary-motion cloth: hem tails, back mantle, hat-brim tips (see _build_cloth)
+var _cloth_mat: ShaderMaterial
 
 func _ready() -> void:
 	low = GraphicsPreset.low()
@@ -240,6 +247,7 @@ func _build_wizard() -> void:
 	add_child(wiz)
 	anim = WizardAnim.new(wiz)
 	anim.showoff_every = 1000.0
+	anim.seed_idle(IDLE_SEED)
 	_staff = wiz.find_child("Staff", true, false) as MeshInstance3D
 	_hand_r = wiz.find_child("HandR", true, false)
 	_hand_l = wiz.find_child("HandL", true, false)
@@ -257,6 +265,7 @@ func _build_wizard() -> void:
 			(mi as MeshInstance3D).set_surface_override_material(0, d)
 			if mi == _staff:
 				_staff_mat = d
+	_build_cloth()
 	# crystal bloom stand-ins: a soft glow and a wide halo (additive; the real glow adds to it where available)
 	_crystal_glow = MeshInstance3D.new()
 	_crystal_glow.mesh = _quad(0.9)
@@ -268,6 +277,116 @@ func _build_wizard() -> void:
 	_crystal_halo.material_override = _glow_mat(Color(0.25, 0.7, 1.0), 0.35)
 	_crystal_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_crystal_halo)
+
+# ---- cloth: a few jointed strips (hem tails, a back mantle, hat-brim tips) that lift and flutter with the charge ----
+# Each strip is a chain of 1-3 links; a link is a small double-sided tapered quad hanging from its pivot (-Y). The
+# pivot's local +X points away from the wizard, so rotation.z swings the tip outwards / upwards. All angles are pure
+# functions of the timeline (the charge delayed per strip gives the ripple), so the cutscene stays deterministic.
+
+func _cloth_link(length: float, w0: float, w1: float, c0: Color, c1: Color) -> ArrayMesh:
+	var v := PackedVector3Array([Vector3(0, 0, -w0 * 0.5), Vector3(0, 0, w0 * 0.5), Vector3(0, -length, w1 * 0.5), Vector3(0, -length, -w1 * 0.5)])
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for side in 2:
+		var n := Vector3(1, 0, 0) if side == 0 else Vector3(-1, 0, 0)
+		var base := verts.size()
+		for i in 4:
+			verts.append(v[i])
+			cols.append(c0 if i < 2 else c1)
+			nrm.append(n)
+			uv.append(Vector2.ZERO)
+		if side == 0:
+			idx.append_array([base, base + 2, base + 1, base, base + 3, base + 2])
+		else:
+			idx.append_array([base, base + 1, base + 2, base, base + 2, base + 3])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+## One strip: `parent` gets a pivot at `pos`, yawed so local +X points along `radial` (angle in the ground plane).
+func _cloth_strip(parent: Node3D, kind: String, pos: Vector3, radial: float, links: int, length: float, w0: float, w1: float, c0: Color, c1: Color, delay: float, ph: float) -> void:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = -radial
+	parent.add_child(root)
+	var chain: Array[Node3D] = []
+	var cur: Node3D = root
+	for j in links:
+		var lk := Node3D.new()
+		lk.position = Vector3(0, -length if j > 0 else 0.0, 0)
+		cur.add_child(lk)
+		var mi := MeshInstance3D.new()
+		var t0 := float(j) / links
+		var t1 := float(j + 1) / links
+		mi.mesh = _cloth_link(length, lerpf(w0, w1, t0), lerpf(w0, w1, t1), c0.lerp(c1, t0), c0.lerp(c1, t1))
+		mi.material_override = _cloth_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lk.add_child(mi)
+		chain.append(lk)
+		cur = lk
+	root.visible = false
+	_cloth.append({"root": root, "links": chain, "kind": kind, "delay": delay, "ph": ph})
+
+func _build_cloth() -> void:
+	if "cloth" in _off:
+		return
+	_cloth_mat = _body.get_surface_override_material(0) as ShaderMaterial
+	var rig: Node3D = _body.get_parent()
+	var purple := Color("#7654D8")
+	var blue := Color("#3653AC")
+	var navy := Color("#2a3c8c")
+	var n_hem := 7 if low else 11
+	for k in n_hem:   # hem tails: the skirt lifts in an updraft
+		var th := TAU * (float(k) + 0.5) / n_hem
+		_cloth_strip(rig, "hem", Vector3(cos(th) * 0.3, 0.21, sin(th) * 0.255), th, 2, 0.14, 0.17, 0.1, purple.lightened(0.05), blue, 0.03 + 0.05 * fmod(k * 0.37, 1.0), fmod(k * 0.61, 1.0))
+	var n_man := 6 if low else 9
+	for k in n_man:   # mantle: a cloak around the shoulders (open at the front, -Z): the part the hero close-up can see
+		var th := deg_to_rad(lerpf(-60.0, 240.0, float(k) / (n_man - 1)))   # sweeps round the back; 270 deg (the face) stays free
+		_cloth_strip(rig, "mantle", Vector3(cos(th) * 0.19, 0.45, sin(th) * 0.165), th, 3, 0.13, 0.2, 0.13, purple.lightened(0.06), navy, 0.0 + 0.03 * fmod(k * 0.7, 1.0), fmod(k * 0.43 + 0.2, 1.0))
+	var brim := Node3D.new()   # follows the hat; its tilt matches the hat mesh (baked 16 degrees)
+	brim.position = Vector3(0, 0.0, 0.02)
+	brim.rotation_degrees = Vector3(-16, 0, 0)
+	_hat.add_child(brim)
+	var n_brim := 8 if low else 14
+	for k in n_brim:   # brim edge: small flaps that ripple
+		var th := TAU * (float(k) + 0.5) / n_brim
+		_cloth_strip(brim, "brim", Vector3(cos(th) * 0.35, -0.02, sin(th) * 0.35), th, 1, 0.07, 0.11, 0.08, blue.lightened(0.04), blue, 0.0 + 0.03 * fmod(k * 0.7, 1.0), fmod(k * 0.53 + 0.1, 1.0))
+
+func _update_cloth(r: float, w: float) -> void:
+	var shock := exp(-(r - BLAST) * 4.5) if r >= BLAST else 0.0
+	for s in _cloth:
+		var cd := smoother((r - CHARGE_T0 - float(s["delay"])) / CHARGE_LEN) if r < BLAST else 1.0
+		var root: Node3D = s["root"]
+		root.visible = cd > 0.004
+		if not root.visible:
+			continue
+		var kind: String = s["kind"]
+		var ph: float = s["ph"]
+		root.scale = Vector3.ONE * clampf(cd * 5.0, 0.0, 1.0)
+		var links: Array = s["links"]
+		for j in links.size():
+			var fl := sin(w * (7.0 + ph * 3.0) + ph * TAU + j * 1.1) * (0.03 + 0.16 * cd) * (1.0 + 0.5 * j)
+			var a := 0.0
+			match kind:
+				"hem":
+					a = (0.34 + 1.0 * cd + 0.5 * shock) if j == 0 else (0.1 + 0.65 * cd + 0.4 * shock)
+				"mantle":
+					a = (0.22 + 1.1 * cd + 0.5 * shock) if j == 0 else (0.1 + 0.7 * cd + 0.4 * shock)
+					fl *= 1.4
+				_:
+					a = PI * 0.5 - 0.1 + 0.1 * cd + 0.3 * shock
+					fl *= 1.2
+			(links[j] as Node3D).rotation.z = a + fl
 
 func _blade_mesh() -> ArrayMesh:
 	var v := PackedVector3Array()
@@ -296,6 +415,7 @@ func _build_grass() -> void:
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = load(SH + "intro_grass.gdshader")
 	_grass_mat.set_shader_parameter("moon_dir", MOON_DIR)
+	_grass_mat.set_shader_parameter("center", P)
 	var n := 650 if low else 2600
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -439,7 +559,8 @@ func _build_blast() -> void:
 	_ring_mat.shader = load("res://vfx/shaders/shockwave_ring.gdshader")
 	_ring_mat.set_shader_parameter("tint", Color(0.75, 0.95, 1.0, 1.0))
 	_ring_mat.set_shader_parameter("intensity", 2.2)
-	_ring_mat.set_shader_parameter("thick", 0.16)
+	_ring_mat.set_shader_parameter("thick", 0.1)
+	_ring_mat.set_shader_parameter("wash", 0.22)
 	_ring_mi = MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(2, 2)
@@ -570,7 +691,7 @@ static func speed_at(r: float) -> float:
 	if r < B3:
 		return 1.0
 	var down := smoother((r - B3) / 0.22)
-	var up := smoother((r - 5.5) / 0.26)
+	var up := smoother((r - (BLAST - 0.25)) / 0.26)
 	return lerpf(lerpf(1.0, 0.2, down), 1.0, up)
 
 func _orbit(a_deg: float, rad: float, h: float) -> Vector3:
@@ -601,9 +722,10 @@ func _cam_pose(r: float) -> Dictionary:
 		focus = pos.distance_to(P + Vector3(0, 1.2, 0))
 	else:
 		var u := ease_out((r - B3) / 1.3, 1.6)
-		pos = _orbit(lerpf(34.0, 26.0, u), lerpf(4.0, 3.1, u), lerpf(0.42, 0.6, u))
-		look = P + Vector3(lerpf(0.25, 0.1, u), lerpf(1.05, 1.35, u), 0.0)
-		fov = lerpf(38.0, 30.0, u)
+		var k := ease_out((r - BLAST) / 0.4, 2.0) if r >= BLAST else 0.0   # the blast: the camera rises and backs off, the ground shows
+		pos = _orbit(lerpf(34.0, 26.0, u) - 10.0 * k, lerpf(4.0, 3.1, u) + 1.4 * k, lerpf(0.42, 0.6, u) + 0.9 * k)
+		look = P + Vector3(lerpf(0.25, 0.1, u), lerpf(1.05, 1.35, u) - 0.45 * k, 0.0)
+		fov = lerpf(38.0, 30.0, u) + 7.0 * k
 		roll = lerpf(0.055, 0.02, u)
 		focus = pos.distance_to(P + Vector3(0, 1.0, 0))
 	return {"pos": pos, "look": look, "fov": fov, "roll": roll, "focus": focus}
@@ -646,7 +768,7 @@ func _update_camera(r: float) -> void:
 		attrs.dof_blur_amount = 0.07 if close else (0.14 if r < B2 else 0.09)
 
 func _update_wizard(r: float, w: float, dt: float) -> void:
-	var charge := smoother((r - 4.55) / 1.15)
+	var charge := smoother((r - CHARGE_T0) / CHARGE_LEN)
 	if r >= BLAST:
 		charge = 1.0
 	var yaw := 0.0
@@ -667,15 +789,16 @@ func _update_wizard(r: float, w: float, dt: float) -> void:
 	wiz.position = P + Vector3(0, hov, 0)
 	wiz.rotation.z = sin(w * 34.0) * 0.012 * c
 	if _body:
-		_body.scale = Vector3(1.0 + 0.12 * c + sin(w * 6.0) * 0.015 * c, 1.0 + 0.05 * c, 1.0 + 0.12 * c)
+		_body.scale = Vector3(1.0 + 0.05 * c + sin(w * 6.0) * 0.012 * c, 1.0 + 0.03 * c, 1.0 + 0.05 * c)   # the cloth does the flaring
 	if _hat:
 		_hat.rotation.z = sin(w * 5.0) * 0.06 * c
 	if _staff_mat:
 		_staff_mat.set_shader_parameter("emission_energy", 0.9 + 6.0 * c * c)
 	crystal_pos = _staff.global_transform * _crystal_local
+	_update_cloth(r, w)
 
 func _update_fx(r: float, w: float) -> void:
-	var charge := smoother((r - 4.55) / 1.15) if r < BLAST else 1.0
+	var charge := smoother((r - CHARGE_T0) / CHARGE_LEN) if r < BLAST else 1.0
 	var pulse := 1.0 + 0.06 * sin(w * 9.0) + 0.04 * sin(w * 23.0)
 	# crystal: light + sprites (the whole bloom on LOW)
 	var flick := 1.0 + 0.1 * sin(r * 41.0) * (0.3 + charge)
@@ -683,8 +806,8 @@ func _update_fx(r: float, w: float) -> void:
 	var after := 0.0
 	if r >= BLAST:
 		after = exp(-(r - BLAST) * 5.0)
-	_crystal_light.light_energy = (1.1 + 5.5 * charge * charge) * pulse * flick + after * 60.0
-	_crystal_light.omni_range = 8.0 + 8.0 * charge + after * 30.0
+	_crystal_light.light_energy = (1.1 + 5.5 * charge * charge) * pulse * flick + after * 28.0
+	_crystal_light.omni_range = 8.0 + 8.0 * charge + after * 18.0
 	_crystal_glow.position = crystal_pos
 	_crystal_halo.position = crystal_pos
 	_crystal_glow.mesh.size = Vector2.ONE * (0.5 + 0.9 * charge) * pulse
@@ -704,23 +827,23 @@ func _update_fx(r: float, w: float) -> void:
 	if _eye_mat:
 		_eye_mat.set_shader_parameter("t", r)
 	# the blast
-	var b := clampf((r - BLAST) / 0.9, 0.0, 1.0) if r >= BLAST else 0.0
+	var bt := r - BLAST   # seconds since the staff fired (the shaders turn it into a travelling front)
 	if _eye_mat:
-		_eye_mat.set_shader_parameter("blast", b)
+		_eye_mat.set_shader_parameter("bt", bt)
+	if _grass_mat:
+		_grass_mat.set_shader_parameter("bt", bt)
 	for m in _body_mats:
-		m.set_shader_parameter("blast", b)
+		m.set_shader_parameter("bt", bt)
 		m.set_shader_parameter("t", r)
-	var bt := r - BLAST
-	_burst_mi.visible = bt >= 0.0 and bt < 0.6
+	_burst_mi.visible = bt >= 0.0 and bt < 0.4
 	if _burst_mi.visible:
 		_burst_mi.position = crystal_pos
-		_burst_mi.mesh.size = Vector2.ONE * (1.2 + 9.0 * ease_out(bt / 0.35, 2.0))
-		_burst_mat.set_shader_parameter("energy", 3.0 * (1.0 - smoother(bt / 0.5)))
-	_ring_mi.visible = bt >= 0.0 and bt < 1.3
+		_burst_mi.mesh.size = Vector2.ONE * (1.2 + 4.5 * ease_out(bt / 0.3, 2.0))
+		_burst_mat.set_shader_parameter("energy", 2.4 * (1.0 - smoother(bt / 0.3)))
+	_ring_mi.visible = bt >= 0.0 and bt < 0.55
 	if _ring_mi.visible:
-		var u := bt / 1.3
-		_ring_mi.scale = Vector3.ONE * 34.0
-		_ring_mat.set_shader_parameter("t", u)
+		_ring_mi.scale = Vector3.ONE * (FRONT_R / 0.9)   # the shader's front stops at 0.9 of the plane radius
+		_ring_mat.set_shader_parameter("t", bt / (FRONT_T / 0.7))   # grow 0.7 -> the front reaches its end at FRONT_T
 		_ring_mat.set_shader_parameter("grow", 0.7)
 	# moonlight dims a touch under the blast, then the world is white anyway
 	_moon_light.light_energy = 1.7 + after * 2.0

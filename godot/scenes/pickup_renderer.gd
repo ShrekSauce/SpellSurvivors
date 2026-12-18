@@ -141,6 +141,9 @@ func _process(delta: float) -> void:
 			c = cos(a)
 			s = sin(a)
 			y += 0.03 + 0.03 * sin(t * 1.7 + i)
+			if val[i] > 0:
+				sc *= 1.6   # an altar champion's big chest
+				col = Color(1.0, 0.85, 1.25)
 		else:
 			a = sin(t * 0.7 + i * 1.3) * 0.45   # rock instead of spinning: the models stay readable from the camera
 			c = cos(a)
@@ -156,7 +159,7 @@ func _process(delta: float) -> void:
 		if k >= PickupManager.KIND_FOOD:
 			var rc: Color = RING_COL[k]
 			var pulse := 0.75 + 0.25 * sin(t * 2.0 + i)
-			var rs := (2.4 if k == PickupManager.KIND_CHEST else 1.9) * (0.9 + 0.1 * pulse)
+			var rs := (2.4 if k == PickupManager.KIND_CHEST else 1.9) * (0.9 + 0.1 * pulse) * (1.6 if k == PickupManager.KIND_CHEST and val[i] > 0 else 1.0)
 			var ho := hi * STRIDE
 			hi += 1
 			_halo_buf[ho] = rs;  _halo_buf[ho + 1] = 0.0; _halo_buf[ho + 2] = 0.0;  _halo_buf[ho + 3] = p.x

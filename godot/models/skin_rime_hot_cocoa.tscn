@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_hot_cocoa_Body.mesh.res" id="1_h68wt"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_hot_cocoa_Hood.mesh.res" id="2_r5260"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_hot_cocoa_Spikes.mesh.res" id="3_v5kun"]
+[ext_resource type="ArrayMesh" path="res://models/skin_rime_hot_cocoa_Crystal.mesh.res" id="4_cp8tg"]
+
+[node name="Skin_rime_hot_cocoa" type="Node3D" unique_id=586393726]
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=767917529]
+mesh = ExtResource("1_h68wt")
+
+[node name="Hood" type="MeshInstance3D" parent="." unique_id=972541764]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = ExtResource("2_r5260")
+
+[node name="Spikes" type="MeshInstance3D" parent="." unique_id=1899171863]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+mesh = ExtResource("3_v5kun")
+
+[node name="Crystal" type="MeshInstance3D" parent="." unique_id=716169524]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0.5, -0.05)
+mesh = ExtResource("4_cp8tg")

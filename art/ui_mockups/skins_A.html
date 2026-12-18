@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skins A - row under the chosen wizard</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#0d0f1c;font-family:"Trebuchet MS",sans-serif;color:#202340;user-select:none;-webkit-user-select:none;overflow:hidden}
+.fit{position:relative;overflow:hidden;margin:0 auto}
+.screen{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden}
+button{font-family:inherit;cursor:pointer}
+.park{background:radial-gradient(circle at 82% 20%,#3f6e47 0 70px,transparent 71px),radial-gradient(circle at 90% 30%,#4f8f5a 0 46px,transparent 47px),radial-gradient(ellipse at 10% 86%,#5d93ad 0 150px,transparent 151px),radial-gradient(circle at 6% 16%,#3f6e47 0 80px,transparent 81px),linear-gradient(#6f8f63,#5f7f56)}
+.dim{position:absolute;inset:0;background:rgba(14,16,40,.5)}
+.logo{font:900 40px "Trebuchet MS";color:#fff;letter-spacing:2px;text-shadow:0 4px 0 #202340,4px 0 0 #202340,-4px 0 0 #202340,0 -4px 0 #202340,0 8px 0 #202340,4px 4px 0 #202340,-4px 4px 0 #202340,4px -4px 0 #202340,-4px -4px 0 #202340}
+.logo.sm{font-size:32px}
+.btn{display:flex;align-items:center;justify-content:center;font:900 24px "Trebuchet MS";border-radius:18px;border:4px solid #202340;box-shadow:0 5px 0 #202340;background:#fff;color:#202340;cursor:pointer}
+.btn.play{background:#8fd16a}
+.btn.off{background:#d9d9d9;color:#8a8a8a;border-color:#7a7a7a;box-shadow:0 5px 0 #7a7a7a;cursor:default}
+.btn.gold{background:#ffd23f}
+.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #202340}
+.pill{display:inline-block;font:900 9px "Trebuchet MS";letter-spacing:2px;background:#ffd23f;color:#202340;border-radius:999px;padding:2px 9px}
+.pill.cy{background:#53ecff}
+.lk{display:inline-block;position:relative;width:1.3em;height:.95em;background:#ffd23f;border:.2em solid #202340;border-radius:.25em;margin-top:.7em;vertical-align:middle}
+.lk:before{content:"";position:absolute;left:.05em;top:-.95em;width:.75em;height:.75em;border:.2em solid #202340;border-bottom:0;border-radius:.5em .5em 0 0}
+.lk:after{content:"";position:absolute;left:.4em;top:.2em;width:.2em;height:.25em;background:#202340;border-radius:.1em}
+.badge{position:absolute;width:34px;height:34px;border-radius:50%;background:#ffd23f;border:3px solid #202340;box-shadow:0 3px 0 #202340;display:grid;place-items:center;font-size:10px;line-height:1;z-index:3}
+.badge .lk{margin-top:.55em}
+.bar{height:14px;border-radius:7px;background:#3a3f66;border:2px solid #0f1128;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(#7cf3ff,#2fc4e0)}
+.bar.gd i{background:linear-gradient(#ffe27a,#ffb703)}
+.coin{display:inline-block;width:1em;height:1em;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3a0,#ffd23f 45%,#e0a010);border:.12em solid #202340;vertical-align:-.17em}
+/* thumbnails of a skin (stand-in art = recoloured base render) */
+.th{position:relative;display:grid;place-items:end center;overflow:hidden;background:linear-gradient(#2b3150,#252a4a);border-radius:12px}
+.th img{display:block;height:100%;width:auto;max-width:none}
+.th.lockd img{filter:brightness(0) opacity(.5)!important}
+.th .sw{position:absolute;left:0;right:0;bottom:4px;display:flex;justify-content:center;gap:4px}
+.th .sw i{width:9px;height:9px;border-radius:50%;border:2px solid #0f1128}
+.th.lockd:after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 60%,rgba(255,255,255,.08),transparent 60%)}
+/* focus ring: bright cyan + white halo, plus bobbing pointer */
+.foc{outline:4px solid #53ecff;outline-offset:3px;box-shadow:0 0 0 7px rgba(255,255,255,.9),0 0 26px 6px rgba(83,236,255,.8)!important;z-index:5}
+.keys{display:flex;align-items:center;gap:6px;font:700 13px "Trebuchet MS";color:#e6ebff}
+.keys b{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 6px;border-radius:7px;background:#fff;color:#202340;border:2px solid #202340;box-shadow:0 2px 0 #202340;font:900 13px "Trebuchet MS"}
+.keys span{margin:0 8px 0 2px;opacity:.9}
+.mock{position:absolute;left:12px;bottom:6px;font:600 10px "Segoe UI",sans-serif;color:rgba(255,255,255,.45)}
+.title{position:absolute;top:14px;width:100%;text-align:center}
+.row{position:absolute;left:41px;top:78px;display:flex;gap:14px}
+.wc{position:relative;width:188px;height:262px;border-radius:18px;background:#2b3150;border:4px solid #3a3f66;overflow:hidden;color:#fff;text-align:center;flex:none;cursor:pointer}
+.wc .pic{height:170px;display:grid;place-items:end center;padding-bottom:4px;position:relative;background:linear-gradient(#2b3150,#252a4a)}
+.wc .pic img{height:158px}
+.wc .num{position:absolute;left:10px;top:6px;font:900 15px "Trebuchet MS";opacity:.45}
+.wc .el{font:900 12px "Trebuchet MS";letter-spacing:2px;color:var(--c);margin-top:7px}
+.wc .nm{font:900 26px "Trebuchet MS";line-height:1.1}
+.wc .sk{font:700 12px "Trebuchet MS";opacity:.85;margin-top:2px}
+.wc.sel{border-color:var(--c);box-shadow:0 0 26px var(--c);transform:translateY(-6px)}
+.wc.lock{background:#232845}.wc.lock .pic img{filter:brightness(0) opacity(.5)}.wc.lock .el,.wc.lock .nm{opacity:.55}
+.wc .badge{right:8px;top:8px}
+.panel{position:absolute;left:41px;right:41px;top:358px;height:244px;border-radius:20px;background:#1a1d3a;border:4px solid var(--c);box-shadow:0 0 22px rgba(0,0,0,.4),0 0 14px var(--c)}
+.panel:before{content:"";position:absolute;left:84px;top:-18px;border:14px solid transparent;border-bottom-color:var(--c);border-top:0}
+.ph{position:absolute;left:18px;top:10px;color:#fff;font:900 13px "Trebuchet MS";letter-spacing:3px}
+.ph b{color:var(--c)}
+.skins{position:absolute;left:16px;top:36px;display:flex;gap:10px}
+.sk-t{position:relative;width:128px;height:190px;border-radius:14px;background:#2b3150;border:3px solid #3a3f66;color:#fff;text-align:center;cursor:pointer;overflow:visible}
+.sk-t margin:6px;border-radius:9px;height:112px!important}
+.sk-t .nm{font:900 14px "Trebuchet MS";margin-top:2px;line-height:1.15;height:34px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.sk-t .st{position:absolute;left:6px;right:6px;bottom:6px;height:22px;border-radius:11px;font:900 10px "Trebuchet MS";letter-spacing:1px;display:flex;align-items:center;justify-content:center;gap:5px}
+.st.eq{background:#ffd23f;color:#202340}.st.ow{background:#8fd16a;color:#202340}.st.lc{background:#171a35;border:2px solid #ffd23f;color:#ffd23f}
+.sk-t.picked{border-color:#fff}
+.sk-t.lockd .nm{opacity:.6}
+.sk-t .badge{right:-8px;top:-8px;width:30px;height:30px}
+.detail{position:absolute;left:560px;right:18px;top:36px;bottom:14px;border-radius:14px;background:#232845;border:2px solid #3a3f66;padding:12px 16px;color:#fff}
+.detail .n{font:900 26px "Trebuchet MS";line-height:1}
+.detail .n small{font:900 11px "Trebuchet MS";letter-spacing:2px;color:var(--c);margin-left:8px}
+.detail .l{font:700 13px "Trebuchet MS";opacity:.8;margin:4px 0 8px}
+.detail .a{background:#171a35;border:2px solid #ffd23f;border-radius:12px;padding:8px 12px 9px}
+.detail .a .c{font:900 15px "Trebuchet MS";margin:5px 0 7px;line-height:1.2}
+.detail .a .v{font:900 12px "Trebuchet MS";color:#53ecff;margin-top:4px;display:flex;justify-content:space-between}
+.detail .a.ok{border-color:#8fd16a}
+.detail .eqb{position:absolute;right:16px;top:12px;width:150px;height:44px;font-size:17px;border-radius:14px;box-shadow:0 4px 0 #202340}
+.foot .back{position:absolute;left:41px;bottom:16px;width:210px;height:76px}
+.foot .go{position:absolute;left:50%;bottom:16px;width:380px;margin-left:-190px;height:84px;font-size:32px}
+.foot .kc{position:absolute;right:41px;bottom:22px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+</style></head><body>
+<div class="fit"><div class="screen park" id="a"></div></div>
+<script>
+var W=[
+ {id:'orbit',name:'Orbit',el:'ARCANE',col:'#53ecff',ds:'Magic Bolt · Echo: 5th cast repeats',open:1,eq:1,
+  skins:[
+   {id:'librarian',name:'Librarian',look:'Cardigan, book-stack hat, quill staff',ach:'Win a run as Orbit',st:'own',eq:1,cols:['#c98a5a','#e8d9b0','#7a4a2a'],f:'hue-rotate(150deg) saturate(.7) brightness(1.05)'},
+   {id:'stargazer',name:'Stargazer',look:'Deep blue robe, constellations, telescope staff',ach:'Trigger Arcane Echo 200 times in one run',have:'120',need:'200',pct:60,cols:['#1b2a6b','#ffe27a','#8fb4ff'],f:'hue-rotate(-40deg) saturate(1.3) brightness(.7)'},
+   {id:'clockmaker',name:'Clockmaker',look:'Brass gears, orbiting pocket watch',ach:'Win with 3 evolved spells',have:'1',need:'3',pct:33,cols:['#c9a24a','#7a5a22','#f3e2a8'],f:'hue-rotate(95deg) saturate(1.4) brightness(1.05)'}]},
+ {id:'kiln',name:'Kiln',el:'FIRE',col:'#ff7a4d',ds:'Fireball · Burn spreads',open:1,
+  skins:[
+   {id:'blacksmith',name:'Blacksmith',look:'Leather apron, tongs, soot marks',ach:'Win a run as Kiln',st:'own',cols:['#7a4a2a','#3b3b44','#c9c9d4'],f:'sepia(.6) saturate(.8) brightness(.8)'},
+   {id:'volcano_heart',name:'Volcano Heart',look:'Cracked black rock robe, lava seams',ach:'Have 40 enemies burning at once',have:'27',need:'40',pct:68,cols:['#23202a','#ff5a1f','#ffb703'],f:'hue-rotate(-20deg) saturate(1.6) brightness(.55) contrast(1.2)'},
+   {id:'birthday_candle',name:'Birthday Candle',look:'Striped wax robe, lit wick on the hat',ach:'Survive 10:00 without picking a fire spell',have:'6:20',need:'10:00',pct:63,cols:['#ff8fc0','#fff3d6','#ffd23f'],f:'hue-rotate(300deg) saturate(.9) brightness(1.2)'}]},
+ {id:'rime',name:'Rime',el:'FROST',col:'#8fd3ff',ds:'Frost Nova · Chill lasts 50% longer',open:1,
+  skins:[
+   {id:'snowed_in',name:'Snowed In',look:'Huge scarf, earmuffs, icicle staff',ach:'Win a run as Rime',have:'0',need:'1',pct:0,cols:['#d9564a','#f4f8ff','#8fd3ff'],f:'hue-rotate(160deg) saturate(.8) brightness(1.15)'},
+   {id:'glacier_king',name:'Glacier King',look:'Robe carved from ice, frozen crown',ach:'Have 60 enemies chilled at once',have:'38',need:'60',pct:63,cols:['#2b7fd1','#bfefff','#ffffff'],f:'hue-rotate(10deg) saturate(1.5) brightness(1.1)'},
+   {id:'hot_cocoa',name:'Hot Cocoa',look:'Cosy sweater, steaming mug staff',ach:'Finish a run without dropping below half health',have:'—',need:'1 run',pct:0,cols:['#8a4a2a','#f4e3c8','#e24b4b'],f:'sepia(.9) hue-rotate(-20deg) saturate(1.2)'}]},
+ {id:'clover',name:'Clover',el:'NATURE',col:'#7ee08a',ds:'Thornline · Regen 1 HP/s',open:1,
+  skins:[
+   {id:'gardener',name:'Gardener',look:'Straw hat, watering can, muddy boots',ach:'Win a run as Clover',have:'0',need:'1',pct:0,cols:['#e6c35a','#4f8f3a','#7a4a2a'],f:'hue-rotate(-60deg) saturate(1.1) brightness(1.1)'},
+   {id:'mushroom_cap',name:'Mushroom Cap',look:'Giant toadstool hat, mossy cloak',ach:'Heal 5,000 health in one run',have:'3,120',need:'5,000',pct:62,cols:['#d92f2f','#fff3d6','#4f6f2a'],f:'hue-rotate(-130deg) saturate(1.5)'},
+   {id:'scarecrow',name:'Scarecrow',look:'Patchwork robe, crow on the shoulder',ach:'Kill the boss without being hit during the fight',have:'0',need:'1',pct:0,cols:['#b98a3a','#3a3a46','#8a5a3a'],f:'sepia(.8) saturate(1.1) brightness(.9)'}]},
+ {id:'volt',name:'Volt',el:'STORM',col:'#ffe339',ds:'Chain Spark · Quickstep: +15% speed',open:0,need:'Fuse 3 spells in one run',
+  skins:[
+   {id:'courier',name:'Courier',look:'Running gear, satchel, bolt cap',ach:'Win a run as Volt',have:'0',need:'1',pct:0,cols:['#ff7a4d','#2f3b5c','#ffe339'],f:'hue-rotate(-40deg) saturate(1.2)'},
+   {id:'thundercloud',name:'Thundercloud',look:'Dark cloud robe, rain off the hem',ach:'Keep Quickstep active 60 s in total in one run',have:'41 s',need:'60 s',pct:68,cols:['#4a4f66','#9aa4c8','#53ecff'],f:'grayscale(.7) brightness(.75)'},
+   {id:'tin_rod',name:'Tin Rod',look:'Dented armour, lightning rod helmet',ach:'Kill 100 enemies with a single chain cast',have:'64',need:'100',pct:64,cols:['#aab2c4','#6b7388','#ffe339'],f:'grayscale(.9) brightness(1.1)'}]},
+ {id:'dusk',name:'Dusk',el:'MOON',col:'#aeffdb',ds:'Moon Glaive · Second Orbit',open:0,need:'Evolve 3 different spells',
+  skins:[
+   {id:'night_owl',name:'Night Owl',look:'Feathered cloak, big round glasses',ach:'Win a run as Dusk',have:'0',need:'1',pct:0,cols:['#8a6a4a','#f4e3c8','#ffd23f'],f:'sepia(.7) hue-rotate(10deg)'},
+   {id:'eclipse',name:'Eclipse',look:'Black robe, burning gold rim, dark-sun halo',ach:'Hit 30 enemies with one glaive throw',have:'18',need:'30',pct:60,cols:['#14141f','#ffb703','#ff7a1f'],f:'brightness(.45) contrast(1.4) sepia(.4)'},
+   {id:'sleepwalker',name:'Sleepwalker',look:'Nightgown, nightcap, pillow under one arm',ach:'Win a run on every map',have:'3',need:'6',pct:50,cols:['#cdd8ff','#8fa0e0','#fff3d6'],f:'hue-rotate(60deg) saturate(.6) brightness(1.25)'}]}
+];
+var DEF=function(w){return {id:'default',name:'Default',look:'The classic '+w.name,ach:'Always available',st:'own',def:1,cols:[w.col,'#fff','#202340'],f:'none'}};
+W.forEach(function(w){w.all=[DEF(w)].concat(w.skins);w.skins.forEach(function(s){if(s.st==='own'){s.pct=100}});
+ w.eqIdx=0;w.all.forEach(function(s,i){if(s.eq)w.eqIdx=i});w.all[w.eqIdx].eq=1});
+function owned(w,s){return s.st==='own'}
+function ownedCount(){var n=0;W.forEach(function(w){w.skins.forEach(function(s){if(s.st==='own')n++})});return n}
+function th(w,s,h,lockOn){var lk=!owned(w,s)&&lockOn!==false;
+ return '<div class="th'+(lk?' lockd':'')+'" style="height:'+h+'px"><img src="img/wiz_'+w.id+'.png" alt="" style="height:'+h+'px;'+(lk?'':'filter:'+s.f)+'">'+(lk?'<div class="sw">'+s.cols.map(function(c){return '<i style="background:'+c+'"></i>'}).join('')+'</div>':'')+'</div>'}
+function prog(s){return '<div class="bar"><i style="width:'+Math.max(s.pct,3)+'%"></i></div>'}
+function keys(arr){return '<div class="keys">'+arr.map(function(k){return '<b>'+k[0]+'</b><span>'+k[1]+'</span>'}).join('')+'</div>'}
+function fit(){var s=Math.min(innerWidth/1280,innerHeight/720);var f=document.querySelector('.fit');f.style.width=1280*s+'px';f.style.height=720*s+'px';f.firstElementChild.style.transform='scale('+s+')'}
+addEventListener('resize',fit);
+
+var sw=0,sk=2; /* selected wizard, focused skin index (0=default) */
+var focusRow='skin'; /* 'wiz' or 'skin' */
+function render(){
+ var w=W[sw],s=w.all[sk];
+ var cards=W.map(function(x,i){var lock=!x.open,ci=x.all[x.eqIdx];
+  return '<div class="wc '+(lock?'lock':'unl')+(i==sw?' sel':'')+(focusRow=='wiz'&&i==sw?' foc':'')+'" style="--c:'+x.col+'" data-w="'+i+'"><div class="pic"><span class="num">'+(i+1)+'</span><img src="img/wiz_'+x.id+'.png" alt="" style="'+(lock?'':'filter:'+ci.f)+'">'+(lock?'<div class="badge"><span class="lk"></span></div>':'')+'</div><div class="el">'+x.el+'</div><div class="nm">'+x.name+'</div>'+(lock?'<div class="sk">'+x.need+'</div>':'<div class="sk">Skin: '+ci.name+'</div>')+'</div>'}).join('');
+ var tiles=w.all.map(function(t,i){var ow=owned(w,t),f=(focusRow=='skin'&&i==sk);
+  return '<div class="sk-t'+(f?' foc':'')+(i==sk?' picked':'')+(ow?'':' lockd')+'" data-s="'+i+'">'+(ow?'':'<div class="badge"><span class="lk"></span></div>')+th(w,t,112)+'<div class="nm">'+t.name+'</div><div class="st '+(t.eq?'eq':ow?'ow':'lc')+'">'+(t.eq?'EQUIPPED ✓':ow?'OWNED':(t.have+' / '+t.need))+'</div></div>'}).join('');
+ var ow=owned(w,s);
+ var det='<div class="n">'+s.name+'<small>'+(s.def?'DEFAULT':'SKIN')+'</small></div><div class="l">'+s.look+'</div>'+
+  (ow?'<div class="a ok"><span class="pill" style="background:#8fd16a">UNLOCKED</span><div class="c">'+(s.def?'Always available':s.ach)+'</div></div>':'<div class="a"><span class="pill">TO UNLOCK</span><div class="c">'+s.ach+'</div>'+prog(s)+'<div class="v"><span>Best so far</span><span>'+s.have+' / '+s.need+'</span></div></div>')+
+  '<button class="btn eqb '+(s.eq?'gold':ow?'play':'off')+'">'+(s.eq?'EQUIPPED ✓':ow?'EQUIP':'LOCKED')+'</button>';
+ document.getElementById('a').innerHTML='<div class="dim"></div><div class="title"><span class="logo sm">CHOOSE YOUR WIZARD</span></div><div class="row">'+cards+'</div>'+
+  '<div class="panel" style="--c:'+w.col+'"><div class="ph"><b>'+w.name.toUpperCase()+'</b> · SKINS <span style="opacity:.55;letter-spacing:1px;margin-left:8px">'+w.all.filter(function(t){return owned(w,t)}).length+' / 4 unlocked</span></div><div class="skins">'+tiles+'</div><div class="detail">'+det+'</div></div>'+
+  '<div class="foot"><div class="btn back">BACK</div><div class="btn play go">START RUN</div><div class="kc">'+keys([['A / D','move'],['W / S','wizards \u2194 skins']])+keys([['SPACE','pick / equip'],['CLICK','same']])+'</div></div><div class="mock">Mock art: recoloured base wizard renders. Real skin renders come from the 3D models.</div>';
+ [].forEach.call(document.querySelectorAll('[data-w]'),function(e){e.onclick=function(){sw=+e.dataset.w;sk=W[sw].eqIdx;focusRow='wiz';render()}});
+ [].forEach.call(document.querySelectorAll('[data-s]'),function(e){e.onclick=function(){sk=+e.dataset.s;focusRow='skin';render()}});
+}
+addEventListener('keydown',function(e){var k=e.key.toLowerCase(),w=W[sw];
+ if(k=='a'||k=='arrowleft'){if(focusRow=='wiz'){sw=(sw+5)%6;sk=W[sw].eqIdx}else sk=(sk+3)%4}
+ else if(k=='d'||k=='arrowright'){if(focusRow=='wiz'){sw=(sw+1)%6;sk=W[sw].eqIdx}else sk=(sk+1)%4}
+ else if(k=='w'||k=='arrowup'){focusRow='wiz'}else if(k=='s'||k=='arrowdown'){if(W[sw].open)focusRow='skin'}
+ else if(k==' '||k=='enter'){if(focusRow=='skin'&&owned(w,w.all[sk])){w.all.forEach(function(t){t.eq=0});w.all[sk].eq=1;w.eqIdx=sk}}
+ render()});
+fit();render();
+</script></body></html>

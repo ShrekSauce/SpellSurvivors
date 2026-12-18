@@ -4,7 +4,12 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 // open, y = random. The instance basis' -Z is the enemy's facing: eyes only show to a camera in front of them.
 uniform float t = 0.0;
 uniform vec3 center = vec3(0.0);
-uniform float blast = 0.0;         // 0..1 after the shockwave: everything is thrown away from `center`
+uniform float bt = -1.0;           // seconds since the staff fired (negative before)
+// The blast front is a fast ring: radius F(t) = 30.6 * (1 - (1 - t / 0.42)^3); this is its inverse (when it reaches distance d).
+float hit_time(float d) {
+	float x = clamp(1.0 - d / 30.6, 0.0, 1.0);
+	return 0.42 * (1.0 - pow(x, 1.0 / 3.0));
+}
 uniform float energy = 3.0;
 uniform vec3 col : source_color = vec3(1.0, 0.04, 0.02);
 uniform float dist_fade = 0.03;
@@ -21,8 +26,9 @@ void vertex() {
 	dir.y = 0.0;
 	float dd = length(dir);
 	dir /= max(dd, 0.01);
-	float b = 1.0 - pow(1.0 - clamp(blast, 0.0, 1.0), 3.0);
-	c += dir * b * (10.0 + cu.y * 8.0) + vec3(0.0, b * (2.5 + cu.y * 3.0) * (1.0 - b * 0.4), 0.0);
+	float lt = bt > 0.0 ? max(bt - hit_time(dd), 0.0) : 0.0;   // time since the wave front passed (matches the bodies)
+	float push = (1.0 - exp(-lt * 5.0)) * (7.0 + cu.y * 6.0);
+	c += dir * push + vec3(0.0, max(0.0, (4.0 + cu.y * 3.0) * lt - 7.0 * lt * lt) + 0.0, 0.0);
 	float on = t - cu.x;
 	float a = smoothstep(0.0, 0.05, on);
 	a *= on < 0.45 ? 0.45 + 0.55 * step(0.0, sin(on * 70.0 + cu.y * 40.0)) : 1.0;
@@ -32,7 +38,7 @@ void vertex() {
 	vec3 vdir = CAMERA_POSITION_WORLD - c;
 	float d = length(vdir);
 	a *= smoothstep(-0.15, 0.5, dot(fwd, vdir / max(d, 0.01)));
-	a *= exp(-d * dist_fade) * (1.0 - hide) * (1.0 - smoothstep(0.1, 0.45, blast));
+	a *= exp(-d * dist_fade) * (1.0 - hide) * (1.0 - smoothstep(0.0, 0.07, lt));   // the eyes snuff out as the wave hits
 	v_a = a;
 	v_core = 1.0;
 	vec3 right = INV_VIEW_MATRIX[0].xyz;

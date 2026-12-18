@@ -31,7 +31,7 @@ func flash(color: Color, strength: float) -> void:
 
 func _on_hurt(player_id: int, amount: float, _dir: Vector2) -> void:
 	if player_id == local_player:
-		flash(HURT, clampf(0.55 + amount * 0.02, 0.55, 0.95))
+		flash(HURT, clampf(0.4 + amount * 0.01, 0.4, 0.65))   # QA: at 0.95 repeated hits turned the whole screen (HUD included) red in late game
 
 func _on_wind(player_id: int, _pos: Vector2) -> void:
 	if player_id == local_player:
