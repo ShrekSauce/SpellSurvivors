@@ -90,6 +90,7 @@ extends Node
 ##   --netgod        host: every wizard is invulnerable (the forced down still happens)
 ##   --stress=N      host: N enemies at once, waves off, kept topped up (bandwidth test)
 ##   --net-test=S    quit after S sim seconds with a NETTEST summary line (tools/net_test.sh)
+##   --lootshot=<dir>  both peers (with --net-test): the host opens one elite chest at 3 s, each peer saves its own reel (spinning, then the result) into <dir>
 ##   --netshots=<dir>  client: saves net_client_view.png, net_levelup_waiting.png and net_downed.png into <dir>
 
 const STRESS_MEASURE_SECONDS := 4.0
@@ -1376,12 +1377,22 @@ var _down_slot := 1
 var _endless_at := -1.0          # --endless-at=S (host): at S sim seconds the final boss "falls" and the prompt opens; 3 s later the host keeps going
 var _net_test := 0.0
 var _netshots := ""
+var _lootshot := ""      # --lootshot=<dir> (two rendered instances: the shared chest reel, one shot per peer)
 var _shots_done := {}
 var _shot_busy := false
 var _nt := {"picks": 0, "downed": 0, "revived": 0, "enemy_checks": 0, "enemy_bad": 0, "max_diff": 0, "client_hp_seen": 0}
 var _nt_next_check := 0
 var _net_fx := false     # --net-fx: the host stages a centipede, a broodmother, the goblin and a gold rush; both sides count what they see
 var _nev := {}
+
+func _nev_chest(pid: int, items: Array, src: String) -> void:
+	if pid == Sim.local_player_id:
+		_nev["chest_%s" % src] = _nev.get("chest_%s" % src, 0) + 1
+		_nev["chest_items_%s" % src] = items.size()
+
+func _nev_pick(pid: int, kind: String, _cards: Array) -> void:
+	if pid == Sim.local_player_id:
+		_nev["pick_%s" % kind] = _nev.get("pick_%s" % kind, 0) + 1
 
 func _net_setup() -> void:
 	var god := false
@@ -1410,8 +1421,13 @@ func _net_setup() -> void:
 			Sim.map_event_started.connect(func(k, _p, _d): _nev["started_%d" % k] = _nev.get("started_%d" % k, 0) + 1)
 			Sim.map_event_ended.connect(func(k, _p, o): _nev["ended_%d_%d" % [k, o]] = _nev.get("ended_%d_%d" % [k, o], 0) + 1)
 			Sim.enemy_burst.connect(func(_p, k, _s): _nev["burst_%d" % k] = _nev.get("burst_%d" % k, 0) + 1)
+			# shared loot (2026-12-18): what reaches THIS peer's own wizard
+			Sim.chest_opened.connect(_nev_chest)
+			Sim.pick_offered.connect(_nev_pick)
 		elif a.begins_with("--netshots="):
 			_netshots = a.substr(11)
+		elif a.begins_with("--lootshot="):
+			_lootshot = a.substr(11)
 	if Net.netbot:
 		_netbot = AutoBot.new(true, Net.run_seed + Net.my_slot * 101)
 		_netbot.player_id = Net.my_slot
@@ -1468,7 +1484,7 @@ func _physics_process(_delta: float) -> void:
 		var tp := _net_tome1.split(":")
 		_net_tome1 = ""
 		Sim.dev_give_tome(Sim.players[1], tp[0], int(tp[1]) if tp.size() > 1 else 1)
-	if _net_test > 0.0 or _netshots != "":
+	if _net_test > 0.0 or _netshots != "" or _lootshot != "":
 		_net_checks()
 
 func _net_bot_step() -> void:
@@ -1520,6 +1536,8 @@ func _net_checks() -> void:
 		_net_fx_step(t)
 	if _netshots != "" and Net.is_client() and not _shot_busy:
 		_net_shots(t)
+	if _lootshot != "":
+		_loot_shots(t)
 	if _net_test > 0.0 and (t >= _net_test or Sim.run_state != Sim.RunState.RUNNING):
 		_net_test = 0.0
 		_net_finish()
@@ -1545,6 +1563,27 @@ func _net_shots(t: float) -> void:
 				_take_net_shot("down", "net_downed.png", 0.1)
 				break
 
+## --lootshot: the host opens one chest; every peer's own reel is captured while it spins and again on the result view.
+func _loot_shots(t: float) -> void:
+	if Net.is_host() and t > 3.0 and not _shots_done.has("loot_open"):
+		_shots_done["loot_open"] = true
+		Sim.open_chest(0, "elite", 3)
+	var who := "host" if Net.is_host() else "client"
+	if _shot_busy or Sim.current_chest(Net.my_slot).is_empty():
+		return
+	if not _shots_done.has("loot_spin"):
+		_shots_done["loot_spin"] = true
+		_shot_busy = true
+		await get_tree().create_timer(1.7).timeout
+		await _save(_lootshot.path_join("coop_loot_%s_spin.png" % who))
+		_shot_busy = false
+	elif not _shots_done.has("loot_result"):
+		_shots_done["loot_result"] = true
+		_shot_busy = true
+		await get_tree().create_timer(3.6).timeout
+		await _save(_lootshot.path_join("coop_loot_%s_result.png" % who))
+		_shot_busy = false
+
 func _take_net_shot(key: String, file: String, delay: float) -> void:
 	_shots_done[key] = true
 	_shot_busy = true
@@ -1566,6 +1605,14 @@ func _net_fx_step(t: float) -> void:
 		elif em.defs[em.type[i]].display_name == "Brood Mite":
 			_nev["mite_seen"] = 1
 	_nev["seg_max"] = maxi(_nev.get("seg_max", 0), segs)
+	_nev["gold_peak"] = maxi(_nev.get("gold_peak", 0), Sim.gold)
+	var mine: PlayerState = Sim.players.get(Net.my_slot)
+	if mine != null and Net.my_slot == 1 and mine.max_hp > 0.0:
+		var frac := mine.hp / mine.max_hp
+		if frac <= 0.25:
+			_nev["hp_low_seen"] = 1
+		elif _nev.has("hp_low_seen") and frac >= 0.45:
+			_nev["hp_healed_seen"] = 1
 	if not Net.is_host() or Sim.run_state != Sim.RunState.RUNNING:
 		return
 	var me: PlayerState = Sim.players.get(0)
@@ -1586,6 +1633,35 @@ func _net_fx_step(t: float) -> void:
 	if t > 52.0 and not _nev.has("rush"):
 		_nev["rush"] = 1
 		Sim.map_events.force(MapEventManager.Kind.GOLD_RUSH)
+	_net_loot_step(t, me)
+
+## Host side of the shared-loot staging (tools/net_fx_test.sh): a chest and a blessing triggered by the host's wizard, then by the
+## client's, a big coin pile and a heart taken by the host's wizard while the client is hurt. Each peer's counters are in _nev.
+func _net_loot_step(t: float, me: PlayerState) -> void:
+	var other: PlayerState = Sim.players.get(1)
+	if other == null:
+		return
+	if t > 16.0 and not _nev.has("l_chest0"):
+		_nev["l_chest0"] = 1
+		Sim.open_chest(0, "hostchest", 3)
+	if t > 22.0 and not _nev.has("l_chest1"):
+		_nev["l_chest1"] = 1
+		Sim.open_chest(1, "clientchest", 3)
+	if t > 28.0 and not _nev.has("l_shrine0"):
+		_nev["l_shrine0"] = 1
+		Sim._on_shrine_charged(0, 0)
+	if t > 34.0 and not _nev.has("l_shrine1"):
+		_nev["l_shrine1"] = 1
+		Sim._on_shrine_charged(0, 1)
+	if t > 40.0 and not _nev.has("l_gold"):
+		_nev["l_gold"] = 1
+		Sim.pickups.spawn(me.pos, 777, Sim.rng_loot, PickupManager.KIND_GOLD)
+	if t > 44.0 and not _nev.has("l_hurt"):
+		_nev["l_hurt"] = 1
+		other.hp = other.max_hp * 0.2
+	if t > 46.0 and not _nev.has("l_heart"):
+		_nev["l_heart"] = 1
+		Sim.pickups.spawn(me.pos, 0, Sim.rng_loot, PickupManager.KIND_FOOD)
 
 func _net_finish() -> void:
 	if _net_fx:

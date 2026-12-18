@@ -93,6 +93,9 @@ func _run() -> void:
 	if "--livesonly" in OS.get_cmdline_user_args():   # dev: just the co-op lives block
 		_lives_checks()
 		return
+	if "--sharedonly" in OS.get_cmdline_user_args():   # dev: just the co-op shared loot block
+		_shared_loot_checks()
+		return
 	if "--statsonly" in OS.get_cmdline_user_args():   # dev: just the stats overlay data block
 		await _stats_overlay_data()
 		return
@@ -341,6 +344,7 @@ func _run() -> void:
 	await _phase5()
 	await _altar_checks()
 	_lives_checks()
+	_shared_loot_checks()
 	await _movement_tome_checks()
 	await _meta()
 	_skin_checks()
@@ -866,6 +870,307 @@ func _lives_checks() -> void:
 	_sim(3)
 	_check(Sim.run_state == Sim.RunState.DEFEAT and p.alive, "lives: a death with no life left ends the run for everyone")
 
+
+# ================================================================ Co-op shared loot (2026-12-18)
+
+const SHARE_SPOTS := [Vector2(-40, -40), Vector2(40, 40), Vector2(-40, 40), Vector2(40, -40)]
+
+## A co-op run of `n` wizards spread far apart. Wizard i has the spells given by `kits[i]` (default: bolt only).
+func _team(n: int) -> Array:
+	var team: Array = []
+	var p := _setup("orbit", ["bolt"])
+	p.invulnerable = true
+	team.append(p)
+	for i in range(1, n):
+		var q := Sim.add_player(i, "orbit")
+		q.invulnerable = true
+		team.append(q)
+	for i in n:
+		team[i].pos = SHARE_SPOTS[i]
+		team[i].prev_pos = SHARE_SPOTS[i]
+	return team
+
+func _close_all(team: Array) -> void:
+	for pl in team:
+		if not Sim.current_chest(pl.id).is_empty():
+			Sim.close_chest(pl.id)
+		elif not Sim.current_pick(pl.id).is_empty():
+			Sim.pick_card(pl.id, 0)
+
+func _heads(team: Array, key: String) -> int:
+	var n := 0
+	for pl in team:
+		if Sim.head_for(pl.id).has(key):
+			n += 1
+	return n
+
+func _shared_loot_checks() -> void:
+	_check(Sim.PROGRESSION.coop_share_chests and Sim.PROGRESSION.coop_share_shrines and Sim.PROGRESSION.coop_share_pickups, "shared loot: the three switches are config data, all on")
+	# ---- solo is untouched: one entry, the same rolls as a direct roll, the old pause rule
+	var team := _team(1)
+	Sim.rng_loot = SimRng.stream(77, "loot")
+	var direct := Sim.roll_chest(team[0], "elite")
+	team = _team(1)
+	Sim.rng_loot = SimRng.stream(77, "loot")
+	var solo_items := Sim.open_chest(0, "elite")
+	_check(Sim._pending.size() == 1 and solo_items.size() == direct.size() and Sim.paused_for_levelup and Sim.chests_by_source.get("elite", 0) == 1,
+		"solo: a chest is one entry for the opener, the same rolls as before")
+	var solo_ids := solo_items.map(func(c): return c.get("id", ""))
+	team = _team(1)
+	Sim.rng_loot = SimRng.stream(77, "loot")
+	_check(Sim.open_chest(0, "elite").map(func(c): return c.get("id", "")) == solo_ids, "solo: a chest rolls the same items for the same seed (deterministic)")
+	Sim.close_chest(0)
+	team = _team(1)
+	Sim._on_shrine_charged(0, 0)
+	_check(Sim._pending.size() == 1 and _heads(team, "pick") == 1, "solo: a shrine is one blessing pick")
+	Sim.pick_card(0, 0)
+	team = _team(1)
+	Sim.gold = 0
+	Sim.pickups.spawn(team[0].pos, 4, Sim.rng_loot, PickupManager.KIND_GOLD)
+	_sim(30)
+	_check(Sim.gold == 4 and Sim.gold_earned == 4, "solo: a coin pays its value once")
+
+	for n in [2, 4]:
+		var tag := "%dp: " % n
+		# ---- chests: every wizard gets their own reel, same count, own rolls, own build
+		team = _team(n)
+		var extra_spells := ["nova", "chain_spark", "moon_glaive"]
+		for i in range(1, n):
+			team[i].spells.clear()
+			team[i].spells.append(SpellInstance.new(Sim.spell_def(extra_spells[i - 1])))
+			team[i].spells[0].level = 2
+		var opened: Array = []
+		var cb := func(pid, items, source): opened.append([pid, items.size(), source])
+		Sim.chest_opened.connect(cb)
+		Sim.open_chest(0, "elite", -1)
+		Sim.chest_opened.disconnect(cb)
+		_check(opened.size() == n and Sim.paused_for_levelup, tag + "an elite chest opens a reel for every wizard and pauses the run (%d)" % opened.size())
+		var counts := {}
+		var own_ok := true
+		for pl in team:
+			var h := Sim.head_for(pl.id)
+			counts[h.get("items", []).size()] = true
+			for it in h.get("items", []):
+				if it["type"] == "spell_level" and pl.find_spell(it["id"]) == null:
+					own_ok = false
+		_check(counts.size() == 1 and own_ok, tag + "same item count for all (%s) and every item is for something that wizard owns" % str(counts.keys()))
+		var sigs := {}
+		for pl in team:
+			sigs[str(Sim.head_for(pl.id).get("items", []).map(func(c): return c.get("id", "")))] = true
+		_check(sigs.size() > 1, tag + "the rolls are independent (%d different results)" % sigs.size())
+		_check(Sim.chests_by_source.get("elite", 0) == 1, tag + "the chest counts once in the stats")
+		_close_all(team)
+		_check(not Sim.paused_for_levelup and Sim._pending.is_empty(), tag + "everyone closing their reel resumes the run")
+		# ---- champion and goblin chests come through the pickup path the same way
+		team = _team(n)
+		Sim.pickups.spawn(team[n - 1].pos, 1, Sim.rng_loot, PickupManager.KIND_CHEST)
+		_sim(5)
+		var champs := 0
+		for pl in team:
+			var h := Sim.head_for(pl.id)
+			if h.has("chest") and h["source"] == "champion" and h["items"].size() == Sim.CHAMPION_CHEST_ITEMS:
+				champs += 1
+		_check(champs == n, tag + "a champion chest picked up by the LAST wizard gives all %d a 5-item chest (%d)" % [n, champs])
+		_close_all(team)
+		team = _team(n)
+		Sim.pickups.spawn(team[0].pos, Sim.GOBLIN_CHEST_VALUE, Sim.rng_loot, PickupManager.KIND_CHEST)
+		_sim(5)
+		var gobs := 0
+		for pl in team:
+			var h := Sim.head_for(pl.id)
+			if h.has("chest") and h["source"] == "goblin" and h["items"].size() == Sim.GOBLIN_CHEST_ITEMS:
+				gobs += 1
+		_check(gobs == n, tag + "a treasure goblin's chest gives all %d a 3-item chest" % n)
+		_close_all(team)
+		# ---- a bought map chest: the buyer pays once, everyone gets a reel
+		team = _team(n)
+		var price := Sim.chests.cost()
+		Sim.gold = price + 40
+		var bought: Array = []
+		var bcb := func(pos, cost): bought.append(cost)
+		Sim.chest_bought.connect(bcb)
+		team[0].pos = Sim.chests.pos[0]
+		team[0].prev_pos = team[0].pos
+		_sim(int(Sim.chests.hold_time() * 60.0) + 20)
+		Sim.chest_bought.disconnect(bcb)
+		var maps := 0
+		for pl in team:
+			var h := Sim.head_for(pl.id)
+			if h.has("chest") and h["source"] == "map":
+				maps += 1
+		_check(bought == [price] and Sim.gold == 40 and maps == n, tag + "a bought map chest costs %d once (gold left %d) and every wizard gets a reel (%d)" % [price, Sim.gold, maps])
+		_close_all(team)
+		# ---- switches off: the old "belongs to whoever touches it"
+		Sim.PROGRESSION.coop_share_chests = false
+		team = _team(n)
+		Sim.open_chest(0, "elite", 3)
+		_check(_heads(team, "chest") == 1, tag + "chests switch: off = only the opener")
+		_close_all(team)
+		Sim.PROGRESSION.coop_share_chests = true
+		# ---- shrines: every wizard picks their own blessing
+		team = _team(n)
+		Sim._on_shrine_charged(0, 0)
+		var picks := 0
+		var cards_ok := true
+		for pl in team:
+			var h := Sim.head_for(pl.id)
+			if h.get("pick", "") == "shrine":
+				picks += 1
+				cards_ok = cards_ok and h["cards"].size() == 3
+		_check(picks == n and cards_ok and Sim.paused_for_levelup, tag + "a charged shrine gives every wizard their own 3 blessings (%d)" % picks)
+		var before := team.map(func(pl): return pl.damage_mult + pl.area_mult + pl.armor + pl.crit_chance + pl.speed_mult + pl.magnet_radius)
+		_close_all(team)
+		var grew := 0
+		for i in n:
+			var pl: PlayerState = team[i]
+			if pl.damage_mult + pl.area_mult + pl.armor + pl.crit_chance + pl.speed_mult + pl.magnet_radius > before[i]:
+				grew += 1
+		_check(grew == n and not Sim.paused_for_levelup and team[0].shrines_used == 1 and team[n - 1].shrines_used == (1 if n == 1 else 0),
+			tag + "each wizard's pick applies to that wizard (%d of %d), only the charger's shrine count rises" % [grew, n])
+		Sim.PROGRESSION.coop_share_shrines = false
+		team = _team(n)
+		Sim._on_shrine_charged(0, 0)
+		_check(_heads(team, "pick") == 1, tag + "shrines switch: off = only the charger")
+		_close_all(team)
+		Sim.PROGRESSION.coop_share_shrines = true
+		# a real shrine: standing in the ring fills it for everyone
+		team = _team(n)
+		var si := 0
+		team[n - 1].pos = Sim.shrines.pos[si]
+		team[n - 1].prev_pos = team[n - 1].pos
+		_sim(int(ShrineManager.CHARGE_TIME * 60.0) + 30)
+		_check(_heads(team, "pick") == n, tag + "walking the LAST wizard into a shrine ring gives all %d the pick" % n)
+		_close_all(team)
+		# ---- curse shrine: the curse once, the reward for everyone, gold once
+		var ci := -1
+		for i in Sim.shrines.count:
+			if Sim.shrines.kind[i] == ShrineManager.Kind.CURSE:
+				ci = i
+				break
+		var seen := {}
+		for sd in 40:
+			team = _team(n)
+			Sim.rng_obj = SimRng.stream(sd, "objectives")
+			var gold0 := Sim.gold
+			Sim._on_shrine_cursed(ci, 0)
+			var stacks := 0
+			for pl in team:
+				stacks += pl.curse_stacks
+			var chests_n := _heads(team, "chest")
+			if chests_n > 0:
+				seen["chest"] = true
+				_check(chests_n == n and stacks == 1 and Sim.head_for(0)["items"].size() == Sim.CURSE_CHEST_ITEMS, tag + "curse shrine chest: all %d get the 3-item chest, one curse stack in total (%d)" % [n, stacks])
+				_close_all(team)
+			else:
+				seen["gold"] = true
+				var expect := roundi(Sim.CURSE_GOLD * (1.0 + Sim.curse_level()))
+				_check(Sim.gold - gold0 == expect and stacks == 1, tag + "curse shrine gold: %d paid once into the pool, not x%d (%d), one curse stack" % [expect, n, Sim.gold - gold0])
+			if seen.size() == 2 and sd > 8:
+				break
+		_check(seen.has("chest") and seen.has("gold"), tag + "both curse rewards were seen")
+		# ---- gold: one team pool, a coin pays its value once, the end-screen figure does not grow with the team
+		team = _team(n)
+		Sim.gold = 0
+		var summary0 := Sim.run_summary()
+		Sim.pickups.spawn(team[n - 1].pos, 7, Sim.rng_loot, PickupManager.KIND_GOLD)
+		_sim(30)
+		var summary1 := Sim.run_summary()
+		_check(Sim.gold == 7 and Sim.gold_earned == 7 and summary1["gold_picked_up"] == 7, tag + "a coin taken by the last wizard adds its value once to the one team pool (%d)" % Sim.gold)
+		_check(summary1["gold"] == summary0["gold"] and summary1["gold"] == int(Sim.PROGRESSION.gold_for(0, Sim.progress.level, summary1["time"], false) * (1.0 + Sim.curse_level())),
+			tag + "the banked / end-screen gold is the run's figure, not multiplied by the team (%d)" % summary1["gold"])
+		# ---- hearts: every living wizard, each by their own max HP; a falling one is left out
+		team = _team(n)
+		team[0].max_hp = 100.0
+		for i in n:
+			if i > 0:
+				team[i].max_hp = 100.0 + 50.0 * i
+			team[i].hp = team[i].max_hp * 0.4
+		Sim.pickups.spawn(team[0].pos, 0, Sim.rng_loot, PickupManager.KIND_FOOD)
+		_sim(30)
+		var heal_ok := true
+		for i in n:
+			var pl: PlayerState = team[i]
+			heal_ok = heal_ok and absf(pl.hp - pl.max_hp * (0.4 + Sim.PROGRESSION.food_heal)) < 0.01
+		_check(heal_ok, tag + "a heart heals every wizard by 30%% of their own max HP")
+		Sim.PROGRESSION.coop_share_pickups = false
+		team = _team(n)
+		for pl in team:
+			pl.hp = pl.max_hp * 0.4
+		Sim.pickups.spawn(team[0].pos, 0, Sim.rng_loot, PickupManager.KIND_FOOD)
+		_sim(30)
+		_check(absf(team[0].hp - team[0].max_hp * 0.7) < 0.01 and absf(team[n - 1].hp - team[n - 1].max_hp * 0.4) < 0.01, tag + "pickups switch: off = only the collector heals")
+		Sim.PROGRESSION.coop_share_pickups = true
+		# ---- bombs: one blast around every wizard (far apart here), kills the crowd by each
+		team = _team(n)
+		Sim.waves.enabled = false
+		var foes: Array = []
+		for pl in team:
+			foes.append(Sim.enemies.spawn(0, pl.pos + Vector2(2, 0), 0, 1.0))
+		var blasts: Array = []
+		var bbcb := func(pos, r): blasts.append(pos)
+		Sim.bomb_blast.connect(bbcb)
+		Sim.pickups.spawn(team[0].pos, 0, Sim.rng_loot, PickupManager.KIND_BOMB)
+		_sim(30)
+		Sim.bomb_blast.disconnect(bbcb)
+		var alive_left := 0
+		for pl in team:
+			for e in Sim.enemies.count:
+				if Sim.enemies.hp[e] > 0.0 and Sim.enemies.pos[e].distance_to(pl.pos) < 6.0:
+					alive_left += 1
+		_check(blasts.size() == n and alive_left == 0, tag + "a bomb goes off around each of the %d wizards (%d blasts, %d foes left)" % [n, blasts.size(), alive_left])
+		# two wizards standing together are one blast
+		team = _team(n)
+		team[n - 1].pos = team[0].pos + Vector2(2, 0)
+		blasts.clear()
+		Sim.bomb_blast.connect(bbcb)
+		Sim.pickups.spawn(team[0].pos, 0, Sim.rng_loot, PickupManager.KIND_BOMB)
+		_sim(30)
+		Sim.bomb_blast.disconnect(bbcb)
+		_check(blasts.size() == n - 1, tag + "wizards standing together share one blast (%d blasts)" % blasts.size())
+		# ---- magnet: the whole map's gems fly, every gem counts once (XP is already team-wide)
+		team = _team(n)
+		var gems := 0
+		var xps: Array = []
+		var xcb := func(pos, amount, big): xps.append(amount)
+		Sim.xp_collected.connect(xcb)
+		for pl in team:
+			for k in 3:
+				Sim.pickups.spawn(pl.pos + Vector2(12.0 + k, 0), 1, Sim.rng_loot, PickupManager.KIND_XP)   # outside the pickup range
+				gems += 1
+		Sim.pickups.spawn(team[0].pos, 0, Sim.rng_loot, PickupManager.KIND_MAGNET)
+		_sim(240)
+		Sim.xp_collected.disconnect(xcb)
+		_check(xps.size() == gems and Sim.pickups.count_of(PickupManager.KIND_XP) == 0, tag + "a magnet pulls every wizard's gems and each gem is collected once (%d of %d)" % [xps.size(), gems])
+		# ---- a wizard waiting to drop back in still gets the reward, answered after the landing
+		team = _team(n)
+		var q: PlayerState = team[n - 1]
+		q.invulnerable = false
+		q.second_wind_left = 0
+		team[0].invulnerable = true
+		Sim.enemies.hurt_player(q, 9999.0, 0)
+		_sim(2)
+		_check(q.downed, tag + "(setup) the last wizard is waiting to drop back in")
+		Sim.open_chest(0, "elite", 3)
+		Sim._on_shrine_charged(0, 0)
+		var q_head := Sim.head_for(q.id)
+		_check(Sim.head_for(0).has("chest") and q_head.is_empty() and Sim._first_entry(q.id).get("held", false), tag + "the waiting wizard's reel is queued, not shown, while they are down")
+		_check(q.spells[0].level >= 1 and Sim._pending.filter(func(e): return e["player_id"] == q.id).size() == 2, tag + "...with both rewards (chest and blessing) waiting for them")
+		var q_signals: Array = []
+		var qcb := func(pid, items, source): q_signals.append(pid)
+		Sim.chest_opened.connect(qcb)
+		_close_all(team)   # the others answer the chest, then the blessing
+		_close_all(team)
+		_check(not Sim.paused_for_levelup and not q.alive, tag + "the run is not held up for the wizard who is still down")
+		_sim(int(5.0 * 60.0))
+		Sim.chest_opened.disconnect(qcb)
+		_check(q.alive and Sim.paused_for_levelup and Sim.head_for(q.id).has("chest") and q_signals.has(q.id), tag + "after the landing the queued chest is presented to them and the run waits")
+		Sim.close_chest(q.id)
+		_check(Sim.head_for(q.id).get("pick", "") == "shrine", tag + "then the queued blessing")
+		Sim.pick_card(q.id, 0)
+		_check(not Sim.paused_for_levelup and Sim._pending.is_empty(), tag + "and the run resumes when they have answered")
+	Sim.PROGRESSION.coop_share_chests = true
+	Sim.PROGRESSION.coop_share_shrines = true
+	Sim.PROGRESSION.coop_share_pickups = true
 
 # ================================================================ Movement and dodge tomes (2026-12-18)
 

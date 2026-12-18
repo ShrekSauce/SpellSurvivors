@@ -137,7 +137,9 @@ func _ready() -> void:
 	Sim.objective_started.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_title(k, Sim.objectives.grave()), ObjectiveManager.banner_hint(k, Sim.objectives.grave()), OBJ_GOLD, "flag", 1, 2.0))
 	Sim.objective_succeeded.connect(func(k, _pos): _banner.show_text(ObjectiveManager.banner_won(k, Sim.objectives.grave()), "Claim your reward", OBJ_TEAL, "check", 1))
 	Sim.objective_failed.connect(func(k, _pos, reason): if reason != "cancelled": _banner.show_text(ObjectiveManager.banner_lost(k, reason, Sim.objectives.grave()), "", Color("#c9c9d9"), "cross", 1))
-	Sim.curse_shrine_taken.connect(func(_i, _pos, pid, reward): if pid == local_player: _banner.show_text("The curse takes hold", "Tougher foes, richer loot. You found " + ("a chest" if reward == "chest" else "gold"), Color("#c58bff"), "curse", 1))
+	Sim.curse_shrine_taken.connect(_on_curse_taken)
+	Sim.pickup_collected.connect(_on_pickup_cue)
+	Sim.gold_collected.connect(_on_gold_cue)
 	Sim.map_event_started.connect(_on_map_event_started)
 	Sim.map_event_ended.connect(_on_map_event_ended)
 	Sim.endless_started.connect(func(): _banner.show_text("Endless", "Waves grow every minute; the run ends when you fall", Color("#c58bff"), "crown", 2, 2.6))
@@ -379,7 +381,35 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3:
 		_dev.visible = not _dev.visible
 
-func _process(_delta: float) -> void:
+## Co-op shared loot cues (2026-12-18): a heart, magnet or coin that a teammate picked up far from you pulses the matching bit of the HUD
+## (no text). The chest and shrine picks announce themselves with their own pick screens.
+const CUE_FAR := 10.0       # a pickup this far from your wizard (or taken by somebody else) counts as "not mine"
+const CUE_TIME := 0.9
+var _cue := {"hp": 0.0, "xp": 0.0, "gold": 0.0}
+
+func _on_pickup_cue(kind: String, _pos: Vector2, pid: int) -> void:
+	if pid == local_player or Sim.players.size() < 2:
+		return
+	if kind == "food" and Sim.PROGRESSION.coop_share_pickups:
+		_cue["hp"] = CUE_TIME
+	elif kind == "magnet":
+		_cue["xp"] = CUE_TIME
+
+func _on_gold_cue(pos: Vector2, _amount: int) -> void:
+	var me: PlayerState = Sim.players.get(local_player)
+	if me != null and Sim.players.size() > 1 and me.pos.distance_to(pos) > CUE_FAR:
+		_cue["gold"] = CUE_TIME
+
+func _on_curse_taken(_i: int, _pos: Vector2, pid: int, reward: String) -> void:
+	var coop := Sim.players.size() > 1
+	if not coop and pid != local_player:
+		return
+	var team := coop and (reward == "gold" or Sim.PROGRESSION.coop_share_chests)   # the curse is for everybody; so is its reward when shared
+	var who := "Everyone found " if team else ("You found " if pid == local_player else "A teammate found ")
+	_banner.show_text("The curse takes hold", "Tougher foes, richer loot. " + who + ("a chest" if reward == "chest" else "gold"), Color("#c58bff"), "curse", 1)
+
+func _process(delta: float) -> void:
+	_update_cues(delta)
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.007)
 	for g in _glows:   # ready recipes pulse, one-step-away ones glow softly
 		var c: Color = g[0].border_color
@@ -440,6 +470,18 @@ func _process(_delta: float) -> void:
 			Engine.get_frames_per_second(), Sim.enemies.count, Sim.enemies.kills,
 			Sim.tick_usec / 1000.0, Sim.tick]
 
+
+func _update_cues(delta: float) -> void:
+	for k in _cue:
+		_cue[k] = maxf(0.0, _cue[k] - delta)
+	var th: float = _cue["hp"] / CUE_TIME
+	_hp.modulate = Color.WHITE.lerp(Color(0.65, 1.45, 0.8), th * th)
+	var tx: float = _cue["xp"] / CUE_TIME
+	_xp.modulate = Color.WHITE.lerp(Color(1.5, 1.5, 1.7), tx * tx)
+	var tg: float = _cue["gold"] / CUE_TIME
+	_gold_label.pivot_offset = _gold_label.size * 0.5
+	_gold_label.scale = Vector2.ONE * (1.0 + 0.35 * tg)
+	_gold_label.modulate = Color.WHITE.lerp(Color(1.4, 1.2, 0.5), tg)
 
 # ---------------------------------------------------------------- team objective banner + pointer (phase 5)
 

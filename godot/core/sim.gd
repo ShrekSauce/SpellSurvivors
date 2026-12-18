@@ -322,6 +322,7 @@ func start_run(p_seed: int) -> void:
 	_abandoned = false
 	gold = 0
 	gold_earned = 0
+	chests_by_source.clear()
 	player_speed = 7.0 if legacy_tuning else PlayerState.CONFIG.move_speed
 	dash_speed = 24.0 if legacy_tuning else PlayerState.CONFIG.dash_speed
 	map = MapCollision.for_def(load(MAP_PATHS.get(map_id, MAP_PATHS[DEFAULT_MAP])) as MapDef)
@@ -1016,10 +1017,11 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 			gold_earned += g
 			gold_collected.emit(pos, g)
 		PickupManager.KIND_FOOD:
-			if pl:
-				var before := pl.hp
-				pl.hp = minf(pl.max_hp, pl.hp + pl.max_hp * PROGRESSION.food_heal)
-				pl.stats.healed += pl.hp - before
+			for rid in _pickup_recipients(player_id):   # co-op: a heart heals every living wizard, each by their own max HP
+				var hp_pl: PlayerState = players[rid]
+				var before := hp_pl.hp
+				hp_pl.hp = minf(hp_pl.max_hp, hp_pl.hp + hp_pl.max_hp * PROGRESSION.food_heal)
+				hp_pl.stats.healed += hp_pl.hp - before
 			pickup_collected.emit("food", pos, player_id)
 		PickupManager.KIND_MAGNET:
 			pickups.vacuum()
@@ -1029,6 +1031,14 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 			enemies.bomb(c, PROGRESSION.bomb_radius, player_id, PROGRESSION.bomb_elite_damage)
 			pickup_collected.emit("bomb", pos, player_id)
 			bomb_blast.emit(c, PROGRESSION.bomb_radius)
+			var blasted: Array = [c]   # co-op: a bomb also goes off around every other living wizard (centres that overlap are one blast)
+			for rid in _pickup_recipients(player_id):
+				var bp: PlayerState = players[rid]
+				if rid == player_id or blasted.any(func(q): return q.distance_to(bp.pos) < PROGRESSION.bomb_radius * 0.6):
+					continue
+				blasted.append(bp.pos)
+				enemies.bomb(bp.pos, PROGRESSION.bomb_radius, rid, PROGRESSION.bomb_elite_damage)
+				bomb_blast.emit(bp.pos, PROGRESSION.bomb_radius)
 		PickupManager.KIND_FREEZE:
 			enemies.freeze(PROGRESSION.freeze_time)
 			pickup_collected.emit("freeze", pos, player_id)
@@ -1040,6 +1050,20 @@ func _on_pickup_collected(kind: int, amount: int, pos: Vector2, player_id: int) 
 				open_chest(player_id, "champion", CHAMPION_CHEST_ITEMS)
 			else:
 				open_chest(player_id, "elite")
+
+## Who a power pickup collected by `collector` works for: the collector alone in solo (or with sharing off), otherwise every living wizard
+## (the collector first, then id order). Wizards waiting to respawn come back at full HP, so they are left out.
+func _pickup_recipients(collector: int) -> Array:
+	var c: PlayerState = players.get(collector)
+	if c == null:
+		return []
+	if players.size() < 2 or not PROGRESSION.coop_share_pickups:
+		return [collector]
+	var out: Array = []
+	for id in _team_ids(collector):
+		if (players[id] as PlayerState).alive:
+			out.append(id)
+	return out
 
 ## Team XP multiplier: the XP tome and Curse's bonus, averaged over living players (XP is a shared pool).
 func xp_gain() -> float:
@@ -1080,6 +1104,11 @@ func _next_sid() -> int:
 ## The first pending entry of `player_id` (their current level-up / chest / pick), or {}. Every player answers their own
 ## head; with one player this is simply the front of the queue.
 func head_for(player_id: int) -> Dictionary:
+	var e := _first_entry(player_id)
+	return {} if e.get("held", false) else e   # a wizard waiting to respawn has nothing to answer yet
+
+## The first queued entry of `player_id`, shown or not (held entries included).
+func _first_entry(player_id: int) -> Dictionary:
 	for e in _pending:
 		if e["player_id"] == player_id:
 			return e
@@ -1088,7 +1117,10 @@ func head_for(player_id: int) -> Dictionary:
 ## `player_id` -1 = the front of the queue (solo), otherwise that player's head.
 func _head(player_id: int) -> Dictionary:
 	if player_id < 0:
-		return _pending[0] if not _pending.is_empty() else {}
+		for e in _pending:
+			if not e.get("held", false) and is_same(_first_entry(e["player_id"]), e):   # not one held for a wizard who is still falling back in, nor queued behind another
+				return e
+		return {}
 	return head_for(player_id)
 
 ## The level-up currently waiting for a pick: {player_id, level, cards}, or {} if none.
@@ -1110,7 +1142,7 @@ func current_chest(player_id := -1) -> Dictionary:
 func choosing_players() -> Array:
 	var out: Array = []
 	for e in _pending:
-		if not out.has(e["player_id"]):
+		if not out.has(e["player_id"]) and not e.get("held", false):
 			out.append(e["player_id"])
 	return out
 
@@ -1120,9 +1152,15 @@ func _present_next() -> void:
 	var i := 0
 	while i < _pending.size():
 		var head: Dictionary = _pending[i]
-		if not is_same(head_for(head["player_id"]), head) or head.get("shown", false):
+		if not is_same(_first_entry(head["player_id"]), head) or head.get("shown", false):
 			i += 1
 			continue
+		var who: PlayerState = players.get(head["player_id"])
+		if who != null and who.downed:
+			head["held"] = true   # waiting to drop back in: this is answered after the landing (_respawn presents it)
+			i += 1
+			continue
+		head.erase("held")
 		if head.has("chest"):
 			head["shown"] = true
 			paused_for_levelup = true   # chests share the level-up pause: the sim waits for close_chest
@@ -1153,9 +1191,16 @@ func _present_next() -> void:
 			continue
 		_pending.remove_at(i)
 	pending_changed.emit()
-	if _pending.is_empty():
+	var showing := false
+	for e in _pending:
+		if e.get("shown", false):
+			showing = true
+			break
+	if not showing:   # nothing queued, or only picks held for wizards who are still falling back in
+		var was := paused_for_levelup
 		paused_for_levelup = false
-		levelups_cleared.emit()
+		if _pending.is_empty() or was:
+			levelups_cleared.emit()
 
 ## Removes an answered pending entry and presents what comes next.
 func _resolve(entry: Dictionary) -> void:
@@ -1629,11 +1674,47 @@ func open_chest(player_id: int, source := "elite", forced_count := -1) -> Array:
 	if pl == null or not pl.alive:
 		return []
 	chests_by_source[source] = chests_by_source.get(source, 0) + 1
-	var items := roll_chest(pl, source, forced_count)
+	var n := forced_count
+	var recipients := chest_recipients(player_id)
+	if recipients.size() > 1:
+		n = forced_count if forced_count > 0 else chest_item_count(pl, source)   # one tier and count for the whole team (the opener's luck)
+	_chest_dedupe_gold = recipients.size() > 1   # a gold item (nothing left to upgrade) is one team pile: paid into the pool once per chest
+	_chest_gold_paid = false
+	var items := roll_chest(pl, source, n)
 	_pending.append({"player_id": player_id, "chest": true, "items": items, "source": source, "sid": _next_sid()})
-	if not paused_for_levelup:
+	if recipients.size() > 1:
+		for rid in recipients:
+			if rid == player_id:
+				continue
+			var other: PlayerState = players[rid]
+			var other_items := roll_chest(other, source, n)
+			_pending.append({"player_id": rid, "chest": true, "items": other_items, "source": source, "sid": _next_sid(), "shared": true})
+		_chest_dedupe_gold = false
+		_present_next()
+	elif not paused_for_levelup:
 		_present_next()
 	return items
+
+## Who gets a chest `opener` triggered: the opener alone in solo (or with sharing off), otherwise every wizard still in the run, falling or not.
+## The opener's rolls come first, then the others in id order, so the seeded loot stream stays the same on every machine.
+func chest_recipients(opener: int) -> Array:
+	if players.size() < 2 or not PROGRESSION.coop_share_chests:
+		return [opener]
+	return _team_ids(opener)
+
+## `first`, then every other wizard who is alive or waiting to drop back in, in id order.
+func _team_ids(first: int) -> Array:
+	var out: Array = [first]
+	var ids := players.keys()
+	ids.sort()
+	for id in ids:
+		var o: PlayerState = players[id]
+		if id != first and (o.alive or o.downed):
+			out.append(id)
+	return out
+
+var _chest_gold_paid := false
+var _chest_dedupe_gold := false
 
 ## Dismisses the chest being shown. Returns false if there isn't one for this player.
 func close_chest(player_id: int) -> bool:
@@ -1670,8 +1751,10 @@ func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array
 			pool = fresh
 		if pool.is_empty():
 			var amount := roundi(PROGRESSION.chest_gold_fallback * (1.0 + curse_level()))
-			gold += amount
-			gold_earned += amount
+			if not (_chest_dedupe_gold and _chest_gold_paid):
+				gold += amount
+				gold_earned += amount
+			_chest_gold_paid = true
 			items.append({"type": "gold", "id": "gold", "name": "Gold", "desc": "+%d gold" % amount, "amount": amount,
 				"level": 1, "max_level": 1, "rarity": "common"})
 			continue
@@ -1738,9 +1821,10 @@ func _on_shrine_charged(index: int, player_id: int) -> void:
 	var pl: PlayerState = players.get(player_id)
 	if pl:
 		pl.shrines_used += 1
-	_pending.append({"player_id": player_id, "pick": "shrine", "sid": _next_sid()})
-	if not paused_for_levelup:
-		_present_next()
+	var recipients: Array = _team_ids(player_id) if players.size() > 1 and PROGRESSION.coop_share_shrines else [player_id]
+	for rid in recipients:   # co-op: every wizard picks their own blessing (own cards, own rarity rolls)
+		_pending.append({"player_id": rid, "pick": "shrine", "sid": _next_sid()})
+	_present_next()
 
 ## Curse shrine: +1 curse stack for the run (the Curse tome's amount on the player's curse stat: tougher, faster and more
 ## numerous enemies, richer XP and gold) and an immediate reward: a free 3-item chest, or a pile of gold.
@@ -1972,6 +2056,8 @@ func _respawn(pl: PlayerState) -> void:
 	pl.stats.died_at = -1.0
 	_land(pl)
 	player_revived.emit(pl.id, pl.pos)
+	if _first_entry(pl.id).get("held", false):   # rewards that arrived while this wizard was down are answered now
+		_present_next()
 
 ## A player leaves the run for good (network disconnect after the grace period). Their stats stay for the scoreboard
 ## and anything they still had to answer is dropped.

@@ -92,6 +92,17 @@ button{font:inherit;color:inherit;cursor:pointer}
 textarea{width:100%;min-height:58px;resize:vertical;background:#0a161c;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:15px/1.4 var(--body)}
 textarea::placeholder{color:#6f8c93}
 .missing{background:var(--panel-2);border:1px dashed var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.card.hero{grid-template-columns:minmax(0,1fr);max-width:560px;border-left-width:1px}
+.card.none{border-style:dashed;border-left-style:dashed}
+.pic.noimg{aspect-ratio:16/9;min-height:0;border:1px dashed var(--line);margin:10px;border-radius:8px;text-align:center;color:var(--muted)}
+.pic.noimg b{display:block;font:400 20px/1.2 var(--display);letter-spacing:.5px;color:#6f8c93}
+.pic.noimg small{font-size:12px}
+.card .pic:not(.noimg){aspect-ratio:16/9;min-height:0}
+.parents{display:inline-flex;align-items:center;gap:4px;margin-right:8px;vertical-align:middle}
+.parents .ico{width:24px;height:24px;border-radius:6px}
+.parents .glyph{font-size:9px}
+.parents i{font-style:normal;color:var(--muted)}
+.muted{color:var(--muted)}
 .missing p{margin:0;color:var(--muted);font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:3px 10px 3px 4px;font-size:13px}
@@ -155,6 +166,7 @@ BASES.forEach(b => { b.kind = "base"; b.rid = "n_" + b.id; });
 const ITEMS = [...BASES.filter(b => b.status === "new").map(b => ({ id: b.rid, name: b.name, kind: "new spell" })), ...EVOS, ...FUSIONS];
 const NAME = Object.fromEntries(ITEMS.map(i => [i.id, i.name]));
 BASES.forEach(b => { NAME["ideas_" + b.id] = "Ideas for " + b.name; NAME["tome_" + b.id] = "Tome for " + b.name; });
+BASES.forEach((a, i) => { NAME["evoidea_" + a.id] = "Evolution idea for " + a.name; BASES.slice(i + 1).forEach(b => NAME[pairId(a.id, b.id)] = a.name + " + " + b.name + " (no combination yet)"); });
 const ok = id => !!BY[id];
 
 let state = {};      // id -> {verdict, note}
@@ -246,24 +258,31 @@ function noteBox(id, ph) {
   return t;
 }
 function link(bid) { return h("button", { onclick: () => go(bid) }, BY[bid].name); }
+function pairId(a, b) { return "pair_" + [a, b].sort().join("_"); }
+function noImg(label) { return h("div", { class: "pic noimg" }, h("div", null, h("b", null, "No image"), h("small", null, label))); }
+function parents(a, b) { return h("span", { class: "parents" }, icon(BY[a]), b ? h("i", null, "+") : null, b ? icon(BY[b]) : null); }
 function card(it) {
   const v = get(it.id).verdict, c = h("article", { class: "card" + (v ? " v-" + v : ""), "data-id": it.id });
   let pic, recipe, pill;
   if (it.kind === "evo") {
-    pic = it.noshot ? h("div", { class: "pic" }, h("div", { class: "pair" }, icon(BY[it.base])), h("div", { class: "cap" }, "No screenshot yet")) : shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name, null);
-    recipe = h("div", { class: "recipe" }, "Evolution: ", link(it.base), " at max level.");
+    pic = it.noshot ? noImg("No screenshot taken yet") : shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name);
+    recipe = h("div", { class: "recipe" }, parents(it.base), "Evolution: ", link(it.base), " at max level.");
     pill = h("span", { class: "pill" }, "In game · evolution");
   } else {
-    const A = BY[it.a], B = BY[it.b];
-    pic = it.status === "live" && !it.noshot ? shotOr("s_fuse_" + it.slug + ".jpg", it.name, null)
-      : h("div", { class: "pic" }, h("div", { class: "pair" }, icon(A), h("span", null, "+"), icon(B)), h("div", { class: "cap" }, it.noshot ? "No screenshot yet" : "Not built yet, so no screenshot"));
-    recipe = h("div", { class: "recipe" }, "Fusion: ", link(it.a), " + ", link(it.b));
+    pic = it.status === "live" && !it.noshot ? shotOr("s_fuse_" + it.slug + ".jpg", it.name)
+      : noImg(it.status === "live" ? "No screenshot taken yet" : "Not built yet");
+    recipe = h("div", { class: "recipe" }, parents(it.a, it.b), "Fusion: ", link(it.a), " + ", link(it.b));
     pill = it.status === "live" ? h("span", { class: "pill" }, "In game · fusion") : h("span", { class: "pill new" }, "Proposed fusion");
   }
-  const ic = it.kind === "evo" ? h("img", { class: "ico", src: "img/i_evo_" + it.id.slice(2) + ".png", alt: "" })
-    : it.status === "live" ? h("img", { class: "ico", src: "img/i_fusion_" + it.slug + ".png", alt: "" }) : null;
-  c.append(pic, h("div", { class: "body" }, h("div", { class: "head" }, ic, h("h3", null, it.name), pill), recipe,
+  c.append(pic, h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, it.name), pill), recipe,
     h("p", { class: "desc" }, it.desc), verdictRow(it.id, c), noteBox(it.id, "Suggestion: what would you change, rename or swap?")));
+  return c;
+}
+// A box for a pairing (or an evolution) that has nothing designed yet.
+function emptyCard(id, title, recipe, ph) {
+  const c = h("article", { class: "card none", "data-id": id });
+  c.append(noImg("Nothing designed yet"), h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, title), h("span", { class: "pill" }, "Empty")), recipe,
+    h("p", { class: "desc muted" }, "No combination exists for this yet. Leave it blank if there shouldn't be one, or describe what you want."), noteBox(id, ph)));
   return c;
 }
 function shotOr(file, name) {
@@ -303,25 +322,30 @@ function drawMain() {
     h("div", { class: "head" }, h("h2", null, b.name), b.status === "new" ? h("span", { class: "pill new" }, b.maybe ? "New spell · built · maybe" : "New spell · built") : h("span", { class: "pill" }, b.leaving ? "In game · being removed" : "In game")),
     h("p", null, b.desc), h("p", { class: "like" }, "Plays like: " + b.like)));
   main.append(head);
-  if (b.shot) main.append(h("article", { class: "card", style: "grid-template-columns:minmax(0,1fr);max-width:560px" }, shotOr(b.shot, b.name)));
+  main.append(h("article", { class: "card hero" }, b.shot ? shotOr(b.shot, b.name) : noImg("No screenshot of " + b.name + " on its own yet")));
   if (b.status === "new") {
     const c = h("article", { class: "card" + (get(b.rid).verdict ? " v-" + get(b.rid).verdict : ""), style: "grid-template-columns:minmax(0,1fr)" });
     c.append(h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, "Keep " + b.name + " in the game?")), verdictRow(b.rid, c), noteBox(b.rid, "Suggestion: how should it behave, look or be named?")));
     main.append(c);
   }
-  const items = itemsFor(cur), shown = items.filter(i => !onlyOpen || !get(i.id).verdict);
-  main.append(h("div", { class: "sect" }, `Combined with other things (${items.length})`));
-  if (!shown.length) main.append(h("div", { class: "empty" }, items.length ? "All reviewed here. Turn off Hide reviewed to see them again." : "No combinations yet. Add ideas below."));
-  shown.forEach(i => main.append(card(i)));
+  const items = itemsFor(cur), hide = i => onlyOpen && get(i.id).verdict;
+  const evo = items.find(i => i.kind === "evo");
+  main.append(h("div", { class: "sect" }, "Evolution"));
+  if (evo) { if (!hide(evo)) main.append(card(evo)); else main.append(h("div", { class: "empty" }, "Reviewed.")); }
+  else main.append(emptyCard("evoidea_" + cur, "No evolution yet", h("div", { class: "recipe" }, parents(cur), b.name + " at max level"), "Idea for " + b.name + "'s evolution"));
 
-  const have = new Set(items.filter(i => i.kind === "fusion").flatMap(i => [i.a, i.b]));
-  const miss = BASES.filter(x => x.id !== cur && !have.has(x.id));
-  const hasEvo = items.some(i => i.kind === "evo");
+  const others = BASES.filter(x => x.id !== cur);
+  const designed = others.filter(x => items.some(i => i.kind === "fusion" && (i.a === x.id || i.b === x.id))).length;
+  main.append(h("div", { class: "sect" }, `Combined with each other spell (${designed} of ${others.length} designed)`));
+  for (const x of others) {
+    const f = items.find(i => i.kind === "fusion" && (i.a === x.id || i.b === x.id));
+    if (f) { if (!hide(f)) main.append(card(f)); }
+    else if (!onlyOpen) main.append(emptyCard(pairId(cur, x.id), b.name + " + " + x.name,
+      h("div", { class: "recipe" }, parents(cur, x.id), "Fusion: ", link(cur), " + ", link(x.id)), "Idea for " + b.name + " + " + x.name));
+  }
   main.append(h("section", { class: "missing" },
-    h("div", { class: "sect", style: "margin:0" }, "No combination yet"),
-    h("p", null, (hasEvo ? "" : "No evolution designed yet. ") + (miss.length ? b.name + " has no fusion with these. Name any you want and what it should do." : "Every pairing is covered.")),
-    h("div", { class: "chips" }, miss.map(x => h("span", { class: "chip" }, icon(x), x.name))),
-    noteBox("ideas_" + cur, "Ideas for new combinations with " + b.name)));
+    h("div", { class: "sect", style: "margin:0" }, "Anything else about " + b.name),
+    noteBox("ideas_" + cur, "Other notes or ideas for " + b.name)));
 
   const i = BASES.indexOf(b);
   main.append(h("div", { class: "nav" },
@@ -335,7 +359,8 @@ addEventListener("hashchange", () => { const id = location.hash.slice(1); if (ok
 /* ---------- export ---------- */
 function rows() {
   const lab = { yes: "Makes sense", change: "Change it", no: "Cut it", "": "Not reviewed" };
-  const all = [...ITEMS.map(i => ({ id: i.id, kind: i.kind })), ...BASES.map(b => ({ id: "ideas_" + b.id, kind: "ideas" }))];
+  const all = [...ITEMS.map(i => ({ id: i.id, kind: i.kind })), ...BASES.map(b => ({ id: "ideas_" + b.id, kind: "ideas" })),
+    ...Object.keys(NAME).filter(k => k.startsWith("pair_") || k.startsWith("evoidea_")).map(k => ({ id: k, kind: "ideas" }))];
   return [].concat(all.filter(r => r.kind !== "ideas" || get(r.id).note).map(r => ({ Item: NAME[r.id], Kind: r.kind, Verdict: r.kind === "ideas" ? "" : lab[get(r.id).verdict], Suggestion: get(r.id).note || "" })));
 }
 function resultText() {

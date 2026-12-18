@@ -75,6 +75,11 @@ extends Resource
 @export var freeze_time := 4.0
 @export var bomb_radius := 24.0           # "on screen"
 @export var bomb_elite_damage := 300.0    # normal enemies die, elites take this, bosses are immune
+## Co-op shared loot (2026-12-18): what one wizard triggers, every wizard receives (solo is unaffected). Each switch turns one source back into
+## "belongs to whoever touches it". Gold has no switch: run gold was always one team counter (Sim.gold), so every coin already pays the whole team.
+@export var coop_share_chests := true     # map / elite / champion / goblin / curse-shrine chests: every wizard gets their own reel and rolls
+@export var coop_share_shrines := true    # a charged blessing shrine: every wizard picks a blessing (a curse shrine's chest follows coop_share_chests)
+@export var coop_share_pickups := true    # a heart heals everyone, a bomb goes off around every wizard (magnet and freeze were already team-wide)
 
 @export_group("Second wind")
 @export var second_wind_hp := 0.5

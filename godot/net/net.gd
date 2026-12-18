@@ -54,6 +54,7 @@ var client_node: Node
 # dev
 var autostart := 0
 var netbot := false
+var autoready := false   # --autoready: a joining client readies up by itself without being a bot (rendered two-instance screenshots)
 var netstats := false
 var join_target := ""
 var host_flag := false
@@ -72,6 +73,8 @@ func _ready() -> void:
 			autostart = int(a.substr(12))
 		elif a == "--netbot":
 			netbot = true
+		elif a == "--autoready":
+			autoready = true
 		elif a == "--netstats":
 			netstats = true
 		elif a.begins_with("--port="):
@@ -349,7 +352,7 @@ func _on_peer_disconnected(pid: int) -> void:
 func _on_connected() -> void:
 	print("NET connected, my peer id %d" % multiplayer.get_unique_id())
 	var wiz := Meta.resolve_wizard(GameSettings.wizard)
-	c_hello.rpc_id(1, wiz, netbot, Meta.loadout(), local_name(), Meta.skin_of(wiz))
+	c_hello.rpc_id(1, wiz, netbot or autoready, Meta.loadout(), local_name(), Meta.skin_of(wiz))
 
 func _on_connection_failed() -> void:
 	drop_to_menu(_relay_message("Could not reach the host"))

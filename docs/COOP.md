@@ -34,8 +34,8 @@ Co-op for 2–4 players. One player hosts and the others join, either **online w
   - Each player gets their own 3 cards, with their own reroll, skip and banish.
   - The game stays paused until everyone has picked, and chips show who is still **Choosing…** and who is **Ready ✓**.
   - After **20 s** the highlighted card is picked for you.
-- **Chests and shrines** belong to whoever touches them.
-- **Objectives** are shared, and each player picks their own augment.
+- **Loot is shared (2026-12-18):** whatever one wizard triggers pays out to every wizard, see "Shared loot" below. Chests, blessing shrines, gold, hearts and bombs all work for the whole team.
+- **Objectives** are shared, and each player picks their own augment (an altar's rewards are chests, gold and pickups, so they are shared like the rest).
 - **Second Wind** is per player.
 - **Shared lives (2026-12-18, replaces downed / revive):** the team has one pool of **9 lives** (heart counter on the left of the HUD, it pulses when a life is lost or regained).
   - At 0 HP a wizard spends one life and drops back in from the sky about **4 s** later at full HP, next to the surviving teammates' centre (their death spot if nobody else is up), with the usual landing slam and **2.5 s** of invulnerability.
@@ -45,6 +45,17 @@ Co-op for 2–4 players. One player hosts and the others join, either **online w
 - **Difficulty scales with the number of players** who started the run: more and tougher enemies (bosses and elites most), and a little less XP per gem. It is fixed at the start, so a disconnect does not make the run easier. Numbers: `godot/core/coop_scaling.gd`.
 - The run ends when a wizard dies with the pool empty (or when the boss falls).
 - Pause (Esc) opens the menu for you only. The game keeps running for everyone else.
+
+## Shared loot (2026-12-18)
+What one wizard triggers, every wizard receives, at the same moment, each with their own rolls. Solo is exactly as before. Each source has a switch in `ProgressionConfig` (`coop_share_chests`, `coop_share_shrines`, `coop_share_pickups`, all on); gold has none, see below.
+- **Chests (every source):** a bought map chest, an elite or champion altar chest, the treasure goblin's chest and a curse shrine's chest. The chest's item count is rolled once (the opener's luck) and every wizard then gets their own reel with their own rolls from the seeded loot stream (the opener first, then the others in id order), so each reel respects that wizard's own spells, tomes, slots and banishes. Every wizard answers their own reel; the run waits for all of them like a level-up. A bought map chest costs the buyer's team gold once, not once per wizard. The chest counts once in the run stats. Code: `Sim.open_chest` / `chest_recipients`.
+- **Blessing shrines:** the charge fills for whoever stands in it, then every wizard gets their own 3 blessings (own rarity rolls) and picks one. Only the wizard who charged it counts it in their "shrines used" stat.
+- **Curse shrine:** the curse stack is added once (to the wizard who took it; the enemy curse is global anyway) and the reward goes to everyone: a 3-item chest for each wizard, or one pile of 150 gold paid into the team pool once. The banner reads "Everyone found a chest".
+- **Gold is one team pool.** `Sim.gold` was always a single counter: every coin, pile, Gold Rush drop, goblin coin and chest gold goes into it and any wizard can spend it on a map chest. So a coin picked up by anyone already counts for everyone, and nothing was changed there. The end-screen "Gold earned" and the banked gold are the run's own figure (kills, level, time, win bonus; `Sim.run_summary`), not the sum of pickups and not per wizard: every player banks that same number once, so it is not multiplied by the team size (kit_test checks it with 2 and 4 wizards). A chest that has nothing left to upgrade turns an item into gold; in a shared chest that gold is paid into the pool once, not once per wizard.
+- **Pickups:** gems are shared XP, as before; a gem is collected once, by the nearest wizard, and levels everyone. **Heart** heals every living wizard by 30% of their own max HP. **Bomb** goes off around the wizard who took it and around every other living wizard (wizards standing within 60% of the blast radius share one blast, so overlapping blasts do not stack elite damage). **Magnet** and **Freeze** were already team-wide (the magnet locks on every pickup on the map, the freeze stops every enemy). **Chest pickups** (elite, champion, goblin) are shared as chests above. Gems and coins have no extra effect.
+- **A wizard waiting to drop back in** (lost a life) still gets every reward. The reels and picks queue for them and open right after the landing; the run does not wait on them while they are down. This holds for level-ups and objective augments too.
+- **Cues:** the reel or blessing screen is the cue for chests and shrines. When a teammate far away takes a heart, the HP bar pulses green; a magnet pulses the XP bar; a coin taken more than 10 u away pulses the gold counter. No text (see the in-run text rules in `docs/DECISIONS.md`, Overnight QA).
+- **Net:** the host does the rolls. Each client's reel arrives as its own pending head (`s_head`, as for level-ups); nothing new on the wire. `tools/net_fx_test.sh` stages a chest and a blessing opened by the host, then by the client, a gold pile and a heart, and checks the other side received them.
 
 ## Run-start drop (2026-12-17)
 - All wizards drop in together: the host's sim holds the run clock at 0 while the opening crowd converges on the landing spot, then each wizard lands (`DROP_STAGGER` = 0.15 s apart, so the blasts overlap) and kills the ordinary enemies within `Sim.LANDING_RADIUS`. The run clock starts at the first landing.
@@ -71,6 +82,8 @@ These go after `--` on the Godot command line. Always add `--position -10000,-10
 | `--port=N` | port to host on (default 24680) |
 | `--autostart=N` | host: start as soon as N players are ready |
 | `--netbot` | a bot plays the local wizard (it also answers picks) |
+| `--autoready` | a joining client readies up by itself without being a bot (rendered two-instance shots) |
+| `--lootshot=<dir>` | with `--net-test=S`: the host opens one chest at 3 s and every peer saves its own reel (spinning, result) into `<dir>` |
 | `--netstats` | print a NETSTATS line every 2 s (bandwidth, snapshot size, sim ms, fps, rtt) |
 | `--wizard=<id>` | wizard to bring into the lobby (orbit, kiln, rime, clover, volt, dusk) |
 | `--map=<park\|graveyard>` | map the host starts with (also the solo dev flag) |
@@ -81,7 +94,7 @@ Automated checks: `bash godot/tools/net_test.sh` runs a headless host and client
 ## Meta upgrades and unlocks
 - Every machine has its own profile (`user://meta.json`): gold wallet, permanent upgrade ranks, wizard unlocks.
 - On join a client sends its ranks with `c_hello`; the host sanitizes them (known upgrades, 0..max) into the roster entry (`meta`), the roster goes to everyone, and every peer passes `e.meta` to `Sim.add_player`. Each player's upgrades apply to their own wizard only, in the sim (host-authoritative). The host does not verify ownership.
-- At run end each player banks the run's gold (the end-screen "Gold earned" figure, team total) and updates their own unlock counters from the host's summary. Nothing else is shared.
+- At run end each player banks the run's gold (the end-screen "Gold earned" figure, the team's run total, banked once per player and not multiplied by the player count) and updates their own unlock counters from the host's summary. Nothing else is shared.
 - A wizard locked on a player's machine cannot be picked there (the lobby's WIZARD screen is the normal select). Dev: `--meta-loadout=hp:5,armor:4` fakes a loadout (used by `tools/net_test.sh` for the client).
 
 ## Skins and emotes (2026-12-18)
