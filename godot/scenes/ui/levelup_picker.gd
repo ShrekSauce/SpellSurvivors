@@ -16,6 +16,10 @@ const INPUT_GRACE_MS := 350 # ignore picks right after showing, so mashing keys 
 const GOLD := Color("#ffd23f")
 const SIDE_MARGIN := 40.0    # a bigger hand keeps this much space at the screen edges
 const ROW2_FROM := 8         # this many cards or more: two rows
+const STAGE_RIGHT := 34.0    # spell previews on: the stage's distance from the right edge
+const STAGE_GAP := 24.0      # ... and the gap between the cards and the stage
+const ROW_GAP := 12.0
+const STAGE_CARD_MAX := 0.75 # ... cards never grow past this scale next to the stage (a 3-card hand: about 235 x 320)
 
 var _root: Control
 var _row: HBoxContainer
@@ -35,6 +39,9 @@ var _buttons: Dictionary = {}   # "reroll" | "skip" | "banish" -> Button
 var _focus_idx := 0             # the card the mouse / keyboard highlights (what BANISH targets)
 var _shown_at := 0
 var _locked := false            # a pick was sent: ignore input until the next hand shows (a network pick is not instant)
+var _stage: PreviewStage        # spell previews (Settings > Spell previews): the fixed stage right of the cards (scenes/ui/preview_stage.gd)
+var _stage_on := false          # this hand has the stage: previews are on and at least one card has a clip. Fixed for the hand, focus never changes it
+var _entries: Array = []        # per card: what the stage shows when that card is focused
 
 func _ready() -> void:
 	layer = 10
@@ -86,6 +93,10 @@ func _ready() -> void:
 	_row2.anchor_top = 0.26
 	_row2.anchor_bottom = 0.26
 	_root.add_child(_row2)
+
+	_stage = PreviewStage.new()   # local UI only: reads the focused card, never the sim, so it cannot touch the co-op pick timer
+	_stage.visible = false
+	_root.add_child(_stage)
 
 	_more = PanelContainer.new()
 	_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -184,6 +195,10 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 	_cards.clear()
 	if not redraw:
 		KbdNav.arm()   # a WASD / Space still held from walking or the last pick must be released and pressed again
+	_entries.clear()
+	for c in cards:
+		_entries.append(_stage_entry(c))
+	_stage_on = GameSettings.spell_previews and _entries.any(func(e): return e["clip"] != "")
 	_layout_rows(cards.size())
 	for i in cards.size():
 		var cv := CardView.new()
@@ -192,7 +207,8 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 		cv.picked.connect(_on_picked)
 		cv.focus_entered.connect(func():
 			_focus_idx = i
-			Sim.pick_highlight[_player_id] = i)
+			Sim.pick_highlight[_player_id] = i
+			_stage_show(i))
 		cv.pop_in(0.1 + i * 0.09)
 		_cards.append(cv)
 	var who := "%s  ·  " % Net.name_of(player_id) if Sim.players.size() > 1 else ""
@@ -211,6 +227,7 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 	if TouchMode.enabled():
 		_focus_idx = -1   # nothing selected yet: a mis-tap can never take a card (first tap selects, second picks)
 		Sim.pick_highlight[_player_id] = mini(1, _cards.size() - 1)
+		_stage_show(-1)
 	else:
 		_focus_idx = mini(1, _cards.size() - 1)
 		Sim.pick_highlight[_player_id] = _focus_idx
@@ -221,6 +238,14 @@ func _show(player_id: int, level: int, cards: Array, redraw := false) -> void:
 ## Sizes and places the card rows for a hand of `n` cards: up to 3 at full size (as always), more shrink to fit the width
 ## (a gap of 28 shrinks with them), 8 or more go into two rows. The rows stay centred where the 3-card row sits.
 func _layout_rows(n: int) -> void:
+	_stage.visible = _stage_on
+	if _stage_on:
+		_layout_stage(n)
+		return
+	_row.offset_left = 0.0   # back to the full-width, centred rows
+	_row.offset_right = 0.0
+	_row2.offset_left = 0.0
+	_row2.offset_right = 0.0
 	var w := _root.size.x if _root.size.x > 0.0 else 1280.0
 	var cw := CardView.CARD_SIZE.x
 	var ch := CardView.CARD_SIZE.y
@@ -244,6 +269,89 @@ func _layout_rows(n: int) -> void:
 	_row2.offset_top = top + slot_h + 12.0
 	_row2.offset_bottom = _row2.offset_top + slot_h
 	_row2.visible = rows == 2
+
+## Spell previews on (design B, "fixed stage", art/ui_mockups/pv_B.html): the stage takes the right of the screen and the cards share the rest
+## to its left, as large as fit: one row of up to 4, otherwise two rows (the first one the longer). Everything is measured from the
+## screen size, the hand and the fixed place of the REROLL / SKIP / BANISH row, so the layout is the same whichever card has the focus.
+func _layout_stage(n: int) -> void:
+	var w := _root.size.x if _root.size.x > 0.0 else 1280.0
+	var h := _root.size.y if _root.size.y > 0.0 else 720.0
+	var cw := CardView.CARD_SIZE.x
+	var ch := CardView.CARD_SIZE.y
+	var stage_w := minf(438.0 if n <= 3 else 375.0, w * 0.36)
+	var x0 := SIDE_MARGIN
+	var x1 := w - STAGE_RIGHT - stage_w - STAGE_GAP
+	var y0 := h * 0.165 + 56.0     # below the hint line (a lifted card rises 12 px)
+	var y1 := h * 0.26 + ch + 20.0   # above the button row (it starts 26 px under the 3-card row)
+	var s := 0.0
+	var rows := 1
+	for r in ([1, 2] if n >= 2 else [1]):
+		var per := ceili(n / float(r))
+		var fit := minf((x1 - x0) / (per * cw + (per - 1) * 28.0), ((y1 - y0) - (r - 1) * ROW_GAP) / (r * ch))
+		fit = minf(fit, STAGE_CARD_MAX)
+		if fit > s + 0.02:   # a second row only when it is clearly bigger
+			s = fit
+			rows = r
+	_per_row = ceili(n / float(rows))
+	_card_scale = s
+	var gap := clampf(28.0 * s, 8.0, 28.0)
+	_row.add_theme_constant_override("separation", int(gap))
+	_row2.add_theme_constant_override("separation", int(gap))
+	var slot_h := ch * s
+	var block_h := slot_h * rows + (ROW_GAP if rows == 2 else 0.0)
+	var mid := (y0 + y1) / 2.0 - 6.0
+	var top := mid - block_h / 2.0 - h * 0.26   # the rows hang from 26 % of the height
+	for row in [_row, _row2]:
+		row.offset_left = x0
+		row.offset_right = x1 - w
+	_row.offset_top = top
+	_row.offset_bottom = top + slot_h
+	_row2.offset_top = top + slot_h + ROW_GAP
+	_row2.offset_bottom = _row2.offset_top + slot_h
+	_row2.visible = rows == 2
+	_stage.fit(stage_w)
+	var st_y := clampf(mid - _stage.size.y / 2.0, y0 - 8.0, y1 - _stage.size.y + 8.0)
+	_stage.position = Vector2(w - STAGE_RIGHT - stage_w, st_y)
+
+## What the stage shows when card `i` is focused: its clip and the one-line description for a spell with a recording; anything else
+## (a tome, a boost, a fusion or evolution, a spell without a clip) its icon, name and text on the dim blank film.
+func _stage_entry(card: Dictionary) -> Dictionary:
+	var e := {"name": String(card["name"]), "line": String(card["desc"]), "clip": "", "icon": Sim.card_visual(card), "hint": ""}
+	var t := String(card["type"])
+	if t == "spell_new" or t == "spell_level" or t == "fusion" or t == "evolution":   # a fusion or evolution gets its clip as soon as one is recorded
+		var id := String(card["id"])
+		var d := Sim.spell_def(id)
+		var about := String(card["desc"])   # what the spell does (an upgrade card's own text is only numbers)
+		if t == "spell_new" or t == "spell_level":
+			about = d.describe_new() if d != null else about
+		var clip_line := String(SpellClipIndex.CLIPS[id].get("line", "")) if SpellPreview.has_clip(id) else ""
+		if SpellPreview.has_clip(id):
+			e["clip"] = id
+			e["line"] = clip_line if clip_line != "" else about
+		else:
+			e["line"] = about
+			e["hint"] = "No preview yet"
+	return e
+
+## Points the stage at card `i` (-1: nothing chosen yet on a touch screen).
+func _stage_show(i: int) -> void:
+	if not _stage_on:
+		return
+	if i < 0 or i >= _entries.size():
+		var first: Dictionary = (_entries[0] as Dictionary).duplicate() if not _entries.is_empty() else {}
+		first["name"] = "Choose a card"
+		first["line"] = "Tap a card to select it."
+		first["clip"] = ""
+		first["hint"] = "Tap a card to see it in action"
+		first["icon"] = {}
+		_stage.show_entry(first)
+		return
+	_stage.show_entry(_entries[i])
+
+## For tests and screenshots: what the stage is doing. {"on": the hand has a stage, "clip": the spell id on it ("" = blank),
+## "playing": the footage is on screen}.
+func preview_info() -> Dictionary:
+	return {"on": _stage_on and visible, "clip": _stage.shown_clip() if _stage_on else "", "playing": _stage_on and _stage.is_playing()}
 
 ## Keyboard focus map: A/D (left/right) walk the cards (through the second row too), W/S hop between the rows and the charge buttons.
 func _wire_focus() -> void:
@@ -287,6 +395,7 @@ func _dev_mixed_hand() -> Array:
 func _force_hide() -> void:
 	visible = false
 	_more.visible = false
+	_stage.clear()
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()
@@ -296,6 +405,7 @@ func _hide() -> void:
 		return # the next queued level-up already took over
 	visible = false
 	_more.visible = false
+	_stage.clear()
 	for c in _cards:
 		c.queue_free()
 	_cards.clear()

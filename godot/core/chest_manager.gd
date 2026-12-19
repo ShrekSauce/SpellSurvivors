@@ -38,6 +38,10 @@ func _init(spots: PackedVector2Array, base_cost: int, growth: float, hold_time: 
 func hold_time() -> float:
 	return _hold_time
 
+## True when a taken chest comes back after a while (so its place stays occupied).
+func restocks() -> bool:
+	return _restock_s > 0.0
+
 ## Price of the next chest.
 func cost() -> int:
 	return roundi(_base * pow(1.0 + _growth, opened_count))

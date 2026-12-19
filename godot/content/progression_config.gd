@@ -87,10 +87,16 @@ extends Resource
 ## Magnet, bomb and freeze keep their own rates. Sources: ordinary kills, elite kills, champion altar drops.
 @export var food_drop_scale := 0.4
 @export var elite_pickup_chance := 0.5    # an elite also drops one of the four pickups this often (plus its chest)
-@export var chest_counts := PackedInt32Array([1, 3, 5])               # items in a chest
-@export var chest_weights := PackedFloat32Array([70.0, 25.0, 5.0])    # elite chest odds at 0 Luck
-@export var chest_map_weights := PackedFloat32Array([50.0, 35.0, 15.0]) # bought chests are better
-@export var chest_luck_scale := PackedFloat32Array([0.0, 2.0, 4.0])   # weight_i x (1 + luck x scale_i)
+## Loot and blocking pass (2026-12-18): one item is the norm, every extra item is rarer. `chest_counts[i]` items with weight
+## `weights[i]` (percent at 0 Luck; the table is normalised). Elite chests (an elite kill) keep a higher floor than bought map chests.
+## The champion (5), treasure goblin (3) and curse shrine (3) chests have a fixed size (Sim.CHAMPION_CHEST_ITEMS and friends).
+@export var chest_counts := PackedInt32Array([1, 2, 3, 4])            # items in a chest
+@export var chest_weights := PackedFloat32Array([75.8, 18.0, 5.0, 1.2])     # elite chest odds at 0 Luck (24% hold 2+ items)
+@export var chest_map_weights := PackedFloat32Array([84.3, 12.0, 3.0, 0.7]) # bought map chest odds at 0 Luck (about 12 / 3 / 0.7 %)
+## Luck makes the bigger chests likelier: weight_i x (1 + luck x scale_i). Luck 1.0 = a Lv 10 Gambler Die; a co-op team rolls with its best Luck.
+@export var chest_luck_scale := PackedFloat32Array([0.0, 1.5, 2.5, 3.5])
+## Gold a discarded chest item pays, by item tier (common, rare, epic, legendary; see Sim.chest_item_tier).
+@export var chest_discard_gold := PackedInt32Array([12, 20, 32, 50])
 @export var chest_gold_fallback := 40     # gold given in place of an upgrade when nothing can be upgraded
 @export var map_chest_cost := 25
 @export var map_chest_growth := 0.25      # each map chest opened makes the next one this much dearer

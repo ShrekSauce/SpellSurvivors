@@ -32,4 +32,3 @@ enemy_types = Array[Resource]([ExtResource("2"), ExtResource("3"), ExtResource("
 table = ExtResource("7")
 final_shade = ExtResource("e_shade")
 
-boss_hp_mult = 24.0

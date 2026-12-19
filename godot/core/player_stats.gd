@@ -6,6 +6,11 @@ var kills := 0
 var damage_by_spell := {}     # spell id -> damage dealt
 var damage_taken := 0.0
 var taken_by_type := {}       # enemy type id -> damage taken from it (balance tooling: the BOT summary prints it; not networked)
+## Balance tooling (bot logs only, not networked): damage taken split by how it arrived. Melee = a body touching the wizard; ranged =
+## everything else (shots, telegraphed circles and lines, puddles, zones, death blasts). `taken_split` maps run minute -> [melee, ranged].
+var taken_melee := 0.0
+var taken_ranged := 0.0
+var taken_split := {}
 var killed_by_type := -1      # enemy type id that landed the killing blow, -1 = alive
 var died_at := -1.0           # run time (s) of death, -1 = alive
 var fusions := 0              # spells this player fused this run (meta unlock: Volt)
@@ -42,6 +47,15 @@ func add_damage(spell_id: String, amount: float) -> void:
 	var ring: PackedFloat32Array = _ring[spell_id]   # packed arrays are values in GDScript: write through the dictionary
 	ring[_sec % WINDOW] += amount
 	_ring[spell_id] = ring
+
+## Damage per second over the last WINDOW seconds, every source (the boss fight's first guess at the team's output).
+func recent_dps() -> float:
+	var total := 0.0
+	for id in _ring:
+		var r: PackedFloat32Array = _ring[id]
+		for v in r:
+			total += v
+	return total / float(WINDOW)
 
 ## Advances the ring to run second `sec` (called by Sim once per second): the bucket entered is emptied.
 func roll(sec: int) -> void:

@@ -12,7 +12,7 @@ signal ticked(reel: LootReel, speed: float)
 enum S { IDLE, WAIT, SPIN, SETTLE, SKIP, DONE }
 
 const NAVY := Color("#202340")
-const TIER_COLORS: Array[Color] = [Color("#e0e0e0"), Color("#9ad0ff"), Color("#d8b8ff"), Color("#ffd23f")]
+const TIER_COLORS: Array[Color] = [Color("#d5dbea"), Color("#3aa0ff"), Color("#b05cff"), Color("#ffb300")]   # = RarityDeco.COLORS
 const PAD := 10.0
 const WIN_ASPECT := 1.72     # window height in cells
 const OVERSHOOT := 0.16      # cells the strip runs past the prize before it settles back

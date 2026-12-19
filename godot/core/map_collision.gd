@@ -46,6 +46,13 @@ var _by0 := 0.0
 var _empty := PackedInt32Array()
 # Dynamic blocker circles (x, y, r triples): short-lived rocks the Brute King leaves. Set by HazardManager, cleared per run.
 var _dyn := PackedFloat32Array()
+# Solid props (SolidProps: chests, altars, shrines, objective props): (x, y, r) triples plus a coarse cell index. Unlike the rock walls they stop
+# enemies too. Set by Sim once per tick (and by a co-op client before it predicts), cleared per run.
+const PROP_CELL := 4.0
+const PROP_PAD := 2.2                  # a body this big or smaller finds the prop from the cell of its centre
+var _props := PackedFloat32Array()
+var _pcells := {}                      # cell key -> PackedInt32Array of prop indices
+var _none := PackedInt32Array()        # always empty (`_empty` is not: _build_blockers appends to it through the cells that share it)
 
 static func for_def(d: MapDef) -> MapCollision:
 	var k := d.get_instance_id()
@@ -82,6 +89,97 @@ func set_dynamic(circles: PackedFloat32Array) -> void:
 
 func clear_dynamic() -> void:
 	_dyn = PackedFloat32Array()
+	clear_props()
+
+# --- solid props ---------------------------------------------------------------------------------
+
+func set_props(circles: PackedFloat32Array) -> void:
+	_props = circles
+	_pcells.clear()
+	var k := 0
+	var idx := 0
+	while k < circles.size():
+		var ext := circles[k + 2] + PROP_PAD
+		for iy in range(int(floorf((circles[k + 1] - ext) / PROP_CELL)), int(floorf((circles[k + 1] + ext) / PROP_CELL)) + 1):
+			for ix in range(int(floorf((circles[k] - ext) / PROP_CELL)), int(floorf((circles[k] + ext) / PROP_CELL)) + 1):
+				var key := _pkey(ix, iy)
+				var arr := PackedInt32Array()   # a fresh array per cell (never `_empty`: packed arrays are shared by reference)
+				if _pcells.has(key):
+					arr = _pcells[key]
+				arr.append(idx)
+				_pcells[key] = arr
+		k += 3
+		idx += 1
+
+func clear_props() -> void:
+	_props = PackedFloat32Array()
+	_pcells.clear()
+
+func has_props() -> bool:
+	return not _props.is_empty()
+
+func prop_count() -> int:
+	return _props.size() / 3
+
+func _pkey(ix: int, iy: int) -> int:
+	return (ix + 8192) * 16384 + (iy + 8192)
+
+## Pushes a body of radius `r` at `p` out of the solid props and returns where it ends up. Sets hit / hit_nx / hit_ny (the last push normal,
+## from the prop to the body) when it moved; the caller clears `hit` first. Enemies call this directly (they have no other blocker).
+func push_props(p: Vector2, r: float) -> Vector2:
+	if _props.is_empty():
+		return p
+	var cl: PackedInt32Array = _pcells.get(_pkey(int(floorf(p.x / PROP_CELL)), int(floorf(p.y / PROP_CELL))), _none)
+	if cl.is_empty():
+		return p
+	for pass_i in 2:
+		var moved := false
+		for bi in cl:
+			var o := bi * 3
+			var rr := _props[o + 2] + r
+			var dx := p.x - _props[o]
+			var dy := p.y - _props[o + 1]
+			var l2 := dx * dx + dy * dy
+			if l2 < rr * rr:
+				var l := sqrt(l2)
+				var nx := dx / l if l > 0.0001 else 1.0
+				var ny := dy / l if l > 0.0001 else 0.0
+				p = Vector2(_props[o] + nx * rr, _props[o + 1] + ny * rr)
+				hit = true
+				hit_nx = nx
+				hit_ny = ny
+				moved = true
+		if not moved:
+			break
+	return p
+
+## True when a body of radius `r` at `p` touches a solid prop.
+func _in_prop(p: Vector2, r: float) -> bool:
+	if _props.is_empty():
+		return false
+	if r > PROP_PAD:   # a wide query (a spawn clearance): the cell lists only cover bodies up to PROP_PAD, so look at every prop
+		var k := 0
+		while k < _props.size():
+			var rw := _props[k + 2] + r
+			if (p.x - _props[k]) * (p.x - _props[k]) + (p.y - _props[k + 1]) * (p.y - _props[k + 1]) < rw * rw:
+				return true
+			k += 3
+		return false
+	var cl: PackedInt32Array = _pcells.get(_pkey(int(floorf(p.x / PROP_CELL)), int(floorf(p.y / PROP_CELL))), _none)
+	for bi in cl:
+		var o := bi * 3
+		var rr := _props[o + 2] + r
+		if (p.x - _props[o]) * (p.x - _props[o]) + (p.y - _props[o + 1]) * (p.y - _props[o + 1]) < rr * rr:
+			return true
+	return false
+
+## A body that ended up inside a prop (it appeared on top of it, or a chest restocked under it) is moved out to the nearest edge on walkable ground.
+func eject_props(p: Vector2, r: float) -> Vector2:
+	if not _in_prop(p, r):
+		return p
+	hit = false
+	var q := push_props(p, r)
+	return q if (_mask_at(q) & F_WALK) != 0 else p
 
 ## Pushes a body of radius `r` at `p` out of the dynamic circles.
 func _push_dynamic(p: Vector2, r: float) -> Vector2:
@@ -162,7 +260,7 @@ func _overlaps_blocker(p: Vector2, r: float) -> bool:
 			var ly := -d.x * _bl[o + 6] + d.y * _bl[o + 5]
 			if absf(lx) < _bl[o + 3] + r and absf(ly) < _bl[o + 4] + r:
 				return true
-	return false
+	return _in_prop(p, r)
 
 func _cell_list(p: Vector2) -> PackedInt32Array:
 	var ix := int((p.x - _bx0) / BLOCK_CELL)
@@ -261,6 +359,13 @@ func advance(p: Vector2, step: Vector2, r: float) -> Vector2:
 		var q := _push_dynamic(np, r)
 		if q != np and (_mask_at(q) & F_WALK) != 0:
 			np = q
+	if not _props.is_empty():
+		var q2 := push_props(np, r)
+		if q2 != np:
+			if (_mask_at(q2) & F_WALK) != 0:
+				np = q2
+			elif not _in_prop(p, r):
+				np = p   # squeezed between a prop and the boundary: stay put rather than leak (a body already inside one may walk out)
 	return np
 
 ## Boundary slide: rotate the blocked step away from the wall until a walkable spot is found.

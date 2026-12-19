@@ -66,3 +66,10 @@ The pedestal hero is the last-picked wizard's model (`hero_scene` still override
 REFUND ALL (two taps). Tile background: `shop_tile.gdshader`. Data: `content/meta_defs.gd`, state + save: `core/meta_progress.gd` (autoload `Meta`).
 `wizard_select.gd` shows locked wizards as silhouettes with a "TO UNLOCK" plate and refuses START RUN for them.
 Dev flags: `--shop`, `--shop-demo` (fake profile, not saved), `--unlock-all`, `--win=1280x720`, `--touch`.
+
+## Multiplayer menu (2026-12-18)
+`lobby_panel.gd` (`LobbyPanel`, design A "Party line-up" of art/ui_mockups/mp_A.html): the connect page (name, HOST ONLINE, Host LAN, JOIN) and
+the lobby page (code chip, map chip, four player cards with a live 3D wizard + skin on a podium, LEAVE / WIZARD, status, START / READY,
+"LAN details" in the footer). Signals `closed`, `change_wizard`, `change_map` are unchanged; it only talks to `Net`. Focus: explicit
+neighbours (`_wire_connect_focus`, `_wire_lobby_focus`). Dev: `--lobbyshot=<png> [--lobby-players=N --lobby-lan --lobby-pad]`,
+`--connectshot=<png> [--connect-error=text]` (see main_menu.gd), shots in `godot/shots/lobby_A/`.

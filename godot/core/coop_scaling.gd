@@ -12,8 +12,14 @@ const COUNT_CAP := 540
 ## Per player count n = 1..4 (index n - 1):
 const HP := [1.0, 1.8, 2.6, 3.4]         # ordinary enemy HP, x(1 + 0.8 (n-1)); was 1.6 / 2.2 / 2.8 before the lives pass (bots won 12/12)
 const ELITE_HP := [1.0, 1.8, 2.6, 3.4]   # elite HP, x(1 + 0.8 (n-1))
-const BOSS_HP := [1.0, 1.75, 2.5, 3.25]  # boss HP, x(1 + 0.75 (n-1)): below x n, since a spread-out team never all hits it
+const BOSS_HP := [1.0, 1.75, 2.4, 2.5]  # boss HP, below x n since a spread-out team never all hits it (difficulty pass 2026-12-18: [1, 1.75, 2.5, 3.25] -> 3P 2.4, 4P 2.5; the boss budget is also sized from the damage the team deals)
 const SPAWN := [1.0, 1.5, 2.0, 2.5]      # alive quota, spawn rate and ambush pack size, x(1 + 0.5 (n-1)); was 1.35 / 1.7 / 2.05
+## Damage of every enemy hit (contact and ranged), x this. The team shares 9 lives and revives each other, so the same hit costs it far less
+## than it costs a lone wizard: the skilled bots won 15 of 16 two-player runs and 16 of 16 four-player runs (difficulty pass 2026-12-18).
+const DAMAGE := [1.0, 1.6, 2.1, 2.8]
+## Share of the team's damage that lands on ONE elite or champion, x this: a bigger team spreads its fire over a bigger crowd, so the same
+## elite took 2.5x (2P) to 5x (4P) longer to kill than a solo wizard's (first-hit-to-death medians 70 s and 130 s against 25 s).
+const ELITE_FOCUS := [1.0, 0.32, 0.22, 0.16]
 const XP := [1.0, 0.68, 0.52, 0.42]       # XP per gem, x1/(1 + 0.33 (n-1)): keeps the shared level pace near solo
 ## Items per chest, x this (never below 1 item). A co-op team opens about 2.6x the chests of a solo run at 4 players (more elites,
 ## more gold) and every wizard gets the full reward, so without it the first fusion came at 3:30 instead of ~9:30 (pacing pass 2026-12-18).
@@ -33,6 +39,12 @@ static func boss_hp(n: int) -> float:
 
 static func spawn(n: int) -> float:
 	return _at(SPAWN, n)
+
+static func elite_focus(n: int) -> float:
+	return _at(ELITE_FOCUS, n)
+
+static func damage(n: int) -> float:
+	return _at(DAMAGE, n)
 
 static func xp(n: int) -> float:
 	return _at(XP, n)

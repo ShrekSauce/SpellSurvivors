@@ -13,10 +13,19 @@ const MEDAL_R := 44.0
 
 var size_px := Vector2(320, 320)
 var edge := Color("#ffc27a") # glow colour
+var tier := -1    # rarity tier 0..3 (RarityDeco), -1 = none
+var _t := 0.0
 var glow := 0.0:
 	set(v):
 		glow = v
 		queue_redraw()
+
+func _ready() -> void:
+	set_process(tier >= 2)
+
+func _process(delta: float) -> void:
+	_t += delta
+	queue_redraw()
 
 static func medal_center(w: float) -> Vector2:
 	return Vector2(w / 2.0, MEDAL_CENTER_Y)
@@ -24,6 +33,8 @@ static func medal_center(w: float) -> Vector2:
 func _draw() -> void:
 	var r := Rect2(Vector2.ZERO, size_px)
 	var navy := CardPalette.NAVY
+	if tier >= 1:
+		RarityDeco.draw_aura(self, r, RADIUS, tier, _t)
 	if glow > 0.0:
 		for k in range(8, 0, -1):
 			var e := float(k) * 3.2
@@ -33,6 +44,8 @@ func _draw() -> void:
 	draw_colored_polygon(_round_poly(Rect2(r.position + Vector2(0, 8), r.size), RADIUS), navy)
 	draw_colored_polygon(_round_poly(r, RADIUS), navy)
 	draw_colored_polygon(_round_poly(r.grow(-4.0), RADIUS - 4.0), PARCHMENT)
+	if tier >= 0:   # the navy border takes the tier's colour, heavier and doubled with the tier
+		RarityDeco.draw_frame(self, r, RADIUS, tier)
 	# inner dashed border
 	var loop := _round_poly(r.grow(-13.0), RADIUS - 11.0)
 	loop.append(loop[0])
@@ -42,6 +55,11 @@ func _draw() -> void:
 	draw_circle(mc, MEDAL_R + 4.0, navy)
 	draw_circle(mc, MEDAL_R, MEDAL_SHADE)
 	draw_circle(mc + Vector2(0, -3), MEDAL_R - 1.0, Color.WHITE)
+	if tier >= 0:
+		RarityDeco.draw_corners(self, r, tier)
+		RarityDeco.draw_shimmer(self, _round_poly(r, RADIUS), r.size, tier, _t)
+		RarityDeco.draw_sparks(self, r.size, tier, _t)
+		RarityDeco.draw_ribbon(self, r.size.x, r.size.y - 4.0, tier)
 
 func _dashed(pts: PackedVector2Array, col: Color, width: float, dash: float, gap: float) -> void:
 	var on := true

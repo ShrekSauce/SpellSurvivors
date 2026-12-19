@@ -52,7 +52,7 @@ echo "rooms:$ALLCODES"
 [ "$(echo $ALLCODES | tr ' ' '\n' | sort -u | wc -l)" = "$(echo $ALLCODES | wc -w)" ] || { echo "duplicate room codes"; exit 1; }
 for R in $ROOMS; do
   code=$(eval echo \$CODE_$R)
-  timeout $((T + 90)) "$G" --headless --path . -- --join=$code --relay=$RELAY --netbot --net-test=$T --netstats --name=Sam \
+  timeout $((T + 90)) "$G" --headless --path . -- --join=$code --relay=$RELAY --net-load-delay=${LOAD_DELAY:-4} --net-hitch=1 --netbot --net-test=$T --netstats --name=Sam \
     --meta-loadout=hp:5,armor:4,revive:3 > "$LOG/client$R.log" 2>&1 &
   eval "CP$R=\$!"
 done
@@ -74,6 +74,7 @@ for R in $ROOMS; do
   check "[$R] revive seen on client"          '[ "${C:+1}" ] && [ "$(val "$C" revived)" -ge 1 ]'
   check "[$R] client meta loadout on host"    '[ "${H:+1}" ] && [ "$(val "$H" p1_maxhp)" -ge 150 ] && [ "$(val "$H" p1_armor)" -ge 4 ]'
   check "[$R] names: duplicate Sam made unique, reaches the client" 'grep -q "NET roster names: Sam, Sam (2)" "$LOG/client$R.log"'
+  check "[$R] start gate over the relay: the slow client (load delay + stalls) was waited for, then both wizards dropped on one tick on both peers" '[ "${H:+1}" ] && [ "${C:+1}" ] && [ "$(val "$H" drops)" -eq 2 ] && [ "$(val "$C" drops)" -eq 2 ] && grep -Eq "NET start gate opened \(all ready, waited ([3-9]|[1-9][0-9])\.[0-9]*s.* late=\[\] enemies_before=0" "$LOG/host$R.log" && [ "$(grep "^NETDROP host id=. delay=1.55 sim_tick=0 " "$LOG/host$R.log" | grep -o "event_frame=[0-9]*" | sort -u | wc -l)" -eq 1 ] && [ "$(grep "^NETDROP client id=. delay=1.55 " "$LOG/client$R.log" | grep -o "event_frame=[0-9]*" | sort -u | wc -l)" -eq 1 ]'
   check "[$R] only 2 players in the room (no cross-talk)" '[ "${C:+1}" ] && [ "$(val "$C" players)" -eq 2 ] && [ "$(val "$H" players)" -eq 2 ]'
   echo "[$R] last client stats: $(grep '^NETSTATS client' "$LOG/client$R.log" | tail -2 | head -1)"
   echo "[$R] last host stats:   $(grep '^NETSTATS host' "$LOG/host$R.log" | tail -2 | head -1)"

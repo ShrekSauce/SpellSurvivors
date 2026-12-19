@@ -33,6 +33,9 @@ var can_dash: bool = false
 ## not drawn. Not networked: clients get `player_drop` once and keep their own clock.
 var drop_left: float = 0.0
 var drop_sent: bool = false
+## Co-op start sync: a wizard whose machine had not finished loading when the shared drop began (Sim.park_late). 1 = parked (invulnerable,
+## hidden on every peer, does not hold the world), 2 = falling in with its own drop (Sim._tick_late_drops). 0 = a normal wizard.
+var late_state: int = 0
 var dash_time_left: float = 0.0
 var dash_cd_left: float = 0.0          # cooldown left of the Space ability (Dash or Blink tome; it is a plain dash when `can_dash`)
 var dash_dir: Vector2 = Vector2.ZERO
@@ -140,3 +143,47 @@ func tome_ids() -> Array:
 		if stat_levels[k] > 0:
 			out.append(k)
 	return out
+
+## Fields a chest item can change (Sim._apply_stat / _apply_fusion / _apply_evolution / a spell level). A chest keeps a snapshot of them from
+## before its first roll, so a rerolled or discarded item can be taken back and the rest replayed (Sim.chest_reroll / chest_discard). Runtime
+## state (position, hp, cooldown timers of the stats) is NOT in here: it must not roll back. kit_test checks this list against every tome.
+const BUILD_FIELDS := ["speed_mult", "max_hp", "magnet_radius", "cooldown_mult", "area_mult", "damage_mult", "duration_mult",
+	"proj_speed_mult", "bonus_projectiles", "crit_chance", "crit_mult", "luck", "curse", "xp_mult", "armor", "regen_per_sec", "can_dash",
+	"can_blink", "ability_cd", "dash_time", "dash_spd", "blink_range", "momentum_max", "burst_bonus", "dodge", "stat_levels"]
+
+## The build as it is now: BUILD_FIELDS, a copy of every spell, and the counters a fusion / evolution bumps.
+func build_snapshot() -> Dictionary:
+	var snap := {"spells": spells.map(func(s: SpellInstance): return _clone_spell(s)), "fusions": stats.fusions,
+		"evolved": stats.evolved.duplicate()}
+	for f in BUILD_FIELDS:
+		var v = get(f)
+		snap[f] = v.duplicate(true) if (v is Array or v is Dictionary) else v
+	return snap
+
+## Puts the build back as `snap` has it (the snapshot stays usable). HP follows max HP: a Vitality tome taken back takes its heal with it.
+func restore_build(snap: Dictionary) -> void:
+	var was_max := max_hp
+	for f in BUILD_FIELDS:
+		var v = snap[f]
+		set(f, v.duplicate(true) if (v is Array or v is Dictionary) else v)
+	hp = clampf(hp - (was_max - max_hp), 1.0, max_hp)
+	spells.clear()
+	for s in snap["spells"]:
+		spells.append(_clone_spell(s))
+	echoes.clear()   # pending recasts point at the old spell objects; a fusion / evolution clears them anyway
+	aug_echoes.clear()
+	stats.fusions = snap["fusions"]
+	stats.evolved = snap["evolved"].duplicate()
+
+static func _clone_spell(s: SpellInstance) -> SpellInstance:
+	var c := SpellInstance.new(s.def)
+	c.level = s.level
+	c.cd_left = s.cd_left
+	c.angle = s.angle
+	c.prev_angle = s.prev_angle
+	c.aux = s.aux
+	c.aux2 = s.aux2
+	c.anchor = s.anchor
+	c.items = s.items   # runtime objects (Trail patches): shared on purpose, a copy would lose them
+	c.augments = s.augments.duplicate()
+	return c

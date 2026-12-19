@@ -44,7 +44,7 @@ var _rows: VBoxContainer
 var _shake_slider: HSlider
 var _shake_pct: Label
 var _p_shake := 0.5
-var _juice := {"damage_numbers": true, "hit_stop": true, "intro_enabled": true, "tips_enabled": true, "pad_vibration": false}   # pending values of the juice toggles
+var _juice := {"damage_numbers": true, "hit_stop": true, "spell_previews": true, "intro_enabled": true, "tips_enabled": true, "pad_vibration": false}   # pending values of the juice toggles
 var _juice_btns: Dictionary = {}   # key -> [NO button, YES button]
 
 func _ready() -> void:
@@ -152,7 +152,7 @@ func _ready() -> void:
 	_sfx_pct = sfx[1]
 	rows.add_child(_row("Effects", sfx[2]))
 
-	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["intro_enabled", "Intro cutscene"], ["tips_enabled", "Tips"]]:
+	for spec in [["damage_numbers", "Damage numbers"], ["screen_shake", "Screen shake"], ["hit_stop", "Hit-stop"], ["spell_previews", "Spell previews"], ["intro_enabled", "Intro cutscene"], ["tips_enabled", "Tips"]]:
 		if spec[0] == "screen_shake":   # a 0..100% slider (the old on / off toggle made some players queasy: lower it, or switch it off at 0)
 			var shk := _vol_slider(_on_shake)
 			_shake_slider = shk[0]
@@ -242,7 +242,7 @@ func _wire_rows() -> void:
 	table.append([_slider, _mute_btn])
 	table.append([_music_slider])
 	table.append([_sfx_slider])
-	for k in ["damage_numbers", "screen_shake", "hit_stop", "intro_enabled", "tips_enabled"]:
+	for k in ["damage_numbers", "screen_shake", "hit_stop", "spell_previews", "intro_enabled", "tips_enabled"]:
 		table.append([_shake_slider] if k == "screen_shake" else _juice_btns[k])
 	table.append([_tips_reset])
 	table.append([_gfx_lo, _gfx_hi])

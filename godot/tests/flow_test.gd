@@ -54,6 +54,107 @@ func _shot(name: String, prefix := "kbd_") -> void:
 		await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png("res://shots/%s%s.png" % [prefix, name])
 
+## A faked co-op roster (no network): the lobby page is driven by Net.mode / Net.roster alone.
+func _fake_lobby(host: bool, sam_ready: bool) -> void:
+	Net.mode = Net.Mode.HOST if host else Net.Mode.CLIENT
+	Net.my_slot = 0 if host else 1
+	Net.relay = false
+	Net.map_id = "park"
+	Net.roster = [
+		{"peer": 1, "slot": 0, "name": "Ada", "wizard": "orbit", "skin": "", "ready": true, "connected": true},
+		{"peer": 2, "slot": 1, "name": "Bo", "wizard": "rime", "skin": "", "ready": host or sam_ready, "connected": true},
+		{"peer": 3, "slot": 2, "name": "Sam", "wizard": "kiln", "skin": "", "ready": sam_ready, "connected": true}]
+	Net.lobby_changed.emit()
+
+func _end_fake_lobby() -> void:
+	Net.mode = Net.Mode.OFFLINE
+	Net.roster = []
+	Net.my_slot = 0
+	Net.lobby_changed.emit()
+
+## The multiplayer lobby with the keyboard only (WASD + Space + Esc): the page, the default focus, every button reachable.
+func _lobby_keyboard(menu: MainMenu) -> int:
+	var fails := 0
+	var lobby: LobbyPanel = menu._lobby
+	menu._open_lobby()
+	await _frames(4)
+	if _focus() != lobby._host_online_btn.button:
+		print("FAIL the connect page should start on HOST ONLINE (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_W)
+	if _focus() != lobby._name_edit:
+		print("FAIL W from HOST ONLINE should reach the name field (focus: %s)" % _focus()); fails += 1
+	_fake_lobby(true, false)
+	await _frames(6)
+	var wiz_asked := [0]
+	lobby.change_wizard.connect(func(): wiz_asked[0] += 1)
+	if not (lobby._lobby_page.visible and not lobby._connect_page.visible and lobby._start_btn.visible and lobby._start_btn.button.disabled and not lobby._ready_btn.visible and lobby._map_btn.visible):
+		print("FAIL lobby page as host with Sam not ready: START should be visible but disabled"); fails += 1
+	if not lobby._status_lbl.text.contains("Sam"):
+		print("FAIL the status line should name Sam ('%s')" % lobby._status_lbl.text); fails += 1
+	if _focus() != lobby._wizard_btn.button:
+		print("FAIL the host lobby should start on WIZARD while START is greyed (focus: %s)" % _focus()); fails += 1
+	await _shot("lobby_host")
+	await _tap(KEY_D)
+	if _focus() != lobby._start_btn.button:
+		print("FAIL D from WIZARD should reach START (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_A)
+	await _tap(KEY_A)
+	if _focus() != lobby._leave_btn.button:
+		print("FAIL A, A from START should reach LEAVE (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_W)
+	if _focus() != lobby._copy_btn.button:
+		print("FAIL W from LEAVE should reach COPY (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_D)
+	if _focus() != lobby._map_btn.button:
+		print("FAIL D from COPY should reach MAP (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_S)
+	if _focus() != lobby._start_btn.button:
+		print("FAIL S from MAP should reach START (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_S)
+	if _focus() != lobby._lan_btn:
+		print("FAIL S from START should reach LAN details (focus: %s)" % _focus()); fails += 1
+	await _tap(KEY_SPACE)
+	if not lobby._lan_text.visible or not lobby._lan_text.text.contains("IP "):
+		print("FAIL Space on LAN details should reveal the IP and port ('%s')" % lobby._lan_text.text); fails += 1
+	await _shot("lobby_lan")
+	_kbd(KEY_ESCAPE)
+	_kbd(KEY_ESCAPE, false)
+	await _frames(3)
+	if lobby._lan_text.visible or not lobby.visible:
+		print("FAIL Esc should only hide the LAN details, not leave the lobby"); fails += 1
+	lobby._wizard_btn.grab()
+	await _tap(KEY_SPACE)
+	if wiz_asked[0] != 1:
+		print("FAIL Space on WIZARD should ask for the wizard select (%d)" % wiz_asked[0]); fails += 1
+	await _frames(3)
+	if not (menu._select.visible and not lobby.visible):
+		print("FAIL WIZARD should open the wizard select over the lobby"); fails += 1
+	menu._select.close()   # back to the lobby (as BACK / CONFIRM do)
+	await _frames(4)
+	if not lobby.visible or _focus() == null:
+		print("FAIL the lobby should be back, with a focus, after the wizard select closes"); fails += 1
+	_fake_lobby(true, true)
+	await _frames(4)
+	if lobby._start_btn.button.disabled or not lobby._status_lbl.text.contains("Everyone is ready"):
+		print("FAIL START should be enabled with everyone ready ('%s')" % lobby._status_lbl.text); fails += 1
+	# the same page as a client (a new session): READY instead of START, no MAP, READY has the focus
+	_end_fake_lobby()
+	await _frames(4)
+	_fake_lobby(false, false)
+	await _frames(6)
+	if not (lobby._ready_btn.visible and not lobby._start_btn.visible and not lobby._map_btn.visible):
+		print("FAIL client lobby: READY should replace START and MAP should be hidden"); fails += 1
+	if _focus() != lobby._ready_btn.button:
+		print("FAIL the client lobby should start on READY (focus: %s)" % _focus()); fails += 1
+	await _shot("lobby_client")
+	_end_fake_lobby()
+	await _frames(4)
+	if not lobby._connect_page.visible:
+		print("FAIL the panel should fall back to the connect page when the session ends"); fails += 1
+	lobby.close()
+	await _frames(3)
+	return fails
+
 func _defeat() -> bool:
 	for id in Sim.players:
 		var p = Sim.players[id]
@@ -124,6 +225,71 @@ func _kbd_levelup() -> int:
 	await _frames(6)
 	if Sim.paused_for_levelup:
 		print("FAIL Space after release did not take the card"); fails += 1
+	return fails
+
+## Spell previews (design B, the fixed stage right of the level-up cards): focusing a spell card with a clip plays that clip on the stage,
+## moving the focus to a tome blanks the stage without moving anything, the setting off gives the old layout, and none of it touches the sim.
+func _preview_flow() -> int:
+	var fails := 0
+	var picker: LevelUpPicker = _find(get_tree().current_scene, "LevelUpPicker")
+	GameSettings.spell_previews = true
+	Sim.force_cards = PackedStringArray(["garlic", "damage", "ricochet"])
+	Sim.grant_xp(Sim.progress.xp_to_next - Sim.progress.xp)
+	await _frames(8)
+	await get_tree().create_timer(0.5).timeout
+	if not (picker.visible and Sim.paused_for_levelup):
+		print("FAIL preview hand did not open"); Sim.force_cards = PackedStringArray(); return 1
+	var ids: Array = []
+	for c in Sim.current_levelup(0)["cards"]:
+		ids.append(c["id"])
+	var gi := ids.find("garlic")
+	var ti := ids.find("damage")
+	if gi < 0 or ti < 0:
+		print("FAIL forced hand has no Garlic / tome: ", ids); Sim.force_cards = PackedStringArray(); return 1
+	if not picker.preview_info()["on"]:
+		print("FAIL the stage is not on for a hand with spell cards"); fails += 1
+	var tick0: int = Sim.tick
+	picker._cards[gi].grab_focus()
+	var t := 0.0
+	while t < 6.0 and not picker.preview_info()["playing"]:
+		await _frames(2)
+		t += 0.033
+	var info: Dictionary = picker.preview_info()
+	if info["clip"] != "garlic" or not info["playing"]:
+		print("FAIL focusing Garlic did not play its clip: ", info); fails += 1
+	var stage_at: Vector2 = picker._stage.position
+	var card_at: Vector2 = picker._cards[0].global_position
+	picker._cards[ti].grab_focus()
+	await _frames(6)
+	info = picker.preview_info()
+	if info["clip"] != "" or info["playing"] or not info["on"]:
+		print("FAIL focusing the tome did not blank the stage: ", info); fails += 1
+	if picker._stage.position != stage_at or picker._cards[0].global_position != card_at:
+		print("FAIL the layout moved when the focus went to a tome"); fails += 1
+	picker._cards[gi].grab_focus()
+	await _frames(4)
+	if picker.preview_info()["clip"] != "garlic":
+		print("FAIL moving the focus back did not queue the clip: ", picker.preview_info()); fails += 1
+	if Sim.tick != tick0 or not Sim.paused_for_levelup:
+		print("FAIL previews moved the sim: tick %d -> %d" % [tick0, Sim.tick]); fails += 1
+	# the setting off: the hand redraws without a stage
+	GameSettings.spell_previews = false
+	Sim.reroll(0)
+	await _frames(8)
+	await get_tree().create_timer(0.4).timeout
+	if picker.preview_info()["on"] or picker._stage.visible:
+		print("FAIL previews off still shows the stage"); fails += 1
+	GameSettings.spell_previews = true
+	await _frames(2)
+	var guard := 0
+	while Sim.paused_for_levelup and guard < 20:
+		guard += 1
+		Sim.apply_card(0, 0)
+		await _frames(6)
+	Sim.force_cards = PackedStringArray()
+	await get_tree().create_timer(0.3).timeout
+	if picker.visible or picker.preview_info()["clip"] != "":
+		print("FAIL the stage is still up after the pick: ", picker.preview_info()); fails += 1
 	return fails
 
 ## Space is the confirm key of the pick and chest screens AND the Dash / Blink ability key: the press that confirms or closes a
@@ -326,7 +492,7 @@ func _victory_prompt_flow(mode: String) -> int:
 	var pl: PlayerState = Sim.players[0]
 	pl.invulnerable = true
 	var ki := Sim.enemies.spawn(kt, pl.pos + Vector2(0, -10), 2, 1.0)
-	Sim.enemies.hp[ki] = 0.0
+	Sim.enemies.boss_finish(ki)
 	_kbd(KEY_D)                      # walking right when the boss falls: the held key must not answer the prompt
 	for i in 240:
 		await get_tree().physics_frame
@@ -473,6 +639,7 @@ func _run() -> void:
 	code_edit.text = ""
 	menu._lobby.close()
 	await _frames(3)
+	fails += await _lobby_keyboard(menu)
 	# Locked wizards: Rime (key 3) can be looked at, START RUN refuses it, the SHOP opens and closes from the menu.
 	menu._on_play()
 	await _frames(5)
@@ -549,6 +716,7 @@ func _run() -> void:
 		_counts("play%d" % round)
 		if round == 0:
 			fails += await _kbd_levelup()
+			fails += await _preview_flow()
 			fails += await _ability_space_flow()
 		# pause menu: Esc opens, sim frozen, Esc closes
 		var pm: PauseMenu = _find(get_tree().current_scene, "PauseMenu")

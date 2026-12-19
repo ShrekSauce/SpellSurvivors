@@ -28,10 +28,10 @@ const ELEMENTS := {
 }
 
 const RARITY := {
-	"common": {"label": "COMMON", "color": "#e0e0e0"},
-	"rare": {"label": "RARE", "color": "#9ad0ff"},
-	"epic": {"label": "EPIC", "color": "#d8b8ff"},
-	"legendary": {"label": "LEGENDARY", "color": "#ffd23f"},
+	"common": {"label": "COMMON", "color": "#d5dbea"},      # the four colours live in RarityDeco.COLORS (saturated: readable at a glance)
+	"rare": {"label": "RARE", "color": "#3aa0ff"},
+	"epic": {"label": "EPIC", "color": "#b05cff"},
+	"legendary": {"label": "LEGENDARY", "color": "#ffb300"},
 }
 
 ## {c1, c2, edge} for a card; unknown spells derive from the def colour.
@@ -51,4 +51,8 @@ static func element(card: Dictionary, visual: Dictionary) -> Dictionary:
 static func rarity(card: Dictionary) -> Dictionary:
 	var r: String = str(card.get("rarity", "common")).to_lower()
 	var e: Dictionary = RARITY.get(r, RARITY["common"])
+	if RarityDeco.legacy:
+		return {"label": e["label"], "color": Color(LEGACY_COLORS.get(r, "#e0e0e0"))}
 	return {"label": e["label"], "color": Color(e["color"])}
+
+const LEGACY_COLORS := {"common": "#e0e0e0", "rare": "#9ad0ff", "epic": "#d8b8ff", "legendary": "#ffd23f"}   # before the loot pass (dev screenshots only)

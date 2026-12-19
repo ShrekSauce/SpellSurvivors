@@ -21,7 +21,6 @@ signal shade_spawned(pos: Vector2)
 const EV_BOSS := 100
 const SPAWN_CLEARANCE := 0.8
 const ROW_LEAD := 6.0          # rows are queued this many seconds before they start (encircle warning lead)
-const MAX_FILL_GROUPS := 8     # groups per spawn tick while catching up to the quota (keeps hitches small)
 const MODS_AFTER := 720.0      # elites roll a second modifier after 12:00
 const TOTEM_SPREAD := 4.5      # totems stand this far from the ambush pack
 
@@ -50,6 +49,12 @@ var coop_n := 1
 ## The map's own final boss (MapDef.boss), spawned where the table schedules its boss; null = the table's boss.
 var boss_override: EnemyDef
 
+var _players: Dictionary = {}   # the player dict of the latest tick (boss add waves spawn from the phase signal)
+var _boss_add_t := 0.0
+## The team's damage rate on everything, smoothed over WaveConfig.dps_ema_s (sampled once a second): what elites and bosses are sized from.
+var team_dps := 0.0
+var crowd_adapt := 1.0   # extra HP multiplier on new ordinary chasers (EnemyManager applies it), steered by the crowd controller
+var _dps_t := 0.0
 var _cfg: WaveConfig
 var _table: WaveTable
 var _rng: SimRng
@@ -75,12 +80,25 @@ func _init(config: WaveConfig, rng: SimRng, enemies: EnemyManager, arena_half: f
 		_ids[config.enemy_types[i]] = i
 
 func tick(dt: float, players: Dictionary) -> void:
+	_players = players
 	if not enabled:
 		return
 	elapsed += dt
+	_dps_t += dt
+	if _dps_t >= 1.0:
+		_dps_t -= 1.0
+		var d := 0.0
+		for id in _enemies.stats:
+			d += _enemies.stats[id].recent_dps()
+		team_dps = d if team_dps <= 0.0 else lerpf(team_dps, d, 1.0 - exp(-1.0 / _cfg.dps_ema_s))
+		_steer_crowd()
+		# While a boss lives its add waves and the thinned crowd come at the ordinary HP curve: the fight is about the boss, not about a swarm of
+		# 4x-HP brutes (the first confirmation runs died to the adds, 160 hit points from the Sexton itself against 700 from the crowd).
+		_enemies.crowd_adapt = 1.0 if _enemies.bf_uid >= 0 else crowd_adapt * (1.0 + _cfg.hp_growth_late_per_min * maxf(0.0, elapsed / 60.0 - _cfg.hp_growth_late_from))
 	if not legacy:
 		var em := endless_min()
-		_enemies.contact_damage_mult = (1.0 + _cfg.damage_growth_per_min * elapsed / 60.0) * (1.0 + _cfg.endless_damage_per_min * em)
+		_enemies.coop_damage = lerpf(1.0, CoopScaling.damage(coop_n), clampf(elapsed / _cfg.coop_damage_ramp_s, 0.0, 1.0))
+		_enemies.contact_damage_mult = _cfg.enemy_damage_scale * _enemies.coop_damage * (1.0 + _cfg.damage_growth_per_min * elapsed / 60.0) * (1.0 + _cfg.endless_damage_per_min * em)
 		var base_sp := _cfg.speed_mult(elapsed) * (1.0 + curse * 0.5)
 		_enemies.speed_mult = base_sp if em <= 0.0 else maxf(base_sp, minf(base_sp * (1.0 + _cfg.endless_speed_per_min * em), _cfg.endless_speed_cap))
 	_enqueue_rows()
@@ -88,6 +106,7 @@ func tick(dt: float, players: Dictionary) -> void:
 	if final_pressure:
 		_tick_shades(dt, players)
 	_tick_encircle_warning(dt, players)
+	_tick_boss_adds(dt, players)
 	if endless_t0 >= 0.0:
 		_tick_endless(players)
 	var row := _table.row_at(elapsed)
@@ -107,14 +126,16 @@ func tick(dt: float, players: Dictionary) -> void:
 ## One spawn tick of the table rule.
 func _interval_tick(row: WaveRow, players: Dictionary) -> void:
 	var room := _cfg.max_alive - _enemies.count
-	var quota := roundi(_table.minimum_at(elapsed) * (1.0 + curse) * _count_ratio())
+	var quota := roundi(_table.minimum_at(elapsed) * _cfg.quota_scale * (1.0 + curse) * _count_ratio())
 	if endless_t0 >= 0.0:
 		quota = maxi(quota, mini(roundi(quota * (1.0 + _cfg.endless_spawn_per_min * endless_min())), _cfg.endless_quota_cap))
+	if not _enemies.boss_info.is_empty():
+		quota = roundi(quota * _cfg.boss_quota_mult)   # the boss is the fight: a smaller ordinary crowd, plus the add waves below
 	var n_alive := _enemies.count
 	if room > 0:
 		if n_alive < quota:
 			var groups := 0
-			while n_alive < quota and room > 0 and groups < MAX_FILL_GROUPS:
+			while n_alive < quota and room > 0 and groups < _cfg.fill_groups_max:
 				var n := mini(_group_size(row), room)
 				var tid := _pick_type(row)
 				n = mini(n, _cfg.enemy_types[tid].group_limit)
@@ -393,7 +414,7 @@ func _spawn_ambush(row: WaveRow, players: Dictionary) -> bool:
 				if map == null or map.spawn_ok(c, SPAWN_CLEARANCE):
 					q = c
 					break
-		var ei := _enemies.spawn(tid, q, 1, hp_mult, _roll_flank(tid), (target.pos - p).angle())
+		var ei := _enemies.spawn(tid, q, 1, _elite_floor(tid, hp_mult, _cfg.elite_ttk_s), _roll_flank(tid), (target.pos - p).angle())
 		_decorate(ei, 1)
 	var totem_id: int = _ids.get(_totem_def(), -1)
 	for k in row.event_totems:
@@ -435,7 +456,10 @@ func spawn_altar_enemy(at: Vector2, champion: bool, uses: int) -> int:
 				break
 	if tid < 0 or _enemies.count >= _cfg.max_alive + 20:
 		return -1
-	var hp_mult := _hp_mult(1) * (1.0 + AltarManager.USE_HP_GROWTH * uses) * (CHAMPION_HP if champion else 1.0)
+	# A champion's stock x3 only stands in while nobody has shown what the team deals: after that its hit points follow the damage (a x3 stock
+	# made champions last two minutes against a team that kills elites in ten seconds).
+	var hp_mult := _hp_mult(1) * (1.0 + AltarManager.USE_HP_GROWTH * uses) * (CHAMPION_HP if champion and team_dps <= 0.0 else 1.0)
+	hp_mult = _elite_floor(tid, hp_mult, _cfg.champion_ttk_s if champion else _cfg.elite_ttk_s)   # a team that kills a stock elite in a second gets one it needs ~elite_ttk_s for
 	var i := _enemies.spawn(tid, at, 1, hp_mult, false)
 	_enemies.roll_mods(i, _rng, CHAMPION_MODS if champion else (2 if elapsed >= MODS_AFTER else 1))
 	if champion:
@@ -481,9 +505,34 @@ func spawn_burst(n: int, center: Vector2, r_min: float, r_max: float) -> void:
 				_enemies.spawn(tid, p, 0, _hp_mult(), _roll_flank(tid))
 				break
 
+## Once a second: nudge `crowd_adapt` toward the HP at which the living crowd is `crowd_life_s` seconds of the team's damage.
+func _steer_crowd() -> void:
+	if legacy or elapsed < _cfg.crowd_from_min * 60.0 or _enemies.bf_uid >= 0:
+		return
+	var have := _enemies.ordinary_hp_total()
+	var want := team_dps * _cfg.crowd_life_s
+	if have < 1.0 or want <= 0.0:
+		return
+	var f := clampf(want / have, 1.0 - _cfg.crowd_step, 1.0 + _cfg.crowd_step)
+	crowd_adapt = clampf(crowd_adapt * f, 1.0, _cfg.crowd_adapt_max)
+
+## An elite spawned at `hp_mult` gets the hit points the team needs `ttk` seconds of its damage rate for: never fewer than the stock elite
+## has, never more than `elite_hp_cap` times that (the co-op elite row alone would already make it last two minutes with two wizards).
+func _elite_floor(tid: int, hp_mult: float, ttk: float) -> float:
+	var def := _cfg.enemy_types[tid]
+	var base_hp := def.max_hp * def.elite_hp_mult * hp_mult
+	var want := team_dps * _cfg.elite_dps_share * CoopScaling.elite_focus(coop_n) * ttk
+	if want <= 0.0:
+		return hp_mult
+	if want > base_hp:
+		return hp_mult * want / base_hp
+	var solo := def.max_hp * def.elite_hp_mult * (hp_mult / CoopScaling.elite_hp(coop_n))   # the stock elite without the co-op row
+	return maxf(hp_mult * minf(1.0, want * _cfg.elite_hp_cap / base_hp), hp_mult * solo / base_hp)
+
 ## kind: 0 normal, 1 elite, 2 boss (picks the co-op HP row). Solo (coop_n 1) multiplies by exactly 1.0.
 func _hp_mult(kind := 0) -> float:
-	var base := (1.0 + _cfg.hp_growth_per_min * elapsed / 60.0) * (1.0 + curse) * (1.0 + _cfg.endless_hp_per_min * endless_min())
+	var m := elapsed / 60.0
+	var base := (1.0 + _cfg.hp_growth_per_min * m) * (1.0 + curse) * (1.0 + _cfg.endless_hp_per_min * endless_min())
 	if coop_n <= 1:
 		return base
 	match kind:
@@ -506,7 +555,7 @@ func _count_ratio() -> float:
 
 ## A valid point on the spawn ring around `target` (ahead of a moving player some of the time), or
 ## Vector2.INF. Points outside the map boundary or inside a blocker are re-rolled, never clamped.
-func _ring_point(target: PlayerState) -> Vector2:
+func _ring_point(target: PlayerState, r_min := -1.0, r_max := -1.0) -> Vector2:
 	var limit := _arena_half - 0.5
 	# Spawn ahead of a moving player: some spawns are forced into a cone around the
 	# player's recent average move direction. Standing still (or legacy) stays uniform.
@@ -516,7 +565,7 @@ func _ring_point(target: PlayerState) -> Vector2:
 	var biased := bias_dir != Vector2.ZERO and _rng.randf() < _cfg.bias_share * (1.0 if legacy else clampf(elapsed / _cfg.bias_ramp_seconds, 0.0, 1.0))
 	var cone := deg_to_rad(_cfg.bias_cone_deg)
 	for attempt in 16:
-		var r := _rng.randf_range(_cfg.ring_min, _cfg.ring_max)
+		var r := _rng.randf_range(_cfg.ring_min if r_min < 0.0 else r_min, _cfg.ring_max if r_max < 0.0 else r_max)
 		var ang := _rng.randf() * TAU
 		if biased and attempt < 4: # near an arena edge the cone may be out of bounds: fall back to uniform
 			ang = bias_dir.angle() + _rng.randf_range(-cone, cone)
@@ -535,8 +584,51 @@ func _spawn_boss(type_id: int, players: Dictionary, hp_extra := 1.0) -> bool:
 	if target == null:
 		return false
 	var a := map.def.boss_arena
-	_spawn_group(type_id, 2, Vector2(a.x, a.y), target.pos, 1, _hp_mult(2) * _cfg.boss_hp_mult * hp_extra)
+	_enemies.boss_plan = _boss_plan(hp_extra)
+	_spawn_group(type_id, 2, Vector2(a.x, a.y), target.pos, 1, 1.0)
 	return true
+
+## What the enemy manager needs to size a boss fight: the target seconds per phase, the minimum phase length, and a first guess at the team's
+## damage rate on the boss (its recent damage rate on everything x boss_dps_share). `extra` scales the hit points (endless returns).
+func _boss_plan(extra: float) -> Dictionary:
+	var dps := team_dps
+	var endless_return := endless_t0 >= 0.0
+	return {"phase_secs": _cfg.endless_boss_phase_secs if endless_return else _cfg.boss_phase_secs,
+		"min_secs": _cfg.endless_boss_min_s if endless_return else _cfg.boss_phase_min_s,
+		"prior_dps": dps * _cfg.boss_dps_share, "extra": extra, "floor_mult": CoopScaling.boss_hp(coop_n)}
+
+## The boss is alive: every few seconds a wave of melee enemies comes in from a ring nearer than the ordinary one (so it reaches the
+## team), more often in later phases. A phase change sends a bigger one (`on_boss_phase`).
+func _tick_boss_adds(dt: float, players: Dictionary) -> void:
+	var bi := _enemies.boss_info
+	if bi.is_empty():
+		_boss_add_t = _cfg.boss_add_every * 0.5
+		return
+	_boss_add_t -= dt
+	if _boss_add_t > 0.0:
+		return
+	_boss_add_t = maxf(_cfg.boss_add_every - _cfg.boss_add_faster * int(bi.get("phase", 0)), 6.0)
+	_spawn_boss_adds(players, 1.0)
+
+func on_boss_phase(_phase: int, _pos: Vector2) -> void:
+	_boss_add_t = maxf(_cfg.boss_add_every - _cfg.boss_add_faster * _phase, 6.0) + _cfg.boss_roar_s
+	_spawn_boss_adds(_players, 1.6)
+
+func _spawn_boss_adds(players: Dictionary, mult: float) -> void:
+	var n := roundi(_cfg.boss_add_count * mult * CoopScaling.spawn(coop_n))
+	var row := _table.row_at(elapsed)
+	var hp_mult := _hp_mult()
+	while n > 0 and _enemies.count < _cfg.max_alive:
+		var target := _random_alive(players)
+		if target == null:
+			return
+		var tid := _pick_type(row, true)
+		var g := mini(mini(n, _rng.randi_range(3, 5)), _cfg.enemy_types[tid].group_limit)
+		var p := _ring_point(target, _cfg.boss_add_ring_min, _cfg.boss_add_ring_max)
+		if p == Vector2.INF:
+			return
+		_spawn_group(tid, 0, p, target.pos, g, hp_mult)
+		n -= g
 
 ## Spawns a group of `group` enemies at a ring point around a random living player.
 ## kind: 0 normal, 1 elite, 2 boss.
@@ -544,10 +636,13 @@ func _spawn_in_ring(type_id: int, kind: int, players: Dictionary, group := 1, hp
 	var target := _random_alive(players)
 	if target == null:
 		return false
-	var hp_mult := _hp_mult(kind) * (_cfg.boss_hp_mult if kind == 2 else 1.0) * hp_extra
+	var hp_mult := _hp_mult(kind) * hp_extra
 	var p := _ring_point(target)
 	if p == Vector2.INF:
 		return false
+	if kind == 2:
+		_enemies.boss_plan = _boss_plan(hp_extra)
+		hp_mult = 1.0
 	_spawn_group(type_id, kind, p, target.pos, group, hp_mult)
 	return true
 

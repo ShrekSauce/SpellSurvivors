@@ -19,3 +19,4 @@ in_ring = false
 can_be_elite = false
 aura_radius = 5.5
 aura_reduction = 0.6
+knock_resist = 0.7

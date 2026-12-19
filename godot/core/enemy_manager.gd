@@ -98,8 +98,12 @@ const VAMPIRIC_HEAL := 0.08     # share of max hp healed per hit it lands
 const SUMMON_EVERY := 6.0
 const SUMMON_COUNT := 2
 const SUMMON_CAP := 520         # no summons past this many alive
-const BOSS_PHASE_1 := 0.66
-const BOSS_PHASE_2 := 0.33
+## Boss fights (difficulty pass 2026-12-18): BOSS_PHASES phases, each with its own hit points (`hp` / `hp_max` of the boss are the CURRENT
+## phase's). Spending a phase's hit points does not kill the boss: it holds at 1 hp ("shielded", `boss_info.shield`) until the phase has
+## lasted `min_secs`, then a transition beat (ST_ROAR, invulnerable) opens the next phase with fresh hit points. Only the last phase dies.
+## `boss_info.frac` is the whole bar: (phases done + the current phase's hp share) / BOSS_PHASES, so the gates sit at 75 / 50 / 25 %.
+const BOSS_PHASES := 4
+const BOSS_CAL_BUSY := 6         # phase 0 re-measures its hit points once the team has hit the boss in this many different seconds
 const BURROW_CLOSE := 2.5
 # Per-spell on-hit effects (statuses). Plain per-enemy timers, ticked inside _move.
 const FX_NONE := 0
@@ -133,6 +137,42 @@ var hazards: HazardManager                 # set by Sim; telegraphed attacks, pu
 var rng_haz: SimRng                        # hazard targeting (spitter scatter, meteor spots): a seeded stream set by Sim
 ## Live boss summary for the HUD (updated every tick the boss lives): {} when none, else {name, frac, phase, uid}.
 var boss_info: Dictionary = {}
+## Balance tooling: seconds this manager has ticked, and one entry per boss that spawned: {name, t0, t1 (-1 while alive), hp, killed}.
+var clock := 0.0
+var boss_log: Array = []
+## Knockback limits (WaveConfig.knock_*): a push is dropped while the target is still in its cooldown, and one push is capped.
+var knock_cooldown := 0.6
+var knock_max := 4.0
+## Elite behaviour, set by Sim from WaveConfig (enrage under a share of hp, a stomp at a wizard in reach).
+var elite_enrage_below := 0.5
+var elite_enrage_speed := 1.3
+var elite_enrage_damage := 1.25
+var elite_stomp_every := 7.0
+var elite_stomp_range := 5.0
+var elite_stomp_radius := 2.2
+var elite_stomp_damage := 14.0
+## Balance tooling: every elite that died: {type, champion, ttk (first hit to death), hp}. _elite_first maps uid -> clock of its first hit.
+var elite_log: Array = []
+var _elite_first: Dictionary = {}
+## Boss fight tuning, set by Sim from WaveConfig (see the fields of the same name there).
+var boss_roar_s := 3.4
+var boss_hp_floor := 6000.0
+var boss_hp_cap := 2.0e6
+var boss_uptime := 0.8
+## Set by the wave director right before it spawns a boss: {phase_secs, min_secs, prior_dps, extra}. Empty = a plain spawn (tests, dev):
+## the boss then keeps its spawn hit points, split evenly over the phases, and measures nothing.
+var boss_plan: Dictionary = {}
+var bf_uid := -1              # the fight in progress (uid of the boss), -1 = none
+var bf_plan: Dictionary = {}
+var bf_phase_t := 0.0         # seconds spent in the current phase (the transition beat does not count)
+var bf_held := false          # this phase's hit points are spent; waiting for the minimum time
+var bf_cal := false           # phase 0 has been re-measured
+var bf_sum := 0.0             # damage the team did to the boss in this phase
+var bf_busy := 0              # different seconds of this phase in which the boss was hit
+var _bf_sec := -1
+var _bf_sec_dmg := 0.0
+var boss_dps_obs := 0.0       # the last measured damage rate on the boss (per second the boss was being hit)
+var _melee_hit := false   # set while a contact hit is being applied (hurt_player files the damage as melee, else ranged)
 ## Modifier bits of the enemy whose death is being announced (valid inside the enemy_died handlers only).
 var dead_mods := 0
 
@@ -169,6 +209,8 @@ var aux := PackedFloat32Array()        # behaviour scratch (spit counter, mod ti
 var cyc := PackedInt32Array()          # behaviour counter (boss attack index, globs left)
 var mod_t := PackedFloat32Array()      # modifier timer (Molten's fire-patch spacing)
 var lure := PackedByteArray()          # 1 = walks to the objective crystal (decoy) instead of the nearest player, while it is active
+var knock_cd := PackedFloat32Array()   # seconds until this enemy can be shoved again (knockback limit)
+var elite_t := PackedFloat32Array()    # an elite's stomp timer
 
 ## Defend-the-crystal objective: lured CHASE enemies steer to `decoy_pos` and stop at `decoy_radius` (set by ObjectiveManager).
 var decoy_on := false
@@ -210,6 +252,7 @@ var _t_behavior := PackedInt32Array()
 var _t_turn := PackedFloat32Array()    # turn rate, rad/s
 var _max_radius := 0.0
 var _t_unkill := PackedByteArray()
+var _t_knock_resist := PackedFloat32Array()   # EnemyDef.knock_resist per type
 var _t_reduction := PackedFloat32Array()   # warden aura reduction per type (aura_t > 0 uses the strongest warden's)
 var _split_ids := PackedInt32Array()       # SPLIT: the sim type id of each type's offspring (-1 none)
 var _spawn_q: Array = []                   # deferred spawns [type, pos, kind, hp_mult] (splits, summons): flushed after the tick
@@ -232,6 +275,7 @@ func _init(p_defs: Array[EnemyDef], arena_half: float, p_legacy := false, capaci
 		_t_damage.append(d.contact_damage)
 		_max_radius = maxf(_max_radius, d.radius)
 		_t_unkill.append(1 if d.unkillable else 0)
+		_t_knock_resist.append(d.knock_resist)
 		if d.behavior == EnemyDef.Behavior.WARDEN:
 			_aura_reduction = d.aura_reduction
 	for d in defs:
@@ -246,7 +290,7 @@ func _resize(cap: int) -> void:
 	burn_t.resize(cap); burn_dps.resize(cap); burn_owner.resize(cap)
 	slow_t.resize(cap); slow_f.resize(cap); stun_t.resize(cap); root_t.resize(cap)
 	hp_max.resize(cap); mods.resize(cap); shield_hp.resize(cap); aura_t.resize(cap)
-	phase.resize(cap); aux.resize(cap); cyc.resize(cap); mod_t.resize(cap); lure.resize(cap)
+	phase.resize(cap); aux.resize(cap); cyc.resize(cap); mod_t.resize(cap); lure.resize(cap); knock_cd.resize(cap); elite_t.resize(cap)
 
 ## kind: 0 normal, 1 elite, 2 boss (a boss is also an elite, drawn bigger).
 ## p_heading: initial facing angle; NO_HEADING means "face the first desired direction".
@@ -262,6 +306,8 @@ func spawn(type_id: int, p: Vector2, kind: int = 0, hp_mult: float = 1.0, p_flan
 	prev_pos[i] = p
 	vel[i] = Vector2.ZERO
 	hp[i] = d.max_hp * hp_mult * (d.elite_hp_mult if kind > 0 else 1.0)
+	if kind == 0 and _is_pressing(d):
+		hp[i] *= crowd_adapt
 	type[i] = type_id
 	elite[i] = kind
 	last_hit_owner[i] = -1
@@ -276,7 +322,7 @@ func spawn(type_id: int, p: Vector2, kind: int = 0, hp_mult: float = 1.0, p_flan
 	uid[i] = _next_uid
 	_next_uid += 1
 	hp_max[i] = hp[i]
-	mods[i] = 0; shield_hp[i] = 0.0; aura_t[i] = 0.0; phase[i] = 0; aux[i] = 0.0; cyc[i] = 0; mod_t[i] = 0.0; lure[i] = 0
+	mods[i] = 0; shield_hp[i] = 0.0; aura_t[i] = 0.0; phase[i] = 0; aux[i] = 0.0; cyc[i] = 0; mod_t[i] = 0.0; lure[i] = 0; knock_cd[i] = 0.0; elite_t[i] = 3.0 + float(uid[i] % 4)
 	# Stagger first shots by uid so a group of casters doesn't volley in sync (no RNG needed).
 	timer[i] = 0.0
 	match d.behavior:
@@ -286,7 +332,9 @@ func spawn(type_id: int, p: Vector2, kind: int = 0, hp_mult: float = 1.0, p_flan
 			timer[i] = d.attack_cooldown * (0.2 + 0.5 * fposmod(uid[i] * 0.618034, 1.0))
 		EnemyDef.Behavior.BOSS:
 			timer[i] = 2.5
-			boss_info = {"name": d.display_name, "frac": 1.0, "phase": 0, "uid": uid[i]}
+			_boss_start(i)
+			boss_info = {"name": d.display_name, "frac": 1.0, "phase": 0, "uid": uid[i], "phases": BOSS_PHASES, "shield": false}
+			boss_log.append({"name": d.display_name, "uid": uid[i], "t0": clock, "t1": -1.0, "hp": hp[i], "killed": false})
 		EnemyDef.Behavior.GOBLIN:
 			timer[i] = d.escape_time
 		EnemyDef.Behavior.CENTIPEDE:
@@ -328,7 +376,10 @@ func _start_chain(hi: int, type_id: int, d: EnemyDef, kind: int, hp_mult: float,
 	_building = false
 
 func tick(dt: float, players: Dictionary) -> void:
+	clock += dt
 	freeze_t = maxf(0.0, freeze_t - dt)
+	if bf_uid >= 0:
+		_boss_gate()
 	_sweep_dead()
 	if not _spawn_q.is_empty():
 		_flush_spawns()
@@ -350,6 +401,14 @@ func tick(dt: float, players: Dictionary) -> void:
 	_move(dt)
 	_contact_damage(dt, players)
 
+## Where the living totems stand (a stationary behaviour: SolidProps makes them solid for the wizards and the other enemies).
+func totem_positions() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in count:
+		if _t_behavior[type[i]] == EnemyDef.Behavior.TOTEM and hp[i] > 0.0:
+			out.append(pos[i])
+	return out
+
 func _move(dt: float) -> void:
 	var nt := _targets.size()
 	var blend := 1.0 - exp(-ACCEL * dt)
@@ -361,6 +420,8 @@ func _move(dt: float) -> void:
 		prev_pos[i] = p
 		if flash[i] > 0.0:
 			flash[i] -= dt
+		if knock_cd[i] > 0.0:
+			knock_cd[i] -= dt
 		# Statuses tick here, in the one existing per-enemy loop.
 		var spd_fx := 1.0
 		var frozen := false
@@ -370,6 +431,8 @@ func _move(dt: float) -> void:
 			burn_t[i] -= dt
 			var bd := burn_dps[i] * dt * (1.0 - _aura_reduction if aura_t[i] > 0.0 else 1.0)
 			hp[i] -= bd
+			if elite[i] == 2 and uid[i] == bf_uid:
+				_boss_note(bd)
 			last_hit_owner[i] = burn_owner[i]
 			_burn_acc[burn_owner[i]] = _burn_acc.get(burn_owner[i], 0.0) + bd
 		if _t_unkill[type[i]] != 0:
@@ -430,8 +493,12 @@ func _move(dt: float) -> void:
 		var t := type[i]
 		var md := mods[i]
 		var spd := _t_speed[t] * speed_mult * spd_fx * (HASTED_MULT if (md & MOD_HASTED) != 0 else 1.0)
+		if elite[i] == 1 and hp[i] < hp_max[i] * elite_enrage_below:
+			spd *= elite_enrage_speed
 		if md != 0:
 			_mod_tick(i, md, p, dt)
+		if elite[i] == 1 and (md & MOD_CHAMPION) == 0 and hazards != null:
+			_elite_stomp(i, t, best, sqrt(bd2), dt)
 		var dist := sqrt(bd2)
 		var desired := Vector2.ZERO
 		var touch := _t_radius[t] + PlayerState.RADIUS
@@ -519,6 +586,9 @@ func _move(dt: float) -> void:
 			# A charger mid-dash keeps its locked line: no steering, no separation.
 			vel[i] = desired
 			pos[i] = (p + desired * dt).clamp(lo, hi)
+			if m != null and m.has_props() and bh != EnemyDef.Behavior.BURROWER:   # still stopped by a chest, an altar, an objective prop
+				m.hit = false
+				pos[i] = m.push_props(pos[i], _t_radius[t] * COLLIDE_SCALE)
 			if _teleport != Vector2.INF:
 				pos[i] = _teleport
 				prev_pos[i] = _teleport
@@ -533,7 +603,23 @@ func _move(dt: float) -> void:
 			# cornered? (a wall, a prop or the map edge swallowing the step): cyc counts the ticks, _goblin_desire turns it sideways
 			cyc[i] = mini(cyc[i] + 1, 600) if np.distance_to(p) < v.length() * dt * 0.4 and state[i] != ST_PORTAL else maxi(cyc[i] - 3, 0)
 		else:
-			pos[i] = (p + v * dt).clamp(lo, hi)
+			var np2 := (p + v * dt).clamp(lo, hi)
+			if m != null and m.has_props():
+				# Solid props (chests, altars, shrines, objective props): pushed out, and slid round them towards the target's side, so a
+				# crowd flows past instead of piling up (the old COLLIDE_SCALE / SLIDE_PUSH steering). Trees and rocks still do not stop enemies.
+				m.hit = false
+				var q := m.push_props(np2, _t_radius[t] * COLLIDE_SCALE)
+				if m.hit:
+					var pn := Vector2(m.hit_nx, m.hit_ny)
+					var into := v.dot(pn)
+					var vs := v - pn * minf(into, 0.0)
+					var tg := Vector2(-pn.y, pn.x)
+					var way := tg.dot(best - p)
+					if absf(way) < 0.05:
+						way = 1.0 if (uid[i] & 1) == 0 else -1.0
+					vel[i] = vs + (tg if way > 0.0 else -tg) * (spd * SLIDE_PUSH)
+					np2 = q
+			pos[i] = np2
 	if not _chains.is_empty():
 		_follow_chains(dt)
 	if not _burn_acc.is_empty():
@@ -609,15 +695,26 @@ func _contact_damage(dt: float, players: Dictionary) -> void:
 			if pl.pos.distance_to(pos[j]) > _t_radius[t] + PlayerState.RADIUS:
 				continue
 			var dmg := _t_damage[t] * contact_damage_mult * (defs[t].elite_damage_mult if elite[j] else 1.0)
+			if elite[j] == 1 and hp[j] < hp_max[j] * elite_enrage_below:
+				dmg *= elite_enrage_damage
+			_melee_hit = true
 			hurt_player(pl, dmg, t, pos[j])
+			_melee_hit = false
 			if (mods[j] & MOD_VAMPIRIC) != 0:
 				hp[j] = minf(hp_max[j], hp[j] + hp_max[j] * VAMPIRIC_HEAL)
 			break
 
 ## Per-map scale on ranged / hazard damage (MapDef.ranged_damage_mult); contact damage and the claimed-ground strike are unaffected.
 var ranged_mult := 1.0
+## Difficulty pass: WaveConfig.enemy_damage_scale x ranged_damage_scale for the ordinary ranged enemies; a boss's own attacks take boss_damage_scale instead.
+var ranged_scale := 1.0
+var boss_scale := 1.0
+var coop_damage := 1.0   # CoopScaling.damage of the run's player count, set by WaveDirector (contact_damage_mult already carries it)
 func ranged(dmg: float, src_type: int) -> float:
-	return dmg * ranged_mult if src_type >= 0 else dmg
+	if src_type < 0:
+		return dmg
+	var sc := boss_scale if defs[src_type].behavior == EnemyDef.Behavior.BOSS else ranged_scale
+	return dmg * ranged_mult * sc * coop_damage
 
 ## `from` is where the blow came from (an enemy or shot position); it gives the player_hurt event its direction.
 ## `ticking` marks the damage ticks of standing in a ground hazard (zones, puddles): the Dodge tome never applies to those.
@@ -628,8 +725,15 @@ func hurt_player(pl: PlayerState, dmg: float, enemy_type: int, from := Vector2.I
 		return
 	if pl.burst_bonus > 0.0:   # Alarm Bell: a hit that lands starts the speed burst
 		pl.burst_left = PlayerState.BURST_DURATION
-	dmg = maxf(1.0, dmg - pl.armor) # armor tome: flat reduction, a hit always deals at least 1
+	dmg = maxf(minf(1.0, dmg), dmg - pl.armor) # armor tome: flat reduction, a hit always deals at least 1 (or all of it when it was smaller: the scaled damage ticks of a puddle)
 	pl.stats.damage_taken += minf(dmg, pl.hp)
+	var split: Array = pl.stats.taken_split.get(int(clock / 60.0), [0.0, 0.0])
+	split[0 if _melee_hit else 1] += minf(dmg, pl.hp)
+	pl.stats.taken_split[int(clock / 60.0)] = split
+	if _melee_hit:
+		pl.stats.taken_melee += minf(dmg, pl.hp)
+	else:
+		pl.stats.taken_ranged += minf(dmg, pl.hp)
 	if not boss_info.is_empty():
 		pl.stats.boss_hits += 1   # Wardrobe: Scarecrow (kill the boss without being hit)
 	pl.stats.taken_by_type[enemy_type] = pl.stats.taken_by_type.get(enemy_type, 0.0) + minf(dmg, pl.hp)
@@ -654,6 +758,9 @@ func damage_enemy(i: int, dmg: float, owner: int = -1, spell_id: String = "") ->
 	if _t_unkill[type[i]] != 0:
 		flash[i] = FLASH_TIME
 		return
+	if elite[i] == 2 and st == ST_ROAR:
+		flash[i] = FLASH_TIME   # a boss between phases cannot be hurt
+		return
 	if aura_t[i] > 0.0:
 		dmg *= 1.0 - _aura_reduction   # a Warden's shield
 	var crit := false
@@ -672,6 +779,12 @@ func damage_enemy(i: int, dmg: float, owner: int = -1, spell_id: String = "") ->
 		if shield_hp[i] <= 0.0:
 			shield_popped.emit(pos[i])
 	var dealt := minf(dmg, hp[i]) # overkill doesn't count as damage dealt
+	if elite[i] == 1 and not _elite_first.has(uid[i]):
+		_elite_first[uid[i]] = clock
+	if elite[i] == 2 and uid[i] == bf_uid:
+		_boss_note(dmg)   # the fight's damage meter counts hits on a shielded boss too (that is the team's output)
+		if bf_held:
+			dealt = 0.0   # a boss whose phase is spent takes nothing: not credited either
 	hp[i] -= dmg
 	flash[i] = FLASH_TIME
 	last_hit_owner[i] = owner
@@ -740,6 +853,29 @@ func landing_blast(center: Vector2, r: float, owner: int, elite_frac: float) -> 
 		var l := off.length()
 		vel[j] += (off / l if l > 0.001 else Vector2.RIGHT) * 9.0
 
+## An elite that is not a champion stomps: a telegraphed circle on the nearest wizard once one is within reach, on a timer (champions have
+## their own slams in AltarManager). It punishes standing next to it, so the fight is not a damage sponge only.
+func _elite_stomp(i: int, t: int, best: Vector2, dist: float, dt: float) -> void:
+	elite_t[i] -= dt
+	if elite_t[i] > 0.0 or dist > elite_stomp_range:
+		return
+	elite_t[i] = elite_stomp_every * (0.7 if hp[i] < hp_max[i] * elite_enrage_below else 1.0)
+	var r := elite_stomp_radius
+	hazards.spawn_circle(best + _cur_tv * 0.25, r, maxf(0.9, hazards.fair_delay(r)), elite_stomp_damage * contact_damage_mult, HazardManager.Style.DANGER, t)
+
+## One shove on enemy j, under the knockback limits (difficulty pass 2026-12-18): heavy types resist a share of it (EnemyDef.knock_resist),
+## one push is at most `knock_max` (a velocity change, u/s), and a shoved enemy cannot be shoved again for `knock_cooldown` seconds, so
+## stacked wards, tentacles and several players cannot hold a crowd at arm's length.
+func push(j: int, imp: Vector2) -> void:
+	if knock_cd[j] > 0.0:
+		return
+	imp *= 1.0 - _t_knock_resist[type[j]]
+	var l := imp.length()
+	if l > knock_max:
+		imp *= knock_max / l
+	vel[j] += imp
+	knock_cd[j] = knock_cooldown
+
 ## Shoves every enemy within `r` of `center` away from it (a velocity impulse, so it plays out through the normal move).
 func knockback(center: Vector2, r: float, strength: float) -> void:
 	var n := _hash.query_radius(center, r + _max_radius, pos, _near)
@@ -757,9 +893,9 @@ func knockback(center: Vector2, r: float, strength: float) -> void:
 			var hi: int = _cidx.get(ch.uids[0], -1) if ch != null else -1
 			if hi >= 0 and not pushed.has(cyc[j]):
 				pushed[cyc[j]] = true
-				vel[hi] += imp * CHAIN_KNOCK
+				push(hi, imp * CHAIN_KNOCK)
 			continue
-		vel[j] += imp
+		push(j, imp)
 
 ## Applies a status to one enemy index. Stun and root are shorter on elites and bosses.
 ## power: burn = damage per second, slow = fraction of speed removed (ignored for stun / root).
@@ -885,7 +1021,7 @@ func blast_arc(from: Vector2, dir: Vector2, reach: float, half_angle: float, dmg
 		damage_enemy(j, dmg, owner, spell_id)
 		if knock > 0.0 and hp[j] > 0.0 and elite[j] != 2:
 			var dn := off / dist if dist > 0.001 else dir
-			vel[j] += dn * knock * (0.5 if elite[j] == 1 else 1.0)
+			push(j, dn * knock * (0.5 if elite[j] == 1 else 1.0))
 		hits += 1
 	return hits
 
@@ -1087,7 +1223,7 @@ func _sweep_dead() -> void:
 		burn_t[i] = burn_t[last]; burn_dps[i] = burn_dps[last]; burn_owner[i] = burn_owner[last]
 		slow_t[i] = slow_t[last]; slow_f[i] = slow_f[last]; stun_t[i] = stun_t[last]; root_t[i] = root_t[last]
 		hp_max[i] = hp_max[last]; mods[i] = mods[last]; shield_hp[i] = shield_hp[last]; aura_t[i] = aura_t[last]
-		phase[i] = phase[last]; aux[i] = aux[last]; cyc[i] = cyc[last]; mod_t[i] = mod_t[last]; lure[i] = lure[last]
+		phase[i] = phase[last]; aux[i] = aux[last]; cyc[i] = cyc[last]; mod_t[i] = mod_t[last]; lure[i] = lure[last]; knock_cd[i] = knock_cd[last]; elite_t[i] = elite_t[last]
 
 
 # ---- Phase 4: hazard-making behaviours, elite modifiers, the Brute King --------------------------------------------
@@ -1218,27 +1354,174 @@ func _totem_tick(i: int, t: int, p: Vector2, dist: float, dt: float) -> void:
 			var v := Vector2.from_angle(off + TAU * k / n)
 			projectiles.spawn(p + v * (d.radius + 0.2), v * d.ring_speed, d.proj_damage, d.proj_radius, d.proj_life, t)
 
+# ---- Boss fight bookkeeping (difficulty pass 2026-12-18) -------------------------------------------------------------------
+
+## A boss has just been spawned: open the fight record and size phase 0. With a plan from the wave director (`boss_plan`) phase 0 starts at
+## the team's estimated damage rate times the target seconds per phase (it is re-measured once the team is hitting it, see _boss_adapt);
+## a plain spawn keeps its hit points, split evenly over the phases.
+func _boss_start(i: int) -> void:
+	bf_uid = uid[i]
+	bf_plan = boss_plan
+	boss_plan = {}
+	bf_phase_t = 0.0
+	bf_held = false
+	bf_cal = bf_plan.is_empty()
+	bf_sum = 0.0
+	bf_busy = 0
+	_bf_sec = -1
+	_bf_sec_dmg = 0.0
+	if bf_plan.is_empty():
+		hp[i] = maxf(hp[i] / BOSS_PHASES, 1.0)
+	else:
+		hp[i] = _boss_budget(float(bf_plan["prior_dps"]) * float(bf_plan["phase_secs"]) * float(bf_plan.get("extra", 1.0)))
+	hp_max[i] = hp[i]
+
+func _boss_budget(x: float) -> float:
+	return clampf(x, boss_hp_floor * float(bf_plan.get("floor_mult", 1.0)), boss_hp_cap)
+
+## HP multiplier the director's crowd controller puts on new ordinary chasers (melee types that press on the team); ranged types keep their
+## time-based hit points, so a tougher crowd does not also mean tougher spitters and hexers.
+var crowd_adapt := 1.0
+func _is_pressing(d: EnemyDef) -> bool:
+	return d.behavior == EnemyDef.Behavior.CHASE or d.behavior == EnemyDef.Behavior.CHARGER
+
+## Sum of the starting hit points of every living ordinary chaser (no elites, no boss): what the director's crowd controller measures.
+func ordinary_hp_total() -> float:
+	var t := 0.0
+	for i in count:
+		if elite[i] == 0 and uid[i] != bf_uid and _is_pressing(defs[type[i]]):
+			t += hp_max[i]
+	return t
+
+func boss_index() -> int:
+	if bf_uid < 0:
+		return -1
+	for i in count:
+		if uid[i] == bf_uid:
+			return i
+	return -1
+
+## Start of every tick, before dead enemies are swept: a boss between phases takes nothing (whatever landed since the last tick is undone),
+## and a phase whose hit points ran out holds at 1 hp instead of dying (only the last phase can be killed).
+func _boss_gate() -> void:
+	var i := boss_index()
+	if i < 0:
+		bf_uid = -1
+		return
+	if state[i] == ST_ROAR:
+		hp[i] = hp_max[i]
+	elif hp[i] <= 0.0 and phase[i] < BOSS_PHASES - 1:
+		hp[i] = 1.0
+		bf_held = true
+
+## One hit on the boss, for the fight's damage meter: damage is counted per whole second, and only seconds with a hit count as "busy".
+func _boss_note(x: float) -> void:
+	var sec := int(clock)
+	if sec != _bf_sec:
+		_boss_close_sec()
+		_bf_sec = sec
+	_bf_sec_dmg += x
+
+func _boss_close_sec() -> void:
+	if _bf_sec_dmg > 0.0:
+		bf_sum += _bf_sec_dmg
+		bf_busy += 1
+	_bf_sec_dmg = 0.0
+
+## The team's measured damage rate on the boss this phase: damage per second in which the boss was being hit (0 until 3 such seconds).
+func _boss_obs() -> float:
+	var busy := bf_busy + (1 if _bf_sec_dmg > 0.0 else 0)
+	return (bf_sum + _bf_sec_dmg) / float(busy) if busy >= 3 else 0.0
+
+## Phase 0 only: the first estimate came from the team's damage on the crowd, which hits the boss only in part. Once the team has hit the
+## boss in BOSS_CAL_BUSY different seconds (or a phase is half gone) its hit points are re-sized to what was measured; the hp share stays.
+func _boss_adapt(i: int) -> void:
+	if phase[i] != 0:
+		return
+	var busy := bf_busy + (1 if _bf_sec_dmg > 0.0 else 0)
+	if busy < BOSS_CAL_BUSY and not (busy >= 3 and hp[i] < hp_max[i] * 0.5):
+		return
+	var obs := _boss_obs()
+	if obs <= 0.0:
+		return
+	bf_cal = true
+	var nb := _boss_budget(obs * boss_uptime * float(bf_plan["phase_secs"]) * float(bf_plan.get("extra", 1.0)))
+	hp[i] *= nb / maxf(hp_max[i], 1.0)
+	hp_max[i] = nb
+	boss_dps_obs = obs
+
+## The phase is spent and has lasted long enough: open the next one. Its hit points are what the team did in the phase just ended.
+func _boss_next_phase(i: int, p: Vector2, d: EnemyDef) -> void:
+	_boss_close_sec()
+	var obs := _boss_obs()
+	if obs > 0.0:
+		boss_dps_obs = obs
+	phase[i] += 1
+	var nb := hp_max[i]
+	if not bf_plan.is_empty() and obs > 0.0:
+		nb = _boss_budget(obs * boss_uptime * float(bf_plan["phase_secs"]) * float(bf_plan.get("extra", 1.0)))
+	hp[i] = nb
+	hp_max[i] = nb
+	bf_phase_t = 0.0
+	bf_held = false
+	bf_sum = 0.0
+	bf_busy = 0
+	_bf_sec = -1
+	state[i] = ST_ROAR
+	timer[i] = boss_roar_s
+	cyc[i] = 0
+	_boss_publish(i)
+	boss_phase.emit(phase[i], p)
+	if hazards != null:   # the beat is not free: a shockwave circle around him, telegraphed for most of it
+		var r := d.toll_radius if d.boss_kind == 1 else d.slam_radius * 1.7
+		hazards.spawn_circle(p, r, maxf(boss_roar_s - 0.8, hazards.fair_delay(r)), d.slam_damage * 0.8, HazardManager.Style.BOSS, type[i])
+
+func _boss_publish(i: int) -> void:
+	boss_info["name"] = defs[type[i]].display_name
+	boss_info["frac"] = _boss_frac(i)
+	boss_info["phase"] = phase[i]
+	boss_info["uid"] = uid[i]
+	boss_info["phases"] = BOSS_PHASES
+	boss_info["shield"] = state[i] == ST_ROAR or bf_held
+
+## The whole bar, 1 -> 0: a phase is a quarter of it, so the gates sit at 75 / 50 / 25 % whatever each phase's hit points are.
+func _boss_frac(i: int) -> float:
+	return clampf((float(BOSS_PHASES - 1 - phase[i]) + clampf(hp[i] / maxf(hp_max[i], 1.0), 0.0, 1.0)) / BOSS_PHASES, 0.0, 1.0)
+
+## Dev / tests: the boss is in its last phase with this much of it left (a share 0..1), as if the earlier phases were done.
+func boss_force_phase(i: int, ph: int, share := 1.0) -> void:
+	phase[i] = clampi(ph, 0, BOSS_PHASES - 1)
+	hp[i] = hp_max[i] * share
+	bf_held = false
+	bf_phase_t = 0.0
+	if state[i] == ST_ROAR:
+		state[i] = ST_APPROACH
+
+## Dev / tests: kill the boss for real (skip to the last phase and spend it).
+func boss_finish(i: int) -> void:
+	phase[i] = BOSS_PHASES - 1
+	if state[i] == ST_ROAR:
+		state[i] = ST_APPROACH   # (a boss between phases takes nothing: the dev kill must not be undone by the gate)
+	hp[i] = 0.0
+
 # Boss attack kinds (kept in aux while winding up)
 const BA_SLAM := 0.0
 const BA_CHARGE := 1.0
 
-## The Brute King. Phase by hp: P1 circle slams; P2 (<66%) adds charges along a red line that leave rock walls;
-## P3 (<33%) adds an enraged meteor rain while everything gets faster. Wind-ups are hazards (telegraphs).
+## The Brute King, four phases (see BOSS_PHASES): P1 circle slams; P2 adds charges along a red line that leave rock walls; P3 adds a
+## meteor rain; P4 is all of it, faster, with the biggest slam patterns. Wind-ups are hazards (telegraphs). A phase ends when its hit
+## points are spent AND it has lasted its minimum time; the transition beat is invulnerable and telegraphed (a shockwave circle).
 func _boss_desire(i: int, t: int, p: Vector2, best: Vector2, dist: float, spd: float, dt: float) -> Vector2:
 	var d := defs[t]
-	var frac := clampf(hp[i] / maxf(hp_max[i], 1.0), 0.0, 1.0)
-	var ph := 0 if frac > BOSS_PHASE_1 else (1 if frac > BOSS_PHASE_2 else 2)
-	if boss_info.get("uid", -1) != uid[i]:
-		boss_info = {"name": d.display_name, "frac": frac, "phase": phase[i], "uid": uid[i]}
-	boss_info["frac"] = frac
-	boss_info["phase"] = phase[i]
-	if ph > phase[i]:
-		phase[i] = ph
-		boss_info["phase"] = ph
-		state[i] = ST_ROAR
-		timer[i] = 1.6
-		cyc[i] = 0
-		boss_phase.emit(ph, p)
+	if bf_uid != uid[i]:
+		_boss_start(i)   # a boss that did not come through spawn() (a copied lineup): adopt it
+	if state[i] != ST_ROAR:
+		bf_phase_t += dt
+		if not bf_cal:
+			_boss_adapt(i)
+		if bf_held and bf_phase_t >= float(bf_plan.get("min_secs", 0.0)):
+			_boss_next_phase(i, p, d)
+	_boss_publish(i)
 	var to := (best - p) / maxf(dist, 0.001)
 	spd *= 1.0 + 0.2 * phase[i]
 	if d.boss_kind == 1:
@@ -1303,6 +1586,8 @@ func _boss_attack(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: Ve
 			kind = 1 if idx % 2 == 0 else 0
 		2:
 			kind = [2, 0, 1][idx % 3]
+		3:
+			kind = [1, 2, 0, 1, 2, 0][idx % 6]
 	if kind == 1 and dist < 4.5:
 		kind = 0
 	heading[i] = to.angle()
@@ -1311,7 +1596,7 @@ func _boss_attack(i: int, t: int, p: Vector2, best: Vector2, dist: float, to: Ve
 			var tgt := best + _cur_tv * 0.3
 			var dly := maxf(d.slam_delay, hazards.fair_delay(d.slam_radius))
 			hazards.spawn_circle(tgt, d.slam_radius, dly, d.slam_damage, HazardManager.Style.BOSS, t)
-			for k in ph:   # P2: one extra circle, P3: two (a clear gap lies between them)
+			for k in mini(ph, 2):   # P2: one extra circle, P3 and P4: two (a clear gap lies between them)
 				var a := (rng_haz.randf() * TAU) if rng_haz != null else float(idx + k)
 				hazards.spawn_circle(tgt + Vector2.from_angle(a) * (d.slam_radius * 2.0 + 1.5), d.slam_radius, dly + 0.4,
 					d.slam_damage, HazardManager.Style.BOSS, t)
@@ -1362,7 +1647,7 @@ const SA_SPADE := 1.0    # spade fan: a tracking red line plus two fixed ones
 const SA_TOLL := 2.0     # bell toll: a circle around him, then a ring of circles; the band between them is safe
 const SA_RAISE := 3.0    # raise dead: no-damage purple grave marks; when they fill, ghouls climb out
 const SA_DIRGE := 4.0    # dirge: a spiral of circles tolled outward from him (ST_RAIN)
-const SEXTON_CYCLES := [[0, 1, 2], [0, 3, 1, 2], [4, 0, 1, 3, 2]]
+const SEXTON_CYCLES := [[0, 1, 2], [0, 3, 1, 2], [4, 0, 1, 3, 2], [4, 1, 0, 3, 2, 4, 0]]
 const SEXTON_MIST_LIFE := 3.5
 const SEXTON_MIST_DPS := 7.0
 const SEXTON_DIRGE_STEPS := 15
@@ -1586,6 +1871,16 @@ func _on_kill(i: int) -> void:
 		_chain_remove(i)
 	if not boss_info.is_empty() and boss_info.get("uid", -1) == uid[i]:
 		boss_info = {}
+	if bf_uid == uid[i]:
+		bf_uid = -1
+	if elite[i] == 1 and _elite_first.has(uid[i]):
+		elite_log.append({"type": d.display_name, "champion": (mods[i] & MOD_CHAMPION) != 0, "ttk": clock - _elite_first[uid[i]], "hp": hp_max[i], "t": clock})
+		_elite_first.erase(uid[i])
+	if d.behavior == EnemyDef.Behavior.BOSS:
+		for e in boss_log:
+			if e["uid"] == uid[i] and e["t1"] < 0.0:
+				e["t1"] = clock
+				e["killed"] = true
 
 func _flush_spawns() -> void:
 	var q := _spawn_q

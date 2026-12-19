@@ -18,6 +18,7 @@ var _flash: ColorRect
 var _fov_t := 0.0
 
 func _ready() -> void:
+	add_to_group("drop_fx")
 	Sim.player_drop.connect(_on_drop)
 	Sim.landing_slam.connect(_on_land)
 	var cl := CanvasLayer.new()
@@ -46,7 +47,14 @@ func _quad(col: Color, disc: float, inner: float, outer: float) -> MeshInstance3
 	add_child(mi)
 	return mi
 
-func _on_drop(id: int, pos: Vector2, delay: float) -> void:
+## Co-op start gate: draws the marker, shadow and streak once for a blink at `pos` (quietly), so their shaders / pipelines are
+## built while the "Waiting for players" screen is up and not during the real drop (a slow machine hitches on first use).
+func warm_up(pos: Vector2) -> void:
+	_on_drop(-99, pos, 0.2, true)
+
+func _on_drop(id: int, pos: Vector2, delay: float, quiet := false) -> void:
+	if delay > 60.0:
+		return   # a parked late wizard (Sim.LATE_PARK_S): no marker until its own drop starts
 	var d := {"id": id, "pos": pos, "left": delay, "total": delay}
 	d["ring"] = _quad(Color(WARM, 0.9), 0.0, 0.465, 0.5)
 	d["disc"] = _quad(Color(WARM, 0.5), 0.55, 0.5, 0.5)
@@ -68,7 +76,8 @@ func _on_drop(id: int, pos: Vector2, delay: float) -> void:
 	add_child(s)
 	d["streak"] = s
 	_drops.append(d)
-	_cue("land_whoosh", pos)
+	if not quiet:
+		_cue("land_whoosh", pos)
 
 func _process(delta: float) -> void:
 	var i := _drops.size() - 1

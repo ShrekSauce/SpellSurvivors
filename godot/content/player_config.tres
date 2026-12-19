@@ -8,5 +8,5 @@ move_speed = 2.3625
 dash_speed = 8.0325
 dash_time = 0.32
 dash_cooldown = 1.2
-base_max_hp = 130.0
+base_max_hp = 175.0
 hurt_cooldown = 0.6

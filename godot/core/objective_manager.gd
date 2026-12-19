@@ -744,7 +744,7 @@ func _place_rifts() -> void:
 				a = _rng.randf() * TAU
 				rr = _rng.randf_range(RIFT_RING_MIN - 2.5, RIFT_RING_MAX + 0.3 * attempt)
 			var c := center + Vector2.from_angle(a) * rr
-			if not _map.spawn_ok(c, 1.8) or _map.in_water(c):
+			if not _map.spawn_ok(c, SolidProps.room(SolidProps.RIFT_R, attempt)) or _map.in_water(c):
 				continue
 			var apart := true
 			for q in pts:
@@ -787,6 +787,19 @@ func _tick_rifts(dt: float, players: Dictionary) -> void:
 
 # ---- ORB
 
+## Moves a prop spot to the nearest place around it that keeps the gap SolidProps asks for to trees, rocks and walls (no random draws), so a
+## solid prop never narrows a way. Stays put when it already fits or nothing near does.
+func _nudge_prop(c: Vector2, r: float) -> Vector2:
+	if _map.spawn_ok(c, r + SolidProps.GAP):
+		return c
+	for room in [SolidProps.GAP, SolidProps.GAP_MIN]:
+		for ring in [0.5, 1.0, 1.5, 2.0, 3.0]:
+			for k in 12:
+				var q: Vector2 = c + Vector2.from_angle(TAU * k / 12.0) * ring
+				if _map.spawn_ok(q, r + room) and not _map.in_water(q):
+					return q
+	return c
+
 ## The pedestal stands at another clearing (about ORB_DIST_WANT away), the orb at this one.
 func _place_orb() -> void:
 	var cands: Array = []
@@ -804,11 +817,12 @@ func _place_orb() -> void:
 	else:
 		for k in 16:
 			var c := center + Vector2.from_angle(_rng.randf() * TAU) * ORB_DIST_WANT * 0.8
-			if _map.spawn_ok(c, 2.0) and not _map.in_water(c):
+			if _map.spawn_ok(c, SolidProps.room(SolidProps.PEDESTAL_R, k, 10)) and not _map.in_water(c):
 				ped = c
 				break
 	if ped == Vector2.INF:
 		ped = center + Vector2(30.0, 0.0)
+	ped = _nudge_prop(ped, SolidProps.PEDESTAL_R)
 	pts = PackedVector2Array([center, ped])
 	lost = center.distance_to(ped)
 	carrier = -1
@@ -927,7 +941,7 @@ func _place_braziers() -> void:
 			var clear := true
 			for q in pts:
 				clear = clear and q.distance_to(c) > (3.2 if attempt >= 12 else 0.0)
-			if clear and _map.spawn_ok(c, 0.9) and not _map.in_water(c):
+			if clear and _map.spawn_ok(c, SolidProps.room(SolidProps.BRAZIER_R, attempt, 24)) and not _map.in_water(c):
 				pts.append(c)
 				break
 	total_n = pts.size()

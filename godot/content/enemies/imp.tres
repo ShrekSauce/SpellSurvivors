@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Imp"
 max_hp = 10.0
-speed = 2.0475
+speed = 2.1
 radius = 0.35
 contact_damage = 4.0
 color = Color(0.95, 0.3, 0.25, 1)

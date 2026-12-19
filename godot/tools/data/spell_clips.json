@@ -1,0 +1,162 @@
+{
+ "bolt": {
+  "bytes": 483224,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Fires a bolt at the nearest foe.",
+  "rows": 10,
+  "w": 320
+ },
+ "chain_spark": {
+  "bytes": 432958,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Zaps one foe, then jumps on and shocks more.",
+  "rows": 10,
+  "w": 320
+ },
+ "delayed_blasts": {
+  "bytes": 462218,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Marks spots under foes, then they explode.",
+  "rows": 10,
+  "w": 320
+ },
+ "fireball": {
+  "bytes": 461172,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Lobs a fireball into the crowd; it keeps burning.",
+  "rows": 10,
+  "w": 320
+ },
+ "garlic": {
+  "bytes": 654592,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Hits nearby enemies every 0.5s.",
+  "rows": 10,
+  "w": 320
+ },
+ "mega_bomb": {
+  "bytes": 617326,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "One huge, slow bomb on the biggest crowd.",
+  "rows": 10,
+  "w": 320
+ },
+ "moon_glaive": {
+  "bytes": 467174,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "A moon blade flies out and curves back home.",
+  "rows": 10,
+  "w": 320
+ },
+ "nova": {
+  "bytes": 542962,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "A frost burst chills everything around you.",
+  "rows": 10,
+  "w": 320
+ },
+ "orbit": {
+  "bytes": 533230,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Shards circle you and cut what they touch.",
+  "rows": 10,
+  "w": 320
+ },
+ "ricochet": {
+  "bytes": 477574,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "A shot that bounces from foe to foe.",
+  "rows": 10,
+  "w": 320
+ },
+ "spirit_beam": {
+  "bytes": 436016,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "A piercing beam through the thickest crowd.",
+  "rows": 10,
+  "w": 320
+ },
+ "tentacle_slap": {
+  "bytes": 399676,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Tentacles slap the nearest foe and shove the crowd.",
+  "rows": 10,
+  "w": 320
+ },
+ "thornline": {
+  "bytes": 468960,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Spikes erupt along your path and root foes.",
+  "rows": 10,
+  "w": 320
+ },
+ "time_bomb": {
+  "bytes": 602360,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Sticks a bomb to a foe that blows up after 2s.",
+  "rows": 10,
+  "w": 320
+ },
+ "trail": {
+  "bytes": 514554,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Walk, and the ground behind you burns.",
+  "rows": 10,
+  "w": 320
+ },
+ "traps": {
+  "bytes": 596276,
+  "cols": 8,
+  "fps": 15,
+  "frames": 75,
+  "h": 180,
+  "line": "Rune traps arm, then burst and root whoever steps on them.",
+  "rows": 10,
+  "w": 320
+ }
+}

@@ -28,6 +28,8 @@ enum Steer { DIRECT, INTERCEPT }
 @export var unkillable := false        # damage never lowers its hp (final-pressure hunters)
 @export var final_boss := false        # killing it wins the run
 @export var group_limit := 99          # at most this many spawn together in one wave group
+## Share of every knockback this type ignores (0 = pushed like a ghoul, 0.6 = heavy). See EnemyManager.push and WaveConfig.knock_*.
+@export_range(0.0, 1.0) var knock_resist := 0.0
 
 @export_group("Steering")
 @export var steer: Steer = Steer.DIRECT

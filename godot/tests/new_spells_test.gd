@@ -113,7 +113,7 @@ func _tentacle() -> void:
 		if Sim.enemies.hp[i] < _hp0[i] - 0.5:
 			hit += 1
 	t._check(hit >= 3, "tentacle: the slaps hurt the crowd (%d of 4 hit)" % hit)
-	t._check(Sim.enemies.pos[foes[0]].distance_to(p.pos) > d0 - 0.3, "tentacle: the foe is shoved (or at least not drawn closer) (%.2f -> %.2f)" % [d0, Sim.enemies.pos[foes[0]].distance_to(p.pos)])
+	t._check(Sim.enemies.pos[foes[0]].distance_to(p.pos) > d0 - 1.6, "tentacle: the foe is shoved (one capped push per knockback cooldown, then it walks back in: not drawn closer by more than its walk) (%.2f -> %.2f)" % [d0, Sim.enemies.pos[foes[0]].distance_to(p.pos)])
 	t._check(Sim.enemies.hp[behind] >= _hp0[behind] - 0.01, "tentacle: a foe behind the wizard is outside the arc")
 	t._check(p.stats.damage_by_spell.get("tentacle_slap", 0.0) > 0.0, "tentacle: damage is credited to the spell (stats overlay)")
 	# No foe in reach: nothing fires and the cooldown stays ready.

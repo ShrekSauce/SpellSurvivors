@@ -52,6 +52,7 @@ var stats := {}
 var stats_model := {}              # the stats overlay's data (RunStats shape), from the host's s_stats
 var stats_received := 0
 var last_snapshot: Dictionary = {}
+var last_event_frame := -1         # host frame stamp of the event window being released (dev logs: NETDROP)
 
 func _ready() -> void:
 	Net.client_node = self
@@ -63,14 +64,6 @@ func _ready() -> void:
 	# The menu's add_player ran the opening (enemies of the local sim): the host's snapshot replaces them.
 	Sim.enemies.clear()
 	Sim.pickups.count = 0
-	_announce_ready.call_deferred()
-
-## Tell the host this arena is built, so its run-start drop (held until every client is here) plays for us too.
-func _announce_ready() -> void:
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if Net.is_client() and Net.multiplayer.multiplayer_peer:
-		Net.c_arena_ready.rpc_id(1)
 
 func _exit_tree() -> void:
 	if Net.client_node == self:
@@ -155,9 +148,13 @@ func on_head(h: Dictionary) -> void:
 			e["more"] = int(h.get("more", 0))
 	var same := sid == _head_sid
 	_head_sid = sid
+	var prev: Dictionary = Sim._pending[0] if not Sim._pending.is_empty() else {}
 	Sim._pending = [e]
 	if same and e.has("level"):
 		Sim.cards_changed.emit(local_id, e["level"], e["cards"])
+	elif e.has("chest") and same and prev.has("chest"):
+		var d := chest_diff(prev["items"], e["items"])   # the host rerolled / discarded an item: tell the open reel panel which one
+		Sim.chest_changed.emit(local_id, e["items"], d[0], d[1])
 	elif e.has("chest"):
 		Sim.chest_opened.emit(local_id, e["items"], e["source"])
 	elif e.has("pick"):
@@ -165,6 +162,20 @@ func on_head(h: Dictionary) -> void:
 	else:
 		Sim.level_up.emit(local_id, e["level"], e["cards"])
 	Sim.pending_changed.emit()
+
+## What changed between two item lists of one open chest (items carry a `uid`): [index, "discard" | "reroll"]. A shorter list is a discard
+## (index = the item that left); otherwise the first slot whose uid differs was rerolled. Index -1: nothing changed.
+static func chest_diff(old: Array, now: Array) -> Array:
+	var now_uids: Array = now.map(func(c): return c.get("uid", 0))
+	if now.size() < old.size():
+		for i in old.size():
+			if not now_uids.has(old[i].get("uid", 0)):
+				return [i, "discard"]
+		return [old.size() - 1, "discard"]
+	for i in mini(old.size(), now.size()):
+		if old[i].get("uid", 0) != now[i].get("uid", 0):
+			return [i, "reroll"]
+	return [-1, "reroll"]
 
 func on_run_end(state: int, summary: Dictionary) -> void:
 	Sim.net_summary = summary
@@ -179,7 +190,7 @@ func on_run_end(state: int, summary: Dictionary) -> void:
 func _on_local_input(id: int, cmd: InputCommand) -> void:
 	if id == local_id:
 		var keep_dash := _cmd.dash
-		var locked := Sim.drop_locked(id)   # the host ignores input until the wizard has landed: so must the prediction (a blink would jump and spend its cooldown)
+		var locked := Sim.drop_locked(id) or Net.gate_phase != StartGate.Phase.GO or Net.gate_late_me   # (the start gate is up: nobody moves) # the host ignores input until the wizard has landed: so must the prediction (a blink would jump and spend its cooldown)
 		_cmd = InputCommand.make(Vector2.ZERO if locked else cmd.move, (cmd.dash or keep_dash) and not locked)
 
 func _forward(method: String, args: Array) -> void:
@@ -316,7 +327,8 @@ func _apply_now(s: Dictionary) -> void:
 	if s.boss.is_empty():
 		Sim.enemies.boss_info = {}
 	else:
-		Sim.enemies.boss_info = {"name": s.boss.name, "frac": s.boss.frac, "phase": s.boss.phase, "uid": s.boss.uid}
+		Sim.enemies.boss_info = {"name": s.boss.name, "frac": s.boss.frac, "phase": s.boss.phase, "uid": s.boss.uid,
+			"phases": EnemyManager.BOSS_PHASES, "shield": s.boss.get("shield", false)}
 	var cm := Sim.chests
 	cm.opened_count = s.chests_opened_count
 	for i in mini(cm.count, s.chests.size()):
@@ -446,6 +458,7 @@ func _process(delta: float) -> void:
 func _release_events(rf: float) -> void:
 	while not _events.is_empty() and _events[0][0] <= rf:
 		var e: Array = _events.pop_front()
+		last_event_frame = e[0]
 		var b := StreamPeerBuffer.new()
 		b.data_array = e[1]
 		while b.get_position() < b.get_size():

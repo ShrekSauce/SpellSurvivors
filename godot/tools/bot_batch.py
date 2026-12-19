@@ -40,10 +40,25 @@ def run(job):
             row["lost_by_min"] = kv(line).get("lost_by_min", "").replace(",", " ")
         elif line.startswith("BOTMOVE"):
             d = kv(line); row.update(walked_per_min=d.get("walked_per_min"), first_hit=d.get("first_hit"), hp60=d.get("hp60"), hp120=d.get("hp120"))
+        elif line.startswith("BOTSTUCK"):
+            row["stuck_s"] = float(kv(line).get("stuck_s", 0)); row["stuck_prop_s"] = float(kv(line).get("prop_s", 0))
         elif line.startswith("BOTCHEST"):
             d = kv(line); row.update(chests_elite=d.get("elite"), chests_map=d.get("map"), chests_champ=d.get("champion"))
         elif line.startswith("BOTCOOP"):
             d = kv(line); row.update(downs=d.get("downs", ""), revives=d.get("revives", ""), lives_left=d.get("lives_left", ""))
+        elif line.startswith("BOTSRC"):
+            d = kv(line); row.update(melee=int(d.get("melee", 0)), ranged=int(d.get("ranged", 0)))
+            for ph, a, b in re.findall(r"(early|mid|late)=(\d+)/(\d+)", line):
+                row[ph + "_melee"] = int(a); row[ph + "_ranged"] = int(b)
+        elif line.startswith("BOTBOSS"):
+            d = kv(line)
+            row.setdefault("bosses", []).append((d.get("name"), int(float(d.get("dur", 0))), d.get("killed") == "y", d.get("start")))
+        elif line.startswith("BOTELITE"):
+            d = kv(line)
+            row["elite_ttks"] = [int(x) for x in d.get("elite_ttks", "").split(",") if x]
+            row["champ_ttks"] = [int(x) for x in d.get("champion_ttks", "").split(",") if x]
+        elif line.startswith("BOTCROWD"):
+            row["crowd"] = line.split(": ", 1)[1] if ": " in line else ""
         elif line.startswith("BOTTAKEN"):
             row["taken"] = line.split(" ", 2)[2].replace(" ", ";") if line.count(" ") >= 2 else ""
         elif line.startswith("BOTPACE"):
@@ -60,6 +75,9 @@ def run(job):
                     row["level%d" % mark] = d.get("level", "")
                     row["gold%d" % mark] = d.get("gold", "")
     row["level10"] = row.get("level600", "")
+    if LOGDIR:
+        with open(os.path.join(LOGDIR, "%s_%s_p%d_s%d.log" % (mp, mode, players, seed)), "w") as f:
+            f.write(out)
     if OUT:
         with open(OUT + ".rows", "a") as f:
             f.write(repr(row) + "\n")
@@ -67,17 +85,21 @@ def run(job):
     return row
 
 OUT = ""
+LOGDIR = ""
 
 def main():
-    global OUT
+    global OUT, LOGDIR
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default="park"); ap.add_argument("--bot", default="skilled"); ap.add_argument("--seeds", default="1-12")
     ap.add_argument("--players", type=int, default=1); ap.add_argument("--jobs", type=int, default=6)
-    ap.add_argument("--out", default=""); ap.add_argument("--until", default="", help="stop each run after this many sim minutes"); ap.add_argument("extra", nargs="*", help="more game flags, e.g. -- --map=park_big")
+    ap.add_argument("--out", default=""); ap.add_argument("--logdir", default="", help="keep every run's raw output here (keep it outside the repo or under scratch_bal/)"); ap.add_argument("--until", default="", help="stop each run after this many sim minutes"); ap.add_argument("extra", nargs="*", help="more game flags, e.g. -- --map=park_big")
     a = ap.parse_args()
     OUT = a.out
+    LOGDIR = a.logdir
+    if LOGDIR:
+        os.makedirs(LOGDIR, exist_ok=True)
     jobs = [(m, b, s, a.players, a.extra + (["--bot-until=" + a.until] if a.until else [])) for m in a.map.split(",") for b in a.bot.split(",") for s in seeds(a.seeds)]
-    with ThreadPoolExecutor(min(a.jobs, 6)) as ex:
+    with ThreadPoolExecutor(min(a.jobs, 10)) as ex:
         rows = list(ex.map(run, jobs))
     if a.out:
         with open(a.out, "w", newline="") as f:
@@ -95,6 +117,9 @@ def main():
         dead = sorted(r["time_s"] for r in g if r["result"] == "DEAD")
         print("SUMMARY %s: wins %d/%d  median_death %s  deaths_min %s" % (k, wins, len(g),
               "%d:%02d" % divmod(int(statistics.median(dead)), 60) if dead else "-", [round(t / 60, 1) for t in dead]))
+        st = [r["stuck_s"] for r in g if r.get("stuck_s") is not None]
+        if st:
+            print("  time pushing without moving (stuck_s): mean %.1f s  max %.1f s  per run %s  (next to a solid prop: mean %.1f s)" % (sum(st) / len(st), max(st), [round(x) for x in st], sum(r.get("stuck_prop_s", 0) for r in g) / len(g)))
         lost = [[float(x) for x in r["lost_by_min"].split()] for r in g if r["lost_by_min"]]
         if lost:
             n = max(len(l) for l in lost)
@@ -133,6 +158,30 @@ def main():
         if dn and k[2] > 1:
             rv = [int(r["revives"]) for r in g if str(r.get("revives", "")).isdigit()]
             print("  co-op: downs/run %.1f %s, revives/run %.1f %s, lives left %s" % (sum(dn) / len(dn), dn, sum(rv) / max(len(rv), 1), rv, [r.get("lives_left", "") for r in g]))
+        ml = [(r["melee"], r["ranged"]) for r in g if "melee" in r]
+        if ml:
+            tm = sum(a for a, b in ml); tr = sum(b for a, b in ml)
+            def share(ph):
+                m_ = sum(r.get(ph + "_melee", 0) for r in g); r_ = sum(r.get(ph + "_ranged", 0) for r in g)
+                return "%d%% of %d" % (100 * m_ / max(m_ + r_, 1), m_ + r_)
+            print("  damage taken, melee share: all %d%% (of %d)  early %s  mid %s  late %s" % (100 * tm / max(tm + tr, 1), tm + tr, share("early"), share("mid"), share("late")))
+        bd = {}
+        for r in g:
+            for (nm, dur, killed, st) in r.get("bosses", []):
+                bd.setdefault(nm, []).append((dur, killed))
+        for nm, v in bd.items():
+            ks = sorted(d_ for d_, kd in v if kd)
+            print("  boss %s: %d fights, %d killed, duration median %s s  all %s" % (nm, len(v), len(ks), int(statistics.median(ks)) if ks else "-", sorted(d_ for d_, kd in v)))
+        dn = [int(r["downs"]) for r in g if str(r.get("downs", "")).isdigit()]
+        if dn:
+            print("  lives spent (downs) per run: mean %.1f %s   lives left at end %s" % (sum(dn) / len(dn), dn, [r.get("lives_left", "") for r in g]))
+        for key, label in (("elite_ttks", "elite"), ("champ_ttks", "champion")):
+            allv = sorted(x for r in g for x in r.get(key, []))
+            if allv:
+                print("  %s time-to-kill (first hit to death): median %d s  p25 %d  p75 %d  (%d of them)" % (label, statistics.median(allv), allv[len(allv) // 4], allv[3 * len(allv) // 4], len(allv)))
+        crowds = [r["crowd"] for r in g if r.get("crowd")]
+        if crowds:
+            print("  crowd (wizard 0, per minute within3/within6/nearest) first run:", crowds[0][:300])
         kc = {}
         for r in g:
             if r["result"] == "DEAD": kc[r["killer"]] = kc.get(r["killer"], 0) + 1

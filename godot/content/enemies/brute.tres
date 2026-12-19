@@ -6,7 +6,7 @@
 script = ExtResource("1")
 display_name = "Brute"
 max_hp = 150.0
-speed = 0.84
+speed = 0.88
 radius = 0.85
 contact_damage = 15.0
 color = Color(0.45, 0.3, 0.6, 1)
@@ -16,3 +16,4 @@ xp_value = 6
 mix_from = 240.0
 mix_fade = 120.0
 turn_rate = 55.0
+knock_resist = 0.5

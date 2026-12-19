@@ -64,6 +64,8 @@ signal freeze_started(duration: float)
 ## A chest opened (the sim pauses like a level-up; `items` are card-style dicts and are already applied).
 ## `source` = "elite" | "map". The UI shows them and calls close_chest(player_id).
 signal chest_opened(player_id: int, items: Array, source: String)
+## An open chest's items changed: `action` "reroll" (item `index` was replaced) or "discard" (item `index` was thrown away for gold). `items` is the new list.
+signal chest_changed(player_id: int, items: Array, index: int, action: String)
 ## A map chest was bought (the buy hold filled): position and gold paid.
 signal chest_bought(pos: Vector2, cost: int)
 ## A player took a hit: damage, and the unit direction the blow travelled (attacker -> player; ZERO if unknown).
@@ -247,13 +249,15 @@ const MOMENTUM_BUILD_S := 3.0   # Pinwheel: seconds of walking to reach full mom
 const MOMENTUM_DECAY_PER_S := 3.0  # ... and how fast it drains when you stand still (gone in a third of a second)
 const DROP_WAIT := 1.15        # seconds of marker + crowd before the fall starts
 const DROP_FALL := 0.4         # seconds the wizard is falling (the presentation draws it; the sim only counts)
-const DROP_STAGGER := 0.15     # co-op: each further wizard lands this much later
+const DROP_STAGGER := 0.0      # co-op: each further wizard lands this much later (0: everyone slams down on the same tick, see docs/COOP.md "Start sync")
+const LATE_PARK_S := 3600.0    # `player_drop` delay of a parked late wizard: it stays hidden (and is never drawn as a landing marker) until its own drop
 const LANDING_RADIUS := 5.5    # ordinary enemies inside die; elites are hurt and thrown back, bosses only pushed
 const LANDING_ELITE_FRAC := 0.3  # share of an elite's max hp the landing takes
 var drop_enabled := true
 ## Co-op: the host holds the run-start drop (and the whole sim) until every client has loaded its arena, so nobody misses the fall.
 ## Set by Net._begin_run, released by NetHost (all clients ready, or after NetHost.DROP_HOLD_MAX seconds).
 var drop_hold := false
+var _opening_at := Vector2.INF   # co-op start sync: the opening crowd is spawned when the hold is released, not while the arena loads (see release_hold)
 var _drop_lock_until := {}     # client: player id -> Time msec until which that wizard's input is locked
 var _pending: Array = []       # queued level-ups, each {player_id, level, cards}
 var _sid := 0                  # serial of the next pending entry (clients spot a new head by it)
@@ -284,6 +288,8 @@ func _ready() -> void:
 			map_id = a.substr(6)
 		elif a == "--no-drop":   # dev / tests: the old instant start (no run-start drop)
 			drop_enabled = false
+		elif a == "--no-solid-props":   # dev: chests, altars, shrines and objective props walk-through again (before / after bot runs)
+			SolidProps.enabled = false
 	start_run(randi())
 
 func start_run(p_seed: int) -> void:
@@ -329,6 +335,9 @@ func start_run(p_seed: int) -> void:
 	gold = 0
 	gold_earned = 0
 	chests_by_source.clear()
+	chest_rerolls = 0
+	chest_discards = 0
+	chest_discard_gold_paid = 0
 	player_speed = 7.0 if legacy_tuning else PlayerState.CONFIG.move_speed
 	dash_speed = 24.0 if legacy_tuning else PlayerState.CONFIG.dash_speed
 	map = MapCollision.for_def(load(MAP_PATHS.get(map_id, MAP_PATHS[DEFAULT_MAP])) as MapDef)
@@ -358,8 +367,26 @@ func start_run(p_seed: int) -> void:
 	waves.map = map
 	waves.boss_override = map.def.boss
 	enemies.ranged_mult = map.def.ranged_damage_mult
+	enemies.ranged_scale = DEFAULT_WAVES.enemy_damage_scale * DEFAULT_WAVES.ranged_damage_scale
+	enemies.boss_scale = DEFAULT_WAVES.boss_damage_scale
+	enemies.knock_cooldown = DEFAULT_WAVES.knock_cooldown
+	enemies.knock_max = DEFAULT_WAVES.knock_max
+	enemies.boss_roar_s = DEFAULT_WAVES.boss_roar_s
+	enemies.boss_hp_floor = DEFAULT_WAVES.boss_phase_hp_floor
+	enemies.boss_hp_cap = DEFAULT_WAVES.boss_phase_hp_cap
+	enemies.boss_uptime = DEFAULT_WAVES.boss_dps_uptime
+	enemies.boss_phase.connect(waves.on_boss_phase)
+	enemies.elite_enrage_below = DEFAULT_WAVES.elite_enrage_below
+	enemies.elite_enrage_speed = DEFAULT_WAVES.elite_enrage_speed
+	enemies.elite_enrage_damage = DEFAULT_WAVES.elite_enrage_damage
+	enemies.elite_stomp_every = DEFAULT_WAVES.elite_stomp_every
+	enemies.elite_stomp_range = DEFAULT_WAVES.elite_stomp_range
+	enemies.elite_stomp_radius = DEFAULT_WAVES.elite_stomp_radius
+	enemies.elite_stomp_damage = DEFAULT_WAVES.elite_stomp_damage
 	run_players = 1
 	waves.coop_n = 1
+	drop_hold = false
+	_opening_at = Vector2.INF
 	lives = PlayerState.CONFIG.coop_lives
 	lives_timer = 0.0
 	_defeat_pending = false
@@ -386,6 +413,7 @@ func start_run(p_seed: int) -> void:
 	objectives.failed.connect(objective_failed.emit)
 	objectives.crystal_hurt.connect(crystal_hurt.emit)
 	objectives.beat.connect(objective_beat.emit)
+	_sync_props()
 	map_events = MapEventManager.new(rng_events, enemies, waves)
 	map_events.started.connect(map_event_started.emit)
 	map_events.ended.connect(map_event_ended.emit)
@@ -435,6 +463,7 @@ func restart(p_seed: int = -1) -> void:
 ## Dev helper: jump the run clock to `secs` and fill the arena to that time's density.
 func skip_to(secs: float) -> void:
 	tick = int(secs / tick_dt)
+	enemies.clock = secs
 	waves.skip_to(secs)
 	var center := map.def.spawn
 	for id in players:
@@ -629,8 +658,12 @@ func add_player(id: int, wizard_id: String = "", spawn: Vector2 = Vector2.INF, m
 	p.banishes_left = PROGRESSION.banish_charges
 	_apply_meta(p, meta)
 	if tick == 0 and players.size() == 1 and not legacy_tuning:
-		# Run start: groups already walking in, and a landing slam shortly after the drop.
-		waves.opening(p.pos)
+		# Run start: groups already walking in, and a landing slam shortly after the drop. Co-op holds the crowd back until the
+		# start gate opens (release_hold): nothing may spawn while a slow machine is still loading.
+		if drop_hold:
+			_opening_at = p.pos
+		else:
+			waves.opening(p.pos)
 	if tick == 0 and drop_enabled and not legacy_tuning:
 		p.drop_left = DROP_WAIT + DROP_FALL + DROP_STAGGER * (players.size() - 1)
 		p.hurt_cd = 99.0
@@ -735,6 +768,8 @@ func interp_fraction() -> float:
 func _physics_process(_delta: float) -> void:
 	if net_client or paused or paused_for_levelup or victory_wait or run_state != RunState.RUNNING:
 		return
+	if drop_hold and tick == 0:
+		return   # co-op start gate (NetHost): not one enemy moves, spawns or ticks until every machine is in and the countdown is over
 	var t0 := Time.get_ticks_usec()
 	if _drop_phase(t0):
 		return
@@ -747,6 +782,8 @@ func _physics_process(_delta: float) -> void:
 				return
 	tick += 1
 	roll_stats()
+	_tick_late_drops()
+	_sync_props()
 	for id in players:
 		_step_player(players[id], _commands.get(id))
 	waves.tick(tick_dt, players)
@@ -819,16 +856,14 @@ func _drop_phase(t0: int) -> bool:
 		return false   # only the run start freezes the world; a co-op respawn drop (see _tick_lives) runs inside normal ticks
 	var any := false
 	for id in players:
-		if players[id].drop_left > 0.0:
+		if players[id].drop_left > 0.0 and players[id].late_state == 0:
 			any = true
 	if not any:
 		return false
-	if drop_hold:
-		return true
 	var landed := []
 	for id in players:
 		var p: PlayerState = players[id]
-		if p.drop_left <= 0.0:
+		if p.drop_left <= 0.0 or p.late_state != 0:
 			continue
 		if not p.drop_sent:
 			p.drop_sent = true
@@ -839,6 +874,7 @@ func _drop_phase(t0: int) -> bool:
 		if p.drop_left <= 0.0:
 			p.drop_left = 0.0
 			landed.append(p)
+	_sync_props()
 	enemies.tick(tick_dt, players)
 	for p in landed:
 		_land(p)
@@ -847,6 +883,63 @@ func _drop_phase(t0: int) -> bool:
 	tick_usec = Time.get_ticks_usec() - t0
 	ticked.emit()
 	return true
+
+## Co-op start gate opens (host): the run starts for everyone on this tick. The opening crowd spawns now, the drop begins on the
+## next physics step (every wizard's `player_drop` goes out on the same tick). `present` = wizards actually in the run (a
+## disconnect during the wait lowers the co-op scaling count: it is fixed from here on).
+func release_hold(present: int) -> void:
+	if not drop_hold:
+		return
+	drop_hold = false
+	if not legacy_tuning and present >= 1 and present < run_players:
+		run_players = clampi(present, 1, CoopScaling.MAX_PLAYERS)
+		waves.coop_n = run_players
+	if _opening_at != Vector2.INF:
+		waves.opening(_opening_at)
+		_opening_at = Vector2.INF
+
+## Co-op start gate: this wizard's machine is not ready when the gate opens. It stays at the spawn, invulnerable and hidden on
+## every peer (the long `player_drop` delay), without holding the world; `late_ready` gives it its own sky-drop.
+func park_late(id: int) -> void:
+	var p: PlayerState = players.get(id)
+	if p == null or p.late_state != 0:
+		return
+	p.late_state = 1
+	p.drop_left = LATE_PARK_S
+	p.drop_sent = true
+	p.hurt_cd = 99.0
+	player_drop.emit(id, p.pos, LATE_PARK_S)
+
+## A parked wizard's machine is ready: its own sky-drop starts now (landing slam, then the usual short grace).
+func late_ready(id: int) -> void:
+	var p: PlayerState = players.get(id)
+	if p == null or p.late_state != 1:
+		return
+	p.late_state = 2
+	p.drop_left = DROP_WAIT + DROP_FALL
+	p.drop_sent = true
+	p.hurt_cd = 99.0
+	player_drop.emit(id, p.pos, p.drop_left)
+
+## Inside the normal ticks: a parked wizard stays safe, a late wizard falls in and slams down.
+func _tick_late_drops() -> void:
+	for id in players:
+		var p: PlayerState = players[id]
+		if p.late_state == 0:
+			continue
+		p.hurt_cd = maxf(p.hurt_cd, 1.0)
+		p.wind_invuln = maxf(p.wind_invuln, 0.1)
+		if p.late_state == 1:
+			continue
+		p.drop_left -= tick_dt
+		if p.drop_left <= 0.0:
+			p.drop_left = 0.0
+			p.late_state = 0
+			_land(p)
+			p.hurt_cd = 0.5
+			p.wind_invuln = 0.0
+			if _first_entry(p.id).get("held", false):   # rewards that arrived while this wizard was still loading are answered now
+				_present_next()
 
 ## A wizard's impact: kills every ordinary enemy within LANDING_RADIUS (credited to them, with the normal death effects and
 ## gems), hurts and throws back elites, pushes bosses.
@@ -889,10 +982,17 @@ func _step_player(p: PlayerState, cmd: InputCommand) -> void:
 			p.speed_mult -= SpellSystem.QUICKSTEP_BONUS
 	move_player(p, cmd, true)
 
+## Hands the solid props (chests, altars, shrines, the objective props: SolidProps) to the map's collision, from the managers' current state.
+func _sync_props() -> void:
+	if map != null and chests != null:
+		map.set_props(SolidProps.build(chests, shrines, altars, objectives, enemies))
+
 ## Movement and the Space ability of one player for one tick (no damage, regen or casting). Shared by the sim and a network
 ## client's prediction of its own wizard (`emit` false: the host's events play the dash / blink VFX).
 func move_player(p: PlayerState, cmd: InputCommand, emit: bool) -> void:
 	var dt := tick_dt
+	if net_client:
+		_sync_props()   # a client predicts its wizard against the props its snapshots describe (the host synced them at the top of its tick)
 	p.dash_cd_left = maxf(0.0, p.dash_cd_left - dt)
 	var move := cmd.move if cmd else Vector2.ZERO
 	p.moving = move.length_squared() > 0.001
@@ -931,6 +1031,8 @@ func move_player(p: PlayerState, cmd: InputCommand, emit: bool) -> void:
 	elif p.moving and not blinked:
 		p.pos = map.advance(p.pos, move * player_speed * p.move_mult() * objectives.speed_factor(p.id) * dt, PlayerState.RADIUS)
 		p.facing = atan2(-move.x, -move.y)
+	if map.has_props():
+		p.pos = map.eject_props(p.pos, PlayerState.RADIUS)   # a prop that appeared under the wizard (an objective, a restocked chest) lets them out
 	p.vel = (p.pos - p.prev_pos) / dt
 	var wcfg := DEFAULT_WAVES
 	p.move_avg = p.move_avg.lerp(move, 1.0 - exp(-dt / wcfg.bias_tau))
@@ -1193,8 +1295,8 @@ func _present_next() -> void:
 			i += 1
 			continue
 		var who: PlayerState = players.get(head["player_id"])
-		if who != null and who.downed:
-			head["held"] = true   # waiting to drop back in: this is answered after the landing (_respawn presents it)
+		if who != null and (who.downed or who.late_state != 0):
+			head["held"] = true   # waiting to drop back in (a revive, or a late co-op start): this is answered after the landing (_respawn / _tick_late_drops present it)
 			i += 1
 			continue
 		head.erase("held")
@@ -1744,7 +1846,8 @@ func _apply_fusion(pl: PlayerState, f: SpellDef) -> bool:
 	pl.echoes.clear()
 	pl.aug_echoes.clear()
 	pl.stats.fusions += 1
-	spell_fused.emit(pl.id, pl.pos, f.id, f.fusion_parents)
+	if not _chest_quiet:
+		spell_fused.emit(pl.id, pl.pos, f.id, f.fusion_parents)
 	return true
 
 ## Evolution: the base spell is replaced in its slot by the evolved form (level 1). No tome is involved.
@@ -1759,51 +1862,75 @@ func _apply_evolution(pl: PlayerState, e: SpellDef) -> bool:
 	pl.aug_echoes.clear()
 	if not pl.stats.evolved.has(e.evolves_from):
 		pl.stats.evolved.append(e.evolves_from)
-	spell_evolved.emit(pl.id, pl.pos, e.id, e.evolves_from)
+	if not _chest_quiet:
+		spell_evolved.emit(pl.id, pl.pos, e.id, e.evolves_from)
 	return true
 
 
 # ---------------------------------------------------------------- Chests
 
-## How many items a chest holds: 1, 3 or 5 (ProgressionConfig.chest_counts), the bigger ones likelier with Luck (VS-style).
-## `source` "map" uses the better table of bought chests.
-func chest_item_count(pl: PlayerState, source := "elite") -> int:
+## Items in a chest of `source` ("map" = a bought chest, anything else = an elite chest; ProgressionConfig.chest_*): the weights of the bigger
+## chests are lifted by `luck`. `u` in [0, 1) is the roll. One item is the norm: 0 Luck gives about 12 / 3 / 0.7 % for 2 / 3 / 4 items on a
+## bought chest (loot and blocking pass, 2026-12-18).
+func chest_count_at(source: String, luck: float, u: float) -> int:
 	var w := PROGRESSION.chest_map_weights if source == "map" else PROGRESSION.chest_weights
 	var total := 0.0
 	for i in w.size():
-		total += w[i] * (1.0 + pl.luck * PROGRESSION.chest_luck_scale[i])
-	var roll := rng_loot.randf() * total
+		total += w[i] * (1.0 + luck * PROGRESSION.chest_luck_scale[i])
+	var roll := u * total
 	for i in w.size():
-		roll -= w[i] * (1.0 + pl.luck * PROGRESSION.chest_luck_scale[i])
+		roll -= w[i] * (1.0 + luck * PROGRESSION.chest_luck_scale[i])
 		if roll < 0.0:
-			return _scaled_chest_count(PROGRESSION.chest_counts[i])
-	return _scaled_chest_count(PROGRESSION.chest_counts[0])
+			return PROGRESSION.chest_counts[i]
+	return PROGRESSION.chest_counts[0]
 
-func _scaled_chest_count(count: int) -> int:
-	return maxi(1, roundi(count * CoopScaling.chest(run_players)))
+## One roll of the chest size from the loot stream. `luck` < 0 = this wizard's own Luck (a shared co-op chest passes the team's best).
+func chest_item_count(pl: PlayerState, source := "elite", luck := -1.0) -> int:
+	return chest_count_at(source, pl.luck if luck < 0.0 else luck, rng_loot.randf())
+
+## The Luck a shared chest is rolled with: the best Luck on the team (loot is shared, so one wizard who builds Luck lifts everybody's chests).
+func chest_team_luck(recipients: Array) -> float:
+	var best := 0.0
+	for id in recipients:
+		var o: PlayerState = players.get(id)
+		if o != null:
+			best = maxf(best, o.luck)
+	return best
+
+## Tier of a chest item: 0 common, 1 rare (an upgrade that maxes a spell), 2 epic (fusion), 3 legendary (evolution). The reel, the card frame
+## and the discard payout all read it (index into ProgressionConfig.rarity_ids / chest_discard_gold).
+static func chest_item_tier(it: Dictionary) -> int:
+	match str(it.get("type", "")):
+		"evolution": return 3
+		"fusion": return 2
+		"spell_level": return 1 if int(it.get("level", 1)) >= int(it.get("max_level", 99)) else 0
+	return 0
 
 ## Opens a chest for `player_id`: rolls and applies the reward right away, then queues it for the UI like a level-up
-## (the sim pauses until close_chest). Returns the items.
+## (the sim pauses until close_chest). Returns the items. While the chest is open its items can be rerolled or discarded one by one
+## (chest_reroll / chest_discard): each entry keeps a snapshot of the build from before its first roll and replays the rest.
 func open_chest(player_id: int, source := "elite", forced_count := -1) -> Array:
 	var pl: PlayerState = players.get(player_id)
 	if pl == null or not pl.alive:
 		return []
 	chests_by_source[source] = chests_by_source.get(source, 0) + 1
-	var n := forced_count
 	var recipients := chest_recipients(player_id)
-	if recipients.size() > 1:
-		n = forced_count if forced_count > 0 else chest_item_count(pl, source)   # one tier and count for the whole team (the opener's luck)
+	var n := forced_count if forced_count > 0 else chest_item_count(pl, source, chest_team_luck(recipients))   # one size for the whole team
 	_chest_dedupe_gold = recipients.size() > 1   # a gold item (nothing left to upgrade) is one team pile: paid into the pool once per chest
 	_chest_gold_paid = false
+	var base := pl.build_snapshot()
 	var items := roll_chest(pl, source, n)
-	_pending.append({"player_id": player_id, "chest": true, "items": items, "source": source, "sid": _next_sid()})
+	_pending.append({"player_id": player_id, "chest": true, "items": items, "source": source, "sid": _next_sid(), "rev": 0, "base": base,
+		"discard_gold": 0})
 	if recipients.size() > 1:
 		for rid in recipients:
 			if rid == player_id:
 				continue
 			var other: PlayerState = players[rid]
+			var obase := other.build_snapshot()
 			var other_items := roll_chest(other, source, n)
-			_pending.append({"player_id": rid, "chest": true, "items": other_items, "source": source, "sid": _next_sid(), "shared": true})
+			_pending.append({"player_id": rid, "chest": true, "items": other_items, "source": source, "sid": _next_sid(), "shared": true,
+				"rev": 0, "base": obase, "discard_gold": 0})
 		_chest_dedupe_gold = false
 		_present_next()
 	elif not paused_for_levelup:
@@ -1830,6 +1957,8 @@ func _team_ids(first: int) -> Array:
 
 var _chest_gold_paid := false
 var _chest_dedupe_gold := false
+var _chest_uid := 0
+var _chest_quiet := false   # a chest replay re-applies fusions / evolutions without announcing them again
 
 ## Dismisses the chest being shown. Returns false if there isn't one for this player.
 func close_chest(player_id: int) -> bool:
@@ -1841,11 +1970,157 @@ func close_chest(player_id: int) -> bool:
 	_resolve(head)
 	return true
 
+## Dev stats: rerolls and discards used on chest items this run, and the gold the discards paid.
+var chest_rerolls := 0
+var chest_discards := 0
+var chest_discard_gold_paid := 0
+
+## Rerolls item `index` of the chest `player_id` is looking at: the item is taken back and replaced by another one that fits the build (a
+## fusion / evolution by another recipe if one is ready, else an ordinary upgrade; never the same item while another exists). Costs a reroll
+## charge, or (none left) gold at reroll_price(), the same pool as the level-up screen. Returns false (nothing spent) when it cannot be done.
+func chest_reroll(player_id: int, index: int) -> bool:
+	if net_client:
+		return _forward("chest_reroll", [player_id, index])
+	var head := current_chest(player_id)
+	var pl: PlayerState = players.get(player_id)
+	if head.is_empty() or pl == null:
+		return false
+	var items: Array = head["items"]
+	if index < 0 or index >= items.size() or items[index]["type"] == "gold":
+		return false
+	var buy: bool = pl.rerolls_left <= 0
+	if buy and (PROGRESSION.reroll_buy_cost <= 0 or gold < reroll_price(pl)):
+		return false
+	var old: Dictionary = items[index]
+	var rev: int = head["rev"]
+	_chest_rebuild(head, index, -1)
+	var now: Dictionary = head["items"][index]
+	if str(now["type"]) == str(old["type"]) and str(now["id"]) == str(old["id"]):   # nothing else could come: keep it, charge nothing
+		now["uid"] = old["uid"]
+		head["rev"] = rev
+		return false
+	if buy:
+		var price := reroll_price(pl)
+		gold -= price
+		gold_spent_levelup += price
+		pl.rerolls_bought += 1
+	else:
+		pl.rerolls_left -= 1
+	chest_rerolls += 1
+	chest_changed.emit(player_id, head["items"], index, "reroll")
+	return true
+
+## Throws item `index` away for gold (ProgressionConfig.chest_discard_gold by tier, into the team pool). The rest of the chest is replayed
+## without it. A chest emptied this way stays open until the panel closes it. Returns false when there is nothing to discard.
+func chest_discard(player_id: int, index: int) -> bool:
+	if net_client:
+		return _forward("chest_discard", [player_id, index])
+	var head := current_chest(player_id)
+	if head.is_empty() or not players.has(player_id):
+		return false
+	var items: Array = head["items"]
+	if index < 0 or index >= items.size() or items[index]["type"] == "gold":
+		return false
+	var tier := clampi(chest_item_tier(items[index]), 0, PROGRESSION.chest_discard_gold.size() - 1)
+	var amount: int = PROGRESSION.chest_discard_gold[tier]
+	_chest_rebuild(head, -1, index)
+	_grant_gold(amount)
+	head["discard_gold"] = int(head["discard_gold"]) + amount
+	chest_discards += 1
+	chest_discard_gold_paid += amount
+	chest_changed.emit(player_id, head["items"], index, "discard")
+	return true
+
+## Takes the chest's build changes back and plays the item list again: item `replace_idx` is rolled anew, `drop_idx` is left out, the others
+## are re-applied in order (an item that no longer fits, e.g. an upgrade of a spell an earlier change removed, is visibly swapped for another one).
+func _chest_rebuild(head: Dictionary, replace_idx: int, drop_idx: int) -> void:
+	var pl: PlayerState = players[head["player_id"]]
+	var old: Array = head["items"]
+	pl.restore_build(head["base"])
+	var out: Array = []
+	for i in old.size():
+		if i == drop_idx:
+			continue
+		var it: Dictionary = old[i]
+		var card := {}
+		if i == replace_idx:
+			card = _reroll_chest_item(pl, out, it, old.slice(i + 1))
+		else:
+			card = _reapply_chest_item(pl, it)
+			if card.is_empty():
+				card = _roll_chest_slot(pl, out, [])
+				card["swapped"] = true
+		out.append(card)
+	head["items"] = out
+	head["rev"] = int(head["rev"]) + 1
+
+## A replacement for `old` (which is not applied right now): another fusion / evolution while the slot is still among the special ones, else an
+## ordinary upgrade that is not `old`.
+func _reroll_chest_item(pl: PlayerState, out: Array, old: Dictionary, later: Array = []) -> Dictionary:
+	var old_special: bool = old["type"] == "fusion" or old["type"] == "evolution"
+	if old_special and out.all(func(c): return c["type"] == "fusion" or c["type"] == "evolution"):
+		var alts: Array = []
+		for e in evolution_options(pl):
+			if e.id != old["id"] and not _holds_fusion_partner(pl, e.evolves_from):
+				alts.append(e)
+		for f in fusion_options(pl):
+			if f.id != old["id"]:
+				alts.append(f)
+		if not alts.is_empty():
+			var d: SpellDef = alts[rng_loot.randi_range(0, alts.size() - 1)]
+			if d.fusion_parents.size() == 2 and _apply_fusion(pl, d):
+				return _stamp(_fusion_card(d))
+			if _apply_evolution(pl, d):
+				return _stamp(_evolution_card(d))
+	return _roll_chest_slot(pl, out, [old["id"]], later.map(func(c): return c.get("id", "")))   # `later` = items kept after this slot: avoid doubling them when something else fits
+
+## Puts an item that was rolled before back onto the (restored) build. Returns its fresh card (same uid), or {} when it no longer fits.
+func _reapply_chest_item(pl: PlayerState, it: Dictionary) -> Dictionary:
+	var uid: int = it.get("uid", 0)
+	match str(it["type"]):
+		"gold":
+			return it
+		"evolution":
+			var e := spell_def(it["id"])
+			_chest_quiet = true
+			var ok := _apply_evolution(pl, e)
+			_chest_quiet = false
+			if not ok:
+				return {}
+			var ec := _evolution_card(e)
+			ec["uid"] = uid
+			return ec
+		"fusion":
+			var f := spell_def(it["id"])
+			_chest_quiet = true
+			var okf := _apply_fusion(pl, f)
+			_chest_quiet = false
+			if not okf:
+				return {}
+			var fc := _fusion_card(f)
+			fc["uid"] = uid
+			return fc
+		"spell_level", "stat":
+			var want: String = it["type"]
+			var pool: Array = card_pool(pl).filter(func(c): return c["type"] == want and c["id"] == it["id"] and (want == "spell_level" or c["level"] > 1))
+			if pool.is_empty():
+				return {}
+			var c: Dictionary = pool[0]
+			_apply_chest_card(pl, c)
+			c["uid"] = uid
+			return c
+	return {}
+
+func _stamp(card: Dictionary) -> Dictionary:
+	_chest_uid += 1
+	card["uid"] = _chest_uid
+	return card
+
 ## Rolls and applies a chest's rewards. An available evolution (never one of a ready fusion's parents), then fusion, is granted first; the rest are +1 level of
 ## something the player owns (spells below max, tomes already taken), distinct ids first; with nothing left to upgrade
-## the item is gold. Items are card dicts ({type: spell_level | stat | fusion | evolution | gold, ...}).
-func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array:
-	var n := forced_count if forced_count > 0 else chest_item_count(pl, source)
+## the item is gold. Items are card dicts ({type: spell_level | stat | fusion | evolution | gold, uid, ...}). `luck` < 0 = the wizard's own.
+func roll_chest(pl: PlayerState, source := "elite", forced_count := -1, luck := -1.0) -> Array:
+	var n := forced_count if forced_count > 0 else chest_item_count(pl, source, luck)
 	var items: Array = []
 	var fuses := fusion_options(pl)
 	var evos := evolution_options(pl)
@@ -1855,37 +2130,51 @@ func roll_chest(pl: PlayerState, source := "elite", forced_count := -1) -> Array
 	if not evos.is_empty() and items.size() < n:
 		var e: SpellDef = evos[rng_loot.randi_range(0, evos.size() - 1)]
 		if _apply_evolution(pl, e):
-			items.append(_evolution_card(e))
+			items.append(_stamp(_evolution_card(e)))
 			fuses = fusion_options(pl)
 	if not fuses.is_empty() and items.size() < n:
 		var f: SpellDef = fuses[rng_loot.randi_range(0, fuses.size() - 1)]
 		if _apply_fusion(pl, f):
-			items.append(_fusion_card(f))
+			items.append(_stamp(_fusion_card(f)))
 	while items.size() < n:
-		var pool: Array = card_pool(pl).filter(func(c): return c["type"] == "spell_level" \
-			or (c["type"] == "stat" and c["level"] > 1 and c["id"] != "curse"))
-		var chosen: Array = items.map(func(c): return c.get("id", ""))
-		var fresh := pool.filter(func(c): return not chosen.has(c["id"]))
-		if not fresh.is_empty():
-			pool = fresh
-		if pool.is_empty():
-			var amount := roundi(PROGRESSION.chest_gold_fallback * (1.0 + curse_level()))
-			if not (_chest_dedupe_gold and _chest_gold_paid):
-				gold += amount
-				gold_earned += amount
-			_chest_gold_paid = true
-			items.append({"type": "gold", "id": "gold", "name": "Gold", "desc": "+%d gold" % amount, "amount": amount,
-				"level": 1, "max_level": 1, "rarity": "common"})
-			continue
-		var c: Dictionary = pool[rng_loot.randi_range(0, pool.size() - 1)]
-		c["rarity"] = "common"
-		if c["type"] == "spell_level":
-			var sp := pl.find_spell(c["id"])
-			sp.level = mini(sp.level + 1, spell_def(c["id"]).max_level)
-		else:
-			_apply_stat(pl, stat_def(c["id"]), 1.0)
-		items.append(c)
+		items.append(_roll_chest_slot(pl, items, []))
 	return items
+
+## One ordinary chest item for `pl`, applied: +1 level of a spell below max or of a tome already held (curse excluded), a different id than the
+## items so far when there is one, and not an id in `avoid` when there is another. Gold when nothing is left to upgrade.
+func _roll_chest_slot(pl: PlayerState, items: Array, avoid: Array, also_avoid: Array = []) -> Dictionary:
+	var pool: Array = card_pool(pl).filter(func(c): return c["type"] == "spell_level" \
+		or (c["type"] == "stat" and c["level"] > 1 and c["id"] != "curse"))
+	var chosen: Array = items.map(func(c): return c.get("id", ""))
+	var fresh := pool.filter(func(c): return not chosen.has(c["id"]))
+	if not fresh.is_empty():
+		pool = fresh
+	if not avoid.is_empty():
+		var other := pool.filter(func(c): return not avoid.has(c["id"]) and not also_avoid.has(c["id"]))
+		if other.is_empty():
+			other = pool.filter(func(c): return not avoid.has(c["id"]))
+		if not other.is_empty():
+			pool = other
+	if pool.is_empty():
+		var amount := roundi(PROGRESSION.chest_gold_fallback * (1.0 + curse_level()))
+		if not (_chest_dedupe_gold and _chest_gold_paid):
+			gold += amount
+			gold_earned += amount
+		_chest_gold_paid = true
+		return _stamp({"type": "gold", "id": "gold", "name": "Gold", "desc": "+%d gold" % amount, "amount": amount,
+			"level": 1, "max_level": 1, "rarity": "common"})
+	var c: Dictionary = pool[rng_loot.randi_range(0, pool.size() - 1)]
+	_apply_chest_card(pl, c)
+	return _stamp(c)
+
+## Applies one ordinary chest card to the build and tags its rarity (an upgrade that maxes the spell is rare).
+func _apply_chest_card(pl: PlayerState, c: Dictionary) -> void:
+	if c["type"] == "spell_level":
+		var sp := pl.find_spell(c["id"])
+		sp.level = mini(sp.level + 1, spell_def(c["id"]).max_level)
+	else:
+		_apply_stat(pl, stat_def(c["id"]), 1.0)
+	c["rarity"] = PROGRESSION.rarity_ids[clampi(chest_item_tier(c), 0, PROGRESSION.rarity_ids.size() - 1)]
 
 ## True when `base_id` is one parent of a fusion recipe whose other parent the wizard also holds (at any level).
 func _holds_fusion_partner(pl: PlayerState, base_id: String) -> bool:

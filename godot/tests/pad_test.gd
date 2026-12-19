@@ -82,6 +82,24 @@ func _goto(target: Control, key: int = JOY_BUTTON_DPAD_DOWN, max_steps := 10) ->
 		await _tap(key)
 	return _focus() == target
 
+## A faked co-op roster (no network): the lobby page is driven by Net.mode / Net.roster alone.
+func _fake_lobby(host: bool, sam_ready: bool) -> void:
+	Net.mode = Net.Mode.HOST if host else Net.Mode.CLIENT
+	Net.my_slot = 0 if host else 1
+	Net.relay = false
+	Net.map_id = "park"
+	Net.roster = [
+		{"peer": 1, "slot": 0, "name": "Ada", "wizard": "orbit", "skin": "", "ready": true, "connected": true},
+		{"peer": 2, "slot": 1, "name": "Bo", "wizard": "rime", "skin": "", "ready": host or sam_ready, "connected": true},
+		{"peer": 3, "slot": 2, "name": "Sam", "wizard": "kiln", "skin": "", "ready": sam_ready, "connected": true}]
+	Net.lobby_changed.emit()
+
+func _end_fake_lobby() -> void:
+	Net.mode = Net.Mode.OFFLINE
+	Net.roster = []
+	Net.my_slot = 0
+	Net.lobby_changed.emit()
+
 func _shot(name: String) -> void:
 	if "--shots" in OS.get_cmdline_user_args():
 		await get_tree().process_frame
@@ -255,10 +273,11 @@ func _menu_flow() -> void:
 	for c in code_edit.text_submitted.get_connections():
 		code_edit.text_submitted.disconnect(c["callable"])   # no real network join from a test
 	code_edit.text_submitted.connect(func(t): submitted[0] = t)
-	var at_code: bool = await _goto(code_edit, JOY_BUTTON_DPAD_DOWN, 3)
-	if not at_code:
-		at_code = await _goto(code_edit, JOY_BUTTON_DPAD_LEFT, 3)
-	_check(at_code, "D-pad reaches the room-code field (%s)" % _focus())
+	_check(_focus() == lobby._host_online_btn.button, "the connect page starts on HOST ONLINE (%s)" % _focus())
+	var at_join: bool = await _goto(lobby._join_btn.button, JOY_BUTTON_DPAD_RIGHT, 3)
+	_check(at_join, "D-pad right from HOST ONLINE reaches JOIN (%s)" % _focus())
+	var at_code: bool = await _goto(code_edit, JOY_BUTTON_DPAD_UP, 3)
+	_check(at_code, "D-pad up from JOIN reaches the room-code field (%s)" % _focus())
 	if not at_code:
 		code_edit.grab_focus()   # never press A on HOST ONLINE: that would open a real room
 	await _tap(JOY_BUTTON_A)
@@ -317,6 +336,33 @@ func _menu_flow() -> void:
 		await _tap(JOY_BUTTON_B)
 		await _frames(4)
 		name_edit.text = GameSettings.player_name
+	# name field -> BACK on the pad (the connect page's top-left corner)
+	name_edit.grab_focus()
+	await _frames(2)
+	_check(await _goto(lobby._back_btn.button, JOY_BUTTON_DPAD_UP, 2), "D-pad up from the name field reaches BACK (%s)" % _focus())
+	# the lobby page with a faked roster (no network): D-pad over every control, A on LAN details, B closes it
+	_fake_lobby(true, false)
+	await _frames(6)
+	_check(lobby._lobby_page.visible and _focus() == lobby._wizard_btn.button, "host lobby: focus starts on WIZARD while START is greyed (%s)" % _focus())
+	_check(await _goto(lobby._start_btn.button, JOY_BUTTON_DPAD_RIGHT, 2), "D-pad right reaches START")
+	_check(await _goto(lobby._map_btn.button, JOY_BUTTON_DPAD_UP, 2), "D-pad up from START reaches MAP")
+	_check(await _goto(lobby._copy_btn.button, JOY_BUTTON_DPAD_LEFT, 2), "D-pad left from MAP reaches COPY")
+	_check(await _goto(lobby._wizard_btn.button, JOY_BUTTON_DPAD_DOWN, 2), "D-pad down from COPY reaches WIZARD")
+	_check(await _goto(lobby._leave_btn.button, JOY_BUTTON_DPAD_LEFT, 2), "D-pad left reaches LEAVE")
+	_check(await _goto(lobby._lan_btn, JOY_BUTTON_DPAD_DOWN, 2), "D-pad down reaches LAN details")
+	await _tap(JOY_BUTTON_A)
+	_check(lobby._lan_text.visible, "A on LAN details reveals the IP and port")
+	await _shot("lobby_lan")
+	await _tap(JOY_BUTTON_B)
+	_check(not lobby._lan_text.visible and lobby.visible, "B hides the LAN details and stays in the lobby")
+	_end_fake_lobby()
+	await _frames(4)
+	_fake_lobby(false, false)
+	await _frames(6)
+	_check(_focus() == lobby._ready_btn.button and lobby._ready_btn.visible and not lobby._start_btn.visible, "client lobby: READY has the focus (%s)" % _focus())
+	_check(await _goto(lobby._wizard_btn.button, JOY_BUTTON_DPAD_LEFT, 2), "D-pad left from READY reaches WIZARD")
+	_end_fake_lobby()
+	await _frames(4)
 	lobby.close()
 	await _frames(4)
 	_check(not lobby.visible and _focus() != null, "the lobby closes and the menu has a focus again")
@@ -696,7 +742,7 @@ func _victory_prompt(root: Node) -> void:
 	var pl: PlayerState = Sim.players[0]
 	pl.invulnerable = true
 	var ki := Sim.enemies.spawn(kt, pl.pos + Vector2(0, -10), 2, 1.0)
-	Sim.enemies.hp[ki] = 0.0
+	Sim.enemies.boss_finish(ki)
 	_pax(JOY_AXIS_LEFT_X, 1.0)   # walking right when the boss falls
 	for i in 240:
 		await get_tree().physics_frame

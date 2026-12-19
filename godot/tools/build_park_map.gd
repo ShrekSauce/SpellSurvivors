@@ -35,7 +35,7 @@ const BOULDERS := [[70, 110, 2.0], [64, 30, 1.8]]
 const CLEARINGS := [[18, 58, 6], [44, 30, 5], [78, 46, 4.5], [66, 84, 5], [106, 68, 4], [92, 16, 4], [40, 108, 4], [90, 104, 4]]
 # Gold-cost chest spots, world coords (x, z): eight at the clearings (pulled 45% of the radius toward the map centre) plus
 # two on the routes between clearings. Checked walkable with MapCollision.spawn_ok.
-const CHEST_SPOTS := [[-39.3, -1.9], [-14.9, -28.0], [16.4, -12.8], [5.5, 21.8], [44.2, 7.7], [30.9, -42.5], [-19.3, 46.3], [29.0, 42.5], [1.0, -22.0], [18.0, 34.0]]
+const CHEST_SPOTS := [[-39.3, -1.9], [-14.9, -28.0], [16.4, -12.8], [5.5, 21.8], [44.2, 7.7], [30.9, -42.5], [-18.8, 45.55], [29.0, 42.5], [1.0, -22.0], [18.0, 34.0]]
 const ISLAND_ROCKS := [[44, 58, 2.4]]
 const SPAWN := [64, 74]
 

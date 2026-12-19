@@ -9,6 +9,8 @@ var c2 := Color.GRAY
 var edge := Color.WHITE
 var level := 1
 var max_level := 5
+var tier := -1    # rarity tier 0..3 of an upgrade card (RarityDeco), -1 = a card with its own look (new spell, fusion, evolution, augment)
+var _t := 0.0     # animation clock of the epic / legendary sweeps and sparks
 var style := ""   # "fusion" (double gold border + sparkles) or "evolution" (rainbow border)
 var glow := 0.0: # 0..1, tweened by CardView
 	set(v):
@@ -20,6 +22,13 @@ const GEM_SIZE := 130.0
 const GEM_TOP := 44.0
 const BANNER_H := 34.0
 
+func _ready() -> void:
+	set_process(tier >= 2)
+
+func _process(delta: float) -> void:
+	_t += delta
+	queue_redraw()
+
 static func gem_center(w: float) -> Vector2:
 	return Vector2(w / 2.0, GEM_TOP + GEM_SIZE / 2.0)
 
@@ -28,6 +37,8 @@ func _draw() -> void:
 	var navy := CardPalette.NAVY
 	# soft drop shadow
 	draw_colored_polygon(_round_poly(Rect2(r.position + Vector2(0, 8), r.size), RADIUS), Color(0, 0, 0, 0.35))
+	if tier >= 1:
+		RarityDeco.draw_aura(self, r, RADIUS, tier, _t)
 	# element glow when focused
 	if glow > 0.0:
 		for k in range(10, 0, -1):
@@ -85,13 +96,19 @@ func _draw() -> void:
 	var gap := 8.0
 	var total := max_level * pw + (max_level - 1) * gap
 	var x0 := (r.size.x - total) / 2.0
-	var y0 := r.size.y - 18.0 - ph
+	var y0 := r.size.y - (26.0 if tier >= 0 else 18.0) - ph
 	for k in max_level:
 		var px := x0 + k * (pw + gap)
 		var col := edge if k < level else CardPalette.PIP_OFF
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(px + pw / 2.0, y0), Vector2(px + pw, y0 + ph * 0.35),
 			Vector2(px + pw / 2.0, y0 + ph), Vector2(px, y0 + ph * 0.35)]), col)
+	if tier >= 0:
+		RarityDeco.draw_frame(self, r, RADIUS, tier)
+		RarityDeco.draw_corners(self, r, tier)
+		RarityDeco.draw_shimmer(self, body, r.size, tier, _t)
+		RarityDeco.draw_sparks(self, r.size, tier, _t)
+		RarityDeco.draw_ribbon(self, r.size.x, r.size.y - 6.0, tier)
 
 func _sparkle(c: Vector2, rad: float, col: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -rad), c + Vector2(rad * 0.25, -rad * 0.25), c + Vector2(rad, 0),

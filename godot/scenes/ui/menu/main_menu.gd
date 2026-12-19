@@ -13,7 +13,10 @@ extends Node
 ##   --wizard=ID     pretend this wizard was the last pick (orbit|kiln|rime|clover)
 ##   --settings-set=WxH,fs,vol   e.g. 1600x900,0,0.4: set + save settings, then quit
 ##   --host / --join=<code|ip>   open the co-op lobby right away (see net/net.gd for the other net flags)
-##   --lobbyshot=<png>  save a screenshot of the lobby once three players are in it, then quit
+##   --lobbyshot=<png>  save a screenshot of the lobby once --lobby-players=N (default 3) players are in it, then quit
+##                      (--lobby-lan opens the "LAN details" popover, --lobby-pad shows the controller hint line first)
+##   --connectshot=<png>  save a screenshot of the multiplayer panel's connect page (--connect-error=<text> shows that
+##                      status line), then quit
 ## Always prints "SETTINGS loaded ..." at start.
 ## The launch scene is the opening cutscene (scenes/intro/intro.gd); it hands over through intro_hold / intro_ui_alpha /
 ## intro_logo_visible / intro_logo_rect below. With any dev flag (or --no-intro) the cutscene skips straight to this scene.
@@ -139,6 +142,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--lobbyshot="):
 			_lobby_shot(a.substr(12))
+		elif a.begins_with("--connectshot="):
+			_connect_shot(a.substr(14))
 
 static func _has_game_flags() -> bool:
 	for a in OS.get_cmdline_user_args():
@@ -364,6 +369,7 @@ func _on_select_closed() -> void:
 	if _select_for_lobby:
 		_select_for_lobby = false
 		_refresh_hero()
+		_hero.visible = false   # the lobby covers the menu: no pedestal wizard behind it
 		_lobby.open()
 		return
 	GameSettings.set_wizard(_select.selected_id()) # BACK keeps the pick too
@@ -411,6 +417,8 @@ func _on_lobby_map() -> void:
 
 func _open_lobby() -> void:
 	_ui_layer.visible = false
+	_hero.visible = false   # the multiplayer screen shows the park only: no pedestal wizard behind it
+	_pedestal.visible = false
 	for b in _buttons:
 		b.button.focus_mode = Control.FOCUS_NONE
 	_lobby.open()
@@ -418,6 +426,8 @@ func _open_lobby() -> void:
 func _on_lobby_closed() -> void:
 	for b in _buttons:
 		b.button.focus_mode = Control.FOCUS_ALL
+	_pedestal.visible = true
+	_hero.visible = true
 	_ui_layer.visible = true
 	_multi.grab()
 
@@ -429,15 +439,44 @@ func _on_lobby_wizard() -> void:
 	_select.open(GameSettings.wizard)
 
 func _lobby_shot(path: String) -> void:
-	while Net.roster.size() < 3:
+	var want := 3
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a.begins_with("--lobby-players="):
+			want = int(a.substr(16))
+	while Net.roster.size() < want:
 		await get_tree().process_frame
-	await get_tree().create_timer(1.2).timeout
+	if "--lobby-pad" in args:
+		Pad.active = true   # show the controller glyphs in the hint line
+	await get_tree().create_timer(2.0).timeout   # the READY flips and the join pops are over
+	if "--lobby-lan" in args:
+		_lobby._toggle_lan()
+		await get_tree().create_timer(0.3).timeout
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	img.save_png(path)
 	print("SHOT saved ", path)
 	Net.leave(false)
+	get_tree().quit()
+
+## Dev (--connectshot): the multiplayer panel's connect page, with an optional status line (--connect-error=text).
+func _connect_shot(path: String) -> void:
+	var args := OS.get_cmdline_user_args()
+	_open_lobby()
+	for a in args:
+		if a.begins_with("--connect-error="):
+			_lobby.show_message(a.substr(16))
+	if "--lobby-pad" in args:
+		Pad.active = true
+	for i in 30:
+		await get_tree().process_frame
+	await get_tree().create_timer(0.8).timeout
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	img.save_png(path)
+	print("SHOT saved ", path)
 	get_tree().quit()
 
 ## SHOP: the meta upgrades (the menu column and the pedestal hero step aside, like the wizard select).

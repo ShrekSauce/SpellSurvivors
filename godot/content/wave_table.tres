@@ -254,6 +254,7 @@ interval = 0.5
 group_min = 4
 group_max = 7
 elite_chance = 0.00000
+boss = ExtResource("brute_king")
 
 [sub_resource type="Resource" id="row18"]
 script = ExtResource("2")
@@ -278,7 +279,6 @@ interval = 0.5
 group_min = 4
 group_max = 7
 elite_chance = 0.00000
-boss = ExtResource("brute_king")
 
 [sub_resource type="Resource" id="row20"]
 script = ExtResource("2")

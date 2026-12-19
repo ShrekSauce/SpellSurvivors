@@ -61,6 +61,7 @@ func _build_spell(card: Dictionary, visual: Dictionary, size_px: Vector2) -> voi
 	f.edge = el["edge"] if str(card.get("rarity", "common")) == "common" else rar["color"] # rarer = tinted border
 	f.level = card["level"]
 	f.max_level = card["max_level"]
+	f.tier = RarityDeco.tier_of(card)   # rarity read at a glance: frame, ribbon with the tier name and pips, glow (RarityDeco)
 	var special: bool = card["type"] == "fusion" or card["type"] == "evolution"
 	if special:
 		f.style = card["type"]
@@ -100,6 +101,7 @@ func _build_spell(card: Dictionary, visual: Dictionary, size_px: Vector2) -> voi
 		else _tag(rar["label"], rar["color"], CardPalette.NAVY, 14))
 	body.add_child(rt)
 	rt.position = Vector2(size_px.x - 14.0 - rt.get_combined_minimum_size().x, CardFace.BANNER_H + 6.0)
+	rt.visible = f.tier < 0   # an upgrade card names its tier on the ribbon along the bottom edge instead
 
 	# augment slots of the spell (upgrade cards show what it holds; an augment card previews the new one)
 	if card["type"] == "augment" or (card["type"] == "spell_level" and card.has("augments")):
@@ -190,6 +192,7 @@ func _build_passive(card: Dictionary, visual: Dictionary, size_px: Vector2) -> v
 	f.size_px = size_px
 	f.size = size_px
 	f.edge = CardPalette.element(card, visual)["edge"]
+	f.tier = RarityDeco.tier_of(card)
 	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	body.add_child(f)
 
@@ -236,6 +239,7 @@ func _build_passive(card: Dictionary, visual: Dictionary, size_px: Vector2) -> v
 	body.add_child(rt)
 	rt.position = Vector2((size_px.x - rt.get_combined_minimum_size().x) / 2.0,
 		size_px.y - 16.0 - rt.get_combined_minimum_size().y)
+	rt.visible = f.tier < 0   # the ribbon on the bottom edge carries the tier name
 
 func _label(text: String, fsize: int, color: Color) -> Label:
 	var l := Label.new()

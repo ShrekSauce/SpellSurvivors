@@ -21,3 +21,4 @@ trickle = false
 on_death = 2
 split_into = ExtResource("2")
 split_count = 2
+knock_resist = 0.5

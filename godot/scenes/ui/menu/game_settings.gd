@@ -22,6 +22,7 @@ var damage_numbers := true  # floating damage numbers (scenes/damage_numbers.gd)
 const JUICE := preload("res://content/juice_config.tres")
 var shake_strength: float = JUICE.shake_default   # camera shake on hits, bombs and big blasts: 0..1 of the old full strength (Settings slider; 0 = off)
 var hit_stop := true        # 2-3 frame freeze on elite kills, boss hits and player hits
+var spell_previews := true  # looping clip of the focused spell beside the level-up cards and in the Grimoire (scenes/ui/preview_stage.gd)
 var graphics_low := OS.has_feature("android") or OS.has_feature("ios") # Graphics: LOW preset (core/graphics_preset.gd); default on phones
 var intro_enabled := true   # opening cutscene at launch (scenes/intro/intro.gd; --intro forces it, --no-intro suppresses it)
 var pad_deadzone := 0.2    # left-stick dead zone for walking and menu navigation (Settings > Controller; core/pad.gd)
@@ -95,6 +96,7 @@ func load_settings() -> bool:
 	damage_numbers = bool(cfg.get_value("juice", "damage_numbers", true))
 	shake_strength = shake_from_config(cfg)
 	hit_stop = bool(cfg.get_value("juice", "hit_stop", true))
+	spell_previews = bool(cfg.get_value("juice", "spell_previews", true))
 	graphics_low = str(cfg.get_value("display", "graphics", "low" if graphics_low else "high")) == "low"
 	intro_enabled = bool(cfg.get_value("game", "intro", true))
 	pad_deadzone = clampf(float(cfg.get_value("controller", "deadzone", 0.2)), 0.05, 0.6)
@@ -129,6 +131,7 @@ func save_settings() -> int:
 	cfg.set_value("juice", "damage_numbers", damage_numbers)
 	cfg.set_value("juice", "shake_strength", shake_strength)
 	cfg.set_value("juice", "hit_stop", hit_stop)
+	cfg.set_value("juice", "spell_previews", spell_previews)
 	return cfg.save(PATH)
 
 func apply(touch_window := true) -> void:

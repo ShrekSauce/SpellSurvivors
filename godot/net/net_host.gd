@@ -12,7 +12,7 @@ const SNAP_EVERY := 3              # physics frames per snapshot: 60 / 3 = 20 Hz
 const STATS_EVERY := 30             # physics frames per stats-overlay message: 2 Hz (a multiple of SNAP_EVERY)
 const PICK_TIMEOUT := 20.0         # seconds a player gets to answer a pick in co-op
 const LEAVE_GRACE := 10.0          # a disconnected player's wizard stays this long, then leaves the run
-const DROP_HOLD_MAX := 15.0        # the run-start drop waits at most this long for slow clients to load (Sim.drop_hold)
+const GATE_RESEND_S := 0.25        # the start gate's state goes out this often while it is closed (a client that loads late catches up at once)
 const MAX_QUEUE := 4               # buffered input commands per player (more = the client runs ahead: drop old)
 ## Per-window caps on high-volume events (the presentation throttles these anyway).
 const CAPS := {"projectile_hit": 24, "orbit_hit": 24, "glaive_hit": 16, "enemy_died": 48, "xp_collected": 16,
@@ -22,7 +22,11 @@ const DMG_CELL := 1.2              # enemy_damaged events are merged per cell an
 const DMG_MAX := 40
 
 var frame := 0
-var _hold_t := 0.0
+var _gate: StartGate                # the co-op start gate (null when the run started without clients); see StartGate
+var _gate_sig := ""                 # what the clients were last told
+var _gate_t := 0.0
+var _gate_done_sent := false
+var _late_pending: Array = []       # slots the gate opened without; each gets its own drop once its machine is READY
 var _ev := StreamPeerBuffer.new()
 var _ev_n := 0
 var _ev_count: Dictionary = {}
@@ -64,6 +68,10 @@ func _ready() -> void:
 	Sim.ticked.connect(_on_ticked)
 	Sim.run_ended.connect(_on_run_ended)
 	_stat_t = Time.get_ticks_msec()
+	if Sim.drop_hold:
+		_gate = StartGate.new()
+		_gate.cap_s = Net.gate_cap_s
+		print("NET start gate closed: waiting for %d machine(s)" % _clients().size())
 
 func _exit_tree() -> void:
 	if Net.host_node == self:
@@ -222,12 +230,21 @@ func on_action(slot: int, method: String, args: Array) -> void:
 		"skip": Sim.skip(slot)
 		"banish": Sim.banish(slot, int(args[1]))
 		"close_chest": Sim.close_chest(slot)
+		"chest_reroll": Sim.chest_reroll(slot, int(args[1]))   # 2026-12-18: the chest reel's REROLL / DISCARD, answered from the client's own reel
+		"chest_discard": Sim.chest_discard(slot, int(args[1]))
 		"pick_card": Sim.pick_card(slot, int(args[1]))
 		"send_emote": Sim.send_emote(slot, int(args[1]))
 
 # ---------------------------------------------------------------- disconnects
 
 func on_player_left(slot: int) -> void:
+	if _gate != null and _gate.phase != StartGate.Phase.GO:
+		# left while the others were waiting: gone at once (no grace wizard standing around), the gate stops waiting for them
+		print("NET slot %d left during the start gate" % slot)
+		_inputs.erase(slot)
+		Sim.remove_player(slot)
+		return
+	_late_pending.erase(slot)
 	_left[slot] = Time.get_ticks_msec()
 	_inputs.erase(slot)
 	if Sim.players.has(slot):
@@ -260,10 +277,11 @@ func _check_pick_timeouts() -> Dictionary:
 			continue
 		var sid: int = h.get("sid", 0)
 		var seen: Array = _head_seen.get(id, [])
-		if seen.is_empty() or seen[0] != sid:
+		var rev: int = h.get("rev", 0)   # a chest reroll / discard restarts the clock: the player is still working on it
+		if seen.is_empty() or seen[0] != sid or (h.has("chest") and seen.size() > 4 and seen[4] != rev):
 			# a level-up answered straight after another one (a burst after a magnet) gets the short timer: one slow wizard must not hold the team N x 20 s
 			var burst: bool = not seen.is_empty() and bool(seen[2]) and not h.has("chest") and not h.has("pick")
-			seen = [sid, now, not h.has("chest") and not h.has("pick"), burst]
+			seen = [sid, now, not h.has("chest") and not h.has("pick"), burst, rev]
 			_head_seen[id] = seen
 		var limit: float = Sim.PROGRESSION.burst_pick_timeout_s if seen[3] else PICK_TIMEOUT
 		var left: float = limit - (now - seen[1]) / 1000.0
@@ -286,6 +304,7 @@ func _send_heads() -> void:
 				msg.kind = "chest"
 				msg.items = h["items"]
 				msg.source = h["source"]
+				msg.rev = h.get("rev", 0)
 			elif h.has("pick"):
 				msg.kind = "pick"
 				msg.pick = h["pick"]
@@ -343,20 +362,89 @@ func _on_run_ended(state: int) -> void:
 	s["per_player"] = named
 	Net.s_run_end.rpc(state, s)
 
+# ---------------------------------------------------------------- start gate
+
+func _gate_slots() -> Array:
+	var out: Array = [0]
+	for e in _clients():
+		out.append(e.slot)
+	return out
+
+## Each step: take in what the machines reported, advance the wait / countdown, open the gate, tell the clients.
+func _step_gate(delta: float) -> void:
+	var slots := _gate_slots()
+	for slot in Net.arena_state:
+		_gate.set_state(slot, int(Net.arena_state[slot]))
+	if _gate.phase != StartGate.Phase.GO:
+		var was_wait := _gate.phase == StartGate.Phase.WAIT
+		if _gate.step(delta, slots):
+			_open_gate(slots)
+		elif was_wait and _gate.phase == StartGate.Phase.COUNT:
+			print("NET start gate: countdown (%s) after %.2fs" % [_gate.opened_reason, _gate.elapsed])
+	else:
+		for s in _late_pending.duplicate():
+			var p: PlayerState = Sim.players.get(s)
+			if p == null:
+				_late_pending.erase(s)
+			elif p.late_state == 1 and _gate.state_of(s) == StartGate.St.READY:
+				print("NET late wizard %d is ready: own sky-drop at tick %d" % [s, Sim.tick])
+				Sim.late_ready(s)
+			elif p.late_state == 0:
+				_late_pending.erase(s)
+		if _late_pending.is_empty() and _gate_done_sent:
+			_gate = null   # everyone is in and knows it: nothing left to resend
+			return
+	_publish_gate(delta, slots)
+
+func _open_gate(slots: Array) -> void:
+	for slot in Net.arena_state.keys():
+		if not slots.has(slot):
+			Net.arena_state.erase(slot)
+	var enemies_before := Sim.enemies.count
+	Sim.release_hold(slots.size())
+	_late_pending = _gate.late.filter(func(sl): return sl != 0)   # (the host's own machine runs the sim: it is never parked)
+	for s in _late_pending:
+		Sim.park_late(s)
+	print("NET start gate opened (%s, waited %.2fs + countdown) frame=%d tick=%d players=%d late=%s enemies_before=%d msec=%d" % [
+		_gate.opened_reason, _gate.elapsed, frame, Sim.tick, slots.size(), str(_late_pending), enemies_before, Time.get_ticks_msec()])
+
+## The state the clients (and the host's own overlay) show: phase, countdown / cap left, each machine's state, the late slots.
+func _publish_gate(delta: float, slots: Array) -> void:
+	var states: Array = [-1, -1, -1, -1]
+	for s in slots:
+		states[clampi(s, 0, 3)] = _gate.state_of(s)
+	var late_list: Array = []
+	for s in _late_pending:
+		late_list.append(s)
+	var sig := "%d|%s|%s|%d" % [_gate.phase, str(states), str(late_list), int(ceil(_gate.count_left))]
+	_gate_t += delta
+	var changed := sig != _gate_sig
+	var due := (_gate.phase != StartGate.Phase.GO and _gate_t >= GATE_RESEND_S) or (not late_list.is_empty() and _gate_t >= 1.0)
+	if not changed and not due:
+		return
+	_gate_sig = sig
+	_gate_done_sent = _gate.phase == StartGate.Phase.GO and late_list.is_empty()
+	_gate_t = 0.0
+	var now := Time.get_ticks_msec()
+	Net.gate_phase = _gate.phase
+	Net.gate_states.clear()
+	for s in slots:
+		Net.gate_states[s] = _gate.state_of(s)
+	Net.gate_count_end = now + int(_gate.count_left * 1000.0)
+	Net.gate_cap_end = now + int(_gate.cap_left() * 1000.0)
+	Net.gate_late = late_list.duplicate()
+	Net.gate_late_me = false
+	Net.gate_changed.emit()
+	if not _clients().is_empty():
+		Net.s_gate.rpc(_gate.phase, _gate.count_left, _gate.cap_left(), states, late_list)
+
 # ---------------------------------------------------------------- tick
 
 func _physics_process(delta: float) -> void:
 	frame += 1
 	_fps_frames += 1
-	if Sim.drop_hold:
-		_hold_t += delta
-		var all := true
-		for e in _clients():
-			if not Net.arena_ready.get(e.slot, false):
-				all = false
-		if all or _hold_t >= DROP_HOLD_MAX:
-			Sim.drop_hold = false
-			print("NET drop released after %.2fs (%s)" % [_hold_t, "all clients ready" if all else "timeout"])
+	if _gate != null:
+		_step_gate(delta)
 	_consume_inputs()
 	_check_leavers()
 	var pick_left := _check_pick_timeouts()

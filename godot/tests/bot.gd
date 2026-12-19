@@ -19,9 +19,12 @@ var skilled := true
 var mode := ""
 ## Movement stats (all modes): metres walked, decision ticks spent fleeing (nearest enemy < 3.5), decision ticks total.
 var distance := 0.0
+var stuck_prop_s := 0.0         # ... of which with a chest, altar, shrine or objective prop within a body's reach
+var stuck_s := 0.0              # seconds the wizard pushed with its input and barely moved (blocked by a prop, a tree, a wall)
 var flee_ticks := 0
 var decide_ticks := 0
 var _last_pos := Vector2.INF
+var _stuck_tick := 0
 ## Early-game pressure probes: hp fraction at 0:30 / 1:00 / 2:00, first time hp dropped, first time an enemy got within 3.5.
 var hp_at := {}
 var first_hit_at := -1.0
@@ -112,7 +115,15 @@ func step() -> void:
 	if boss_seen_at < 0.0 and not Sim.enemies.boss_info.is_empty():
 		boss_seen_at = t
 	if _last_pos != Vector2.INF:
-		distance += pl.pos.distance_to(_last_pos)
+		var moved := pl.pos.distance_to(_last_pos)
+		distance += moved
+		var cmd: InputCommand = Sim._commands.get(player_id)
+		var dticks := maxi(Sim.tick - _stuck_tick, 1)
+		if cmd != null and cmd.move.length() > 0.5 and not pl.is_dashing() and moved < Sim.player_speed * pl.move_mult() * Sim.tick_dt * dticks * 0.35:
+			stuck_s += Sim.tick_dt * dticks
+			if Sim.map.has_props() and Sim.map._in_prop(pl.pos, PlayerState.RADIUS + 0.4):
+				stuck_prop_s += Sim.tick_dt * dticks
+	_stuck_tick = Sim.tick
 	_last_pos = pl.pos
 	_own_tick += 1
 	if (_own_tick if own_clock else Sim.tick) % DECIDE_EVERY == 0:

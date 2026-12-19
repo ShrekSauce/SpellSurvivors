@@ -17,11 +17,15 @@ signal lobby_changed
 signal session_ended(reason: String)
 ## A short status / error line for the lobby panel while an online room is being created.
 signal notice(text: String)
+## The start gate's state changed (a peer reported in, the countdown moved, the gate opened); StartGateUi redraws.
+signal gate_changed
 
 enum Mode { OFFLINE, HOST, CLIENT }
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 4
+const PEER_TIMEOUT_MIN_MS := 20000   # ENet while loading the arena: a peer must be silent this long (and 32 round trips) before it is dropped (default 5000)
+const PEER_TIMEOUT_MAX_MS := 40000   # ... and is dropped for sure after this long (default 30000)
 const GAME_SCENE := "res://scenes/main.tscn"
 const MENU_SCENE := "res://scenes/ui/menu/main_menu.tscn"
 ## Per-slot identity colours: ring, nameplate, HUD chip.
@@ -51,11 +55,21 @@ var pick_status: Dictionary = {}
 ## Live run nodes (set by the arena).
 var host_node: Node
 var client_node: Node
-var arena_ready: Dictionary = {}   # host: slot -> true once that client's arena is loaded (c_arena_ready)
+## Start gate (docs/COOP.md "Start sync"). Host: slot -> StartGate.St each machine reported (c_arena_state; the host's own is set by report_arena_state).
+var arena_state: Dictionary = {}
+## What this peer's "Waiting for players" screen shows. Host: mirrored from its StartGate every step; client: from s_gate.
+var gate_phase := StartGate.Phase.GO
+var gate_states: Dictionary = {}     # slot -> StartGate.St
+var gate_count_end := 0              # Time msec the countdown ends (phase COUNT)
+var gate_cap_end := 0                # Time msec the wait gives up on a slow machine (phase WAIT)
+var gate_late: Array = []             # slots the gate opened without (parked until their own drop)
+var gate_late_me := false            # the gate opened without this machine: it drops in on its own when it is ready
 # dev
 var autostart := 0
 var netbot := false
 var load_delay := 0.0    # --net-load-delay=S: a joining client waits S seconds before it loads the arena (a slow machine / link, for the run-start drop check)
+var gate_cap_s := StartGate.CAP_S   # --net-gate-cap=S: the start gate gives up on a slow machine after S seconds (tests)
+var hitch_s := 0.0       # --net-hitch=S: three S-second stalls on this machine's first frames (a slow first-frame shader compile on a handheld)
 var autoready := false   # --autoready: a joining client readies up by itself without being a bot (rendered two-instance screenshots)
 var netstats := false
 var join_target := ""
@@ -79,6 +93,10 @@ func _ready() -> void:
 			autoready = true
 		elif a.begins_with("--net-load-delay="):
 			load_delay = float(a.substr(17))
+		elif a.begins_with("--net-gate-cap="):
+			gate_cap_s = float(a.substr(15))
+		elif a.begins_with("--net-hitch="):
+			hitch_s = float(a.substr(12))
 		elif a == "--netstats":
 			netstats = true
 		elif a.begins_with("--port="):
@@ -338,6 +356,18 @@ func _on_peer_connected(pid: int) -> void:
 	if mode == Mode.HOST:
 		print("NET peer %d connected" % pid)
 
+## Direct ENet: loading the arena blocks a machine's main thread for seconds (a handheld: much longer), and ENet's default (drop a
+## peer that was silent for 5 s) would throw the slow loader out of the session. From the run start until a machine reports READY
+## its link gets a generous timeout; a machine that really died is still noticed within about 20 s (the gate cap is 45 s).
+func _set_peer_timeout(pid: int, relaxed: bool) -> void:
+	if peer is ENetMultiplayerPeer:
+		var pp := (peer as ENetMultiplayerPeer).get_peer(pid)
+		if pp:
+			if relaxed:
+				pp.set_timeout(32, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS)
+			else:
+				pp.set_timeout(32, 5000, 30000)   # ENet's defaults
+
 func _on_peer_disconnected(pid: int) -> void:
 	if mode != Mode.HOST:
 		return
@@ -429,20 +459,61 @@ func _begin_run(seed_value: int, r: Array) -> void:
 	Sim.net_client = mode == Mode.CLIENT
 	Sim.map_id = map_id if Sim.MAP_PATHS.has(map_id) else Sim.DEFAULT_MAP
 	Sim.start_run(seed_value)
-	arena_ready.clear()
-	Sim.drop_hold = mode == Mode.HOST and Sim.drop_enabled and r.any(func(en): return en.slot != 0 and en.connected)
+	if mode == Mode.HOST:
+		for e in r:
+			if e.slot != 0:
+				_set_peer_timeout(e.peer, true)
+	else:
+		_set_peer_timeout(1, true)
+	arena_state.clear()
+	gate_states.clear()
+	gate_late_me = false
+	gate_late = []
+	gate_count_end = 0
+	gate_cap_end = 0
+	# The start gate: the host freezes the sim until every machine reported in (see NetHost / StartGate). A client assumes it until the host says otherwise.
+	var gated := mode == Mode.CLIENT or r.any(func(en): return en.slot != 0 and en.connected)
+	Sim.drop_hold = mode == Mode.HOST and gated
+	gate_phase = StartGate.Phase.WAIT if gated else StartGate.Phase.GO
 	if load_delay > 0.0 and mode == Mode.CLIENT:
 		await get_tree().create_timer(load_delay).timeout
 	get_tree().change_scene_to_file(GAME_SCENE)
 
-## Client -> host: this client's arena is built and listening for events (the host holds the run-start drop until then).
+## This machine's start state (StartGate.St): LOADED once the arena is built, READY once it also warmed up. Only ever raised.
+func report_arena_state(st: int) -> void:
+	if mode == Mode.HOST:
+		arena_state[0] = maxi(int(arena_state.get(0, 0)), st)
+	elif mode == Mode.CLIENT and multiplayer.multiplayer_peer and in_run:
+		c_arena_state.rpc_id(1, st)
+		if st >= StartGate.St.READY:
+			_set_peer_timeout(1, false)
+
+## Client -> host: how far this machine is (StartGate.St). The host holds the run start until everyone is READY (or the cap).
 @rpc("any_peer", "reliable")
-func c_arena_ready() -> void:
+func c_arena_state(st: int) -> void:
 	if mode != Mode.HOST:
 		return
 	var e := _entry_for_peer(multiplayer.get_remote_sender_id())
 	if not e.is_empty():
-		arena_ready[e.slot] = true
+		arena_state[e.slot] = maxi(int(arena_state.get(e.slot, 0)), clampi(st, 0, 2))
+		if st >= StartGate.St.READY:
+			_set_peer_timeout(e.peer, false)
+		print("NET start gate: slot %d is %s" % [e.slot, ["loading", "loaded", "ready"][clampi(st, 0, 2)]])
+
+## Host -> clients: the start gate. `states` is indexed by slot (-1 = nobody there), `late` = slots released without being ready.
+@rpc("authority", "reliable", "call_remote", 2)
+func s_gate(phase: int, count_left: float, cap_left: float, states: Array, late: Array) -> void:
+	var now := Time.get_ticks_msec()
+	gate_phase = phase
+	gate_count_end = now + int(count_left * 1000.0)
+	gate_cap_end = now + int(cap_left * 1000.0)
+	gate_states.clear()
+	for i in states.size():
+		if int(states[i]) >= 0:
+			gate_states[i] = int(states[i])
+	gate_late = late.duplicate()
+	gate_late_me = late.has(my_slot)
+	gate_changed.emit()
 
 ## Host: everyone back to the lobby (end screen PLAY AGAIN).
 func back_to_lobby() -> void:
@@ -620,3 +691,18 @@ func rtt_ms() -> float:
 				sum += p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)
 				n += 1
 	return sum / n if n > 0 else 0.0
+
+## Lobby display only (read-only): the round trip time in ms between THIS machine and the player in `slot`, 0 = unknown / not
+## a link we have. The host knows every client's; a client only knows the host's (slot 0).
+func rtt_of_slot(slot: int) -> float:
+	if peer == null or slot == my_slot:
+		return 0.0
+	if mode == Mode.CLIENT:
+		return rtt_ms() if slot == 0 else 0.0
+	var pid := peer_of_slot(slot)
+	if pid <= 1:
+		return 0.0
+	if peer is RelayPeer:
+		return float((peer as RelayPeer).client_rtt.get(pid, 0.0))
+	var p := (peer as ENetMultiplayerPeer).get_peer(pid)
+	return p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME) if p else 0.0

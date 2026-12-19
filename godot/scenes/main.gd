@@ -37,7 +37,7 @@ extends Node
 ##                   ahead of the player, e.g. --spawn=bloater:5  or  --spawn=ghoul:1:elite:molten+hasted (mods: volatile,
 ##                   molten, hasted, shielded, vampiric, summoner). Type = model name (bloater, spitter, hexer, splitter,
 ##                   warden, burrower, totem, brute, ...).
-##   --king[=P]      spawn the Brute King (boss) ahead of the player, waves off; P = 1, 2, 3 starts him in that phase, 4 nearly dead
+##   --king[=P]      spawn the Brute King (boss) ahead of the player, waves off; P = 1, 2, 3, 4 starts him in that phase, 5 = last phase nearly dead
 ##   --hazard=all    park a demo of every hazard kind (filling circles, a line, puddles, a mortar glob, a meteor, rocks) around the player
 ##   --nowaves       disable the wave director and clear the arena (invulnerable player)
 ##   --event=rush|goblin  start that map event right away (gold rush / treasure goblin); --spawn=centipede:1,broodmother:1 for the new enemies
@@ -172,6 +172,7 @@ func _ready() -> void:
 		add_child(touch)
 	if Net.is_active() and Net.in_run:
 		add_child(CoopStatus.new())
+		add_child(StartGateUi.new())   # "Waiting for players", the shared countdown, this machine's ready report (net/start_gate.gd)
 		_net_setup()
 		return
 	var shot := ""
@@ -688,19 +689,18 @@ func _dev_scene() -> void:
 	if _king > 0:
 		var kt := -1
 		for k in Sim.enemies.defs.size():
-			if Sim.enemies.defs[k].final_boss and (Sim.map.def.boss == null or Sim.enemies.defs[k] == Sim.map.def.boss):
+			if Sim.enemies.defs[k].final_boss and (Sim.enemies.defs[k] == Sim.map.def.boss if Sim.map.def.boss != null else Sim.enemies.defs[k].boss_kind == 0):
 				kt = k   # the map's own boss (graveyard: the Hollow Sexton), else the last final boss
 		var ki := Sim.enemies.spawn(kt, c + Vector2(0, -8), 2, 40.0, false, PI * 0.5)
-		match _king:
+		match _king:   # the boss has four phases now (EnemyManager.BOSS_PHASES): 1 = first ... 4 = last, 5 = last and nearly dead
 			2:
-				Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.6
-				Sim.enemies.phase[ki] = 1
+				Sim.enemies.boss_force_phase(ki, 1, 0.8)
 			3:
-				Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.3
-				Sim.enemies.phase[ki] = 2
+				Sim.enemies.boss_force_phase(ki, 2, 0.8)
 			4:
-				Sim.enemies.hp[ki] = 5.0
-				Sim.enemies.phase[ki] = 2
+				Sim.enemies.boss_force_phase(ki, 3, 0.8)
+			5:
+				Sim.enemies.boss_force_phase(ki, 3, 0.02)
 	if _hazard_demo != "":
 		_hazard_demo_scene(c)
 
@@ -1251,6 +1251,7 @@ func _bot_run(seed_arg: int) -> void:
 	Sim.set_physics_process(false)
 	var wall := Time.get_ticks_msec()
 	var shot_done := false
+	var crowd := {}   # BOTCROWD: per run minute [samples, sum of enemies within 3 u, within 6 u, sum nearest distance] around wizard 0
 	var fps_done := false
 	var fps_line := ""
 	var next_log := 60.0
@@ -1272,6 +1273,7 @@ func _bot_run(seed_arg: int) -> void:
 			Sim._physics_process(Sim.tick_dt)
 			if Sim.tick % 30 == 0:
 				_bot_milestones(milestones)
+				_bot_crowd_sample(crowd)
 			if Sim.run_state != Sim.RunState.RUNNING or Sim.run_time() >= _bot_until * 60.0:
 				break
 			if _bot_fps_at >= 0.0 and not fps_done and Sim.run_time() >= _bot_fps_at:
@@ -1286,9 +1288,9 @@ func _bot_run(seed_arg: int) -> void:
 			for ai in Sim.altars.count:
 				if Sim.altars.state[ai] == AltarManager.State.READY:
 					ready_altars += 1
-			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d altars_ready=%d summons=%d goal=%s obj=%d/%d/%d" % [t, Sim.progress.level,
+			print("BOTLOG t=%d level=%d alive=%d hp=%.0f/%.0f kills=%d gold=%d spells=%d altars_ready=%d summons=%d goal=%s obj=%d/%d/%d dps=%.0f adapt=%.2f" % [t, Sim.progress.level,
 				Sim.enemies.count, pl0.hp, pl0.max_hp, Sim.enemies.kills, Sim.gold, pl0.spells.size(), ready_altars, Sim.altars.total_summons, bot._goal_kind if bot._goal != Vector2.INF else "-",
-				Sim.objectives.state, Sim.objectives.started_count, Sim.objectives.won_count])
+				Sim.objectives.state, Sim.objectives.started_count, Sim.objectives.won_count, Sim.waves.team_dps, Sim.waves.crowd_adapt])
 		if _bot_shot_at >= 0.0 and not shot_done and t >= _bot_shot_at:
 			shot_done = true
 			bot.resolve_pauses()
@@ -1344,9 +1346,17 @@ func _bot_run(seed_arg: int) -> void:
 		Sim.chests_by_source.get("map", 0), Sim.chests_by_source.get("champion", 0)])
 	print("BOTCOOP seed=%d players=%d downs=%d revives=%d lives_left=%d events=%s" % [Sim.run_seed, Sim.run_players, coop_log["downs"], coop_log["revives"], Sim.lives, ",".join(coop_log["events"])])
 	print("BOTTAKEN seed=%d %s" % [Sim.run_seed, " ".join(taken)])
+	print(_bot_src_line())
+	for bi in Sim.enemies.boss_log.size():
+		var be: Dictionary = Sim.enemies.boss_log[bi]
+		var bt1: float = be["t1"] if be["t1"] >= 0.0 else Sim.enemies.clock
+		print("BOTBOSS seed=%d n=%d name=%s start=%s dur=%.0f killed=%s hp=%.0f" % [Sim.run_seed, bi, String(be["name"]).replace(" ", "_"), _mmss(be["t0"]), bt1 - be["t0"], "y" if be["killed"] else "n", be["hp"]])
+	print(_bot_crowd_line(crowd))
+	print(_bot_elite_line())
 	print("BOTMOVE seed=%d walked=%.0fm flee_share=%.0f%% walked_per_min=%.0fm hp30=%.0f%% hp60=%.0f%% hp120=%.0f%% first_hit=%.0fs first_close=%.0fs" % [Sim.run_seed, bot.distance,
 		100.0 * bot.flee_ticks / maxf(bot.decide_ticks, 1), bot.distance / maxf(tdie / 60.0, 0.1),
 		100.0 * bot.hp_at.get(30, 0.0), 100.0 * bot.hp_at.get(60, 0.0), 100.0 * bot.hp_at.get(120, 0.0), bot.first_hit_at, bot.first_flee_at])
+	print("BOTSTUCK seed=%d stuck_s=%.1f prop_s=%.1f" % [Sim.run_seed, bot.stuck_s, bot.stuck_prop_s])
 	var sk: Dictionary = pl.stats.to_dict()   # skin achievement counters (content/skin_defs.gd)
 	print("BOTSKIN seed=%d wizard=%s healed=%d chain_best=%d glaive_best=%d echoes=%d max_burning=%d max_chilled=%d quickstep_t=%d fire_pick_t=%d min_hp=%.2f boss_hits=%d" % [
 		Sim.run_seed, pl.wizard_id, roundi(sk.get("healed", 0.0)), int(sk.get("chain_best", 0)), int(sk.get("glaive_best", 0)), int(sk.get("echoes", 0)),
@@ -1360,6 +1370,75 @@ func _bot_run(seed_arg: int) -> void:
 	if fps_line != "":
 		print(fps_line)
 	get_tree().quit()
+
+## BOTSRC (difficulty pass): damage the whole team took, melee (a body touching a wizard) against ranged / hazard, in total and by run phase.
+func _bot_src_line() -> String:
+	var m := 0.0
+	var r := 0.0
+	var by_min: Dictionary = {}
+	for id in Sim.players:
+		var st: PlayerStats = Sim.players[id].stats
+		m += st.taken_melee
+		r += st.taken_ranged
+		for k in st.taken_split:
+			var e: Array = by_min.get(k, [0.0, 0.0])
+			e[0] += st.taken_split[k][0]
+			e[1] += st.taken_split[k][1]
+			by_min[k] = e
+	var parts: Array = []
+	var phase_sum := {"early": [0.0, 0.0], "mid": [0.0, 0.0], "late": [0.0, 0.0]}
+	for k in by_min:
+		var ph := "early" if k < 5 else ("mid" if k < 12 else "late")
+		phase_sum[ph][0] += by_min[k][0]
+		phase_sum[ph][1] += by_min[k][1]
+	for ph in phase_sum:
+		var a: Array = phase_sum[ph]
+		parts.append("%s=%d/%d" % [ph, roundi(a[0]), roundi(a[1])])
+	return "BOTSRC seed=%d players=%d melee=%d ranged=%d melee_share=%.0f%% by_phase(melee/ranged): %s" % [Sim.run_seed, Sim.run_players, roundi(m), roundi(r), 100.0 * m / maxf(m + r, 1.0), " ".join(parts)]
+
+## BOTELITE (difficulty pass): how long elites and champions lasted, first hit to death.
+func _bot_elite_line() -> String:
+	var el: Array = []
+	var ch: Array = []
+	for e in Sim.enemies.elite_log:
+		(ch if e["champion"] else el).append(e["ttk"])
+	el.sort()
+	ch.sort()
+	return "BOTELITE seed=%d elites=%d elite_ttk_median=%.1f elite_ttks=%s champions=%d champion_ttk_median=%.1f champion_ttks=%s" % [Sim.run_seed, el.size(), el[el.size() / 2] if not el.is_empty() else -1.0,
+		",".join(el.map(func(x): return str(roundi(x)))), ch.size(), ch[ch.size() / 2] if not ch.is_empty() else -1.0, ",".join(ch.map(func(x): return str(roundi(x))))]
+
+func _bot_crowd_sample(crowd: Dictionary) -> void:
+	var pl: PlayerState = Sim.players.get(0)
+	if pl == null or not pl.alive:
+		return
+	var em := Sim.enemies
+	var n3 := 0
+	var n6 := 0
+	var nearest := 99.0
+	for j in em.count:
+		if em.hp[j] <= 0.0 or em.state[j] == EnemyManager.ST_SWARM:
+			continue
+		var d := pl.pos.distance_to(em.pos[j])
+		nearest = minf(nearest, d)
+		if d < 6.0:
+			n6 += 1
+			if d < 3.0:
+				n3 += 1
+	var k := int(Sim.run_time() / 60.0)
+	var e: Array = crowd.get(k, [0, 0, 0, 0.0])
+	e[0] += 1
+	e[1] += n3
+	e[2] += n6
+	e[3] += nearest
+	crowd[k] = e
+
+func _bot_crowd_line(crowd: Dictionary) -> String:
+	var parts: Array = []
+	for k in crowd.size():
+		if crowd.has(k):
+			var e: Array = crowd[k]
+			parts.append("%d:%.1f/%.1f/%.1f" % [k, e[1] / float(e[0]), e[2] / float(e[0]), e[3] / float(e[0])])
+	return "BOTCROWD seed=%d by_min(within3/within6/nearest): %s" % [Sim.run_seed, " ".join(parts)]
 
 ## Pacing probes (2026-12-18 progression pass): per wizard the first run time at which a fusion was available, every held spell was at its
 ## maximum with the spell slots full, every tome slot was full of maxed tomes, and both at once. Called twice a sim second.
@@ -1479,6 +1558,23 @@ func _nev_chest(pid: int, items: Array, src: String) -> void:
 	if pid == Sim.local_player_id:
 		_nev["chest_%s" % src] = _nev.get("chest_%s" % src, 0) + 1
 		_nev["chest_items_%s" % src] = items.size()
+		if src == "rerollchest" and Net.is_client():   # 2026-12-18: the client manages its own reel over the wire, before the netbot answers
+			_nev["rr_open_items"] = items.size()
+			_nev["rr_gold0"] = Sim.gold
+			Sim.chest_reroll(pid, 0)   # ... and the discard follows once the reroll came back (one head update carries one change)
+
+## A chest item was rerolled / discarded (host: by anyone, client: from the head the host sent back).
+func _nev_chest_changed(pid: int, items: Array, index: int, action: String) -> void:
+	var who := "client" if Net.is_client() else "host"
+	if Net.is_client() and pid != Sim.local_player_id:
+		return
+	_nev["rr_%s_%s_%d" % [who, action, index]] = _nev.get("rr_%s_%s_%d" % [who, action, index], 0) + 1
+	_nev["rr_%s_items" % who] = items.size()
+	if who == "client" and action == "reroll" and not _nev.has("rr_discard_sent"):
+		_nev["rr_discard_sent"] = 1
+		Sim.chest_discard(pid, 1)
+	if who == "client" and _nev.get("rr_client_reroll_0", 0) >= 1 and _nev.get("rr_client_discard_1", 0) >= 1:
+		_nev["rr_done"] = 1
 
 func _nev_pick(pid: int, kind: String, _cards: Array) -> void:
 	if pid == Sim.local_player_id:
@@ -1513,6 +1609,7 @@ func _net_setup() -> void:
 			Sim.enemy_burst.connect(func(_p, k, _s): _nev["burst_%d" % k] = _nev.get("burst_%d" % k, 0) + 1)
 			# shared loot (2026-12-18): what reaches THIS peer's own wizard
 			Sim.chest_opened.connect(_nev_chest)
+			Sim.chest_changed.connect(_nev_chest_changed)
 			Sim.pick_offered.connect(_nev_pick)
 		elif a.begins_with("--netshots="):
 			_netshots = a.substr(11)
@@ -1533,7 +1630,11 @@ func _net_setup() -> void:
 	Sim.player_revived.connect(_nt_revived)
 	Sim.player_blink.connect(func(_i, _f, _t): _nt_blinks += 1)
 	Sim.player_emote.connect(func(_i, _e): _nt_emotes += 1)
-	Sim.player_drop.connect(func(i, _p, _d): _nt_drop_ids[i] = true)
+	Sim.player_drop.connect(func(i, _p, d):
+		if d < 60.0:
+			_nt_drop_ids[i] = true
+		var ef: int = Net.client_node.last_event_frame if Net.client_node else (Net.host_node.frame if Net.host_node else -1)
+		print("NETDROP %s id=%d delay=%.2f sim_tick=%d event_frame=%d enemies=%d msec=%d" % ["host" if Net.is_host() else "client", i, d, Sim.tick, ef, Sim.enemies.count, Time.get_ticks_msec()]))
 	Sim.landing_slam.connect(func(_p, _r): _nt_slams += 1)
 	if Net.is_host():
 		if god:
@@ -1593,6 +1694,8 @@ func _net_bot_step() -> void:
 		Sim.send_emote(Net.my_slot, 3)
 	# answer our own pick (after --pick-delay)
 	var h := Sim.head_for(Net.my_slot)
+	if not h.is_empty() and h.get("source", "") == "rerollchest" and _net_fx and not _nev.has("rr_done") and Sim.run_time() < 120.0:
+		h = {}   # the reroll / discard staging is still on its way over the wire: do not close the chest under it
 	if not h.is_empty():
 		var sid: int = h.get("sid", 0)
 		if not _head_since.has(sid):
@@ -1721,6 +1824,24 @@ func _net_fx_step(t: float) -> void:
 			_nev["mite_seen"] = 1
 	_nev["seg_max"] = maxi(_nev.get("seg_max", 0), segs)
 	_nev["gold_peak"] = maxi(_nev.get("gold_peak", 0), Sim.gold)
+	var bi := em.boss_info   # the boss fight as this peer sees it (tools/net_fx_test.sh)
+	if not bi.is_empty():
+		_nev["boss_seen"] = 1
+		_nev["boss_phase_max"] = maxi(_nev.get("boss_phase_max", 0), int(bi.get("phase", 0)))
+		_nev["boss_phases"] = int(bi.get("phases", 0))
+		_nev["boss_frac_min_pct"] = mini(_nev.get("boss_frac_min_pct", 100), roundi(float(bi.get("frac", 1.0)) * 100.0))
+		if bi.get("shield", false):
+			_nev["boss_shield_seen"] = 1
+		_nev["boss_enemies_max"] = maxi(_nev.get("boss_enemies_max", 0), em.count)
+		_nev["boss_bodies"] = maxi(_nev.get("boss_bodies", 0), (func() -> int:
+			var n := 0
+			for j in em.count:
+				if em.elite[j] == 2:
+					n += 1
+			return n).call())
+	if t > 26.0 and not _nev.has("props_logged"):   # both peers count the solid props they collide with (the same list: the managers' state is in every snapshot)
+		_nev["props_logged"] = 1
+		_nev["props_n"] = Sim.map.prop_count()
 	var mine: PlayerState = Sim.players.get(Net.my_slot)
 	if mine != null and Net.my_slot == 1 and mine.max_hp > 0.0:
 		var frac := mine.hp / mine.max_hp
@@ -1748,6 +1869,18 @@ func _net_fx_step(t: float) -> void:
 	if t > 52.0 and not _nev.has("rush"):
 		_nev["rush"] = 1
 		Sim.map_events.force(MapEventManager.Kind.GOLD_RUSH)
+	# the boss fight (difficulty pass): a boss with four short phases; the host spends a phase at a time, the client must see the phase
+	# number, the shield between phases, the bar passing every gate and the add waves
+	if t > 56.0 and not _nev.has("boss"):
+		_nev["boss"] = 1
+		em.boss_plan = {"phase_secs": 10.0, "min_secs": 2.0, "prior_dps": 600.0, "extra": 1.0, "floor_mult": 1.0}
+		em.spawn(_type_by_name("brute_king"), me.pos + Vector2(0, -12), 2, 1.0)
+	for k in 3:
+		if t > 64.0 + 8.0 * k and not _nev.has("boss_p%d" % k):
+			_nev["boss_p%d" % k] = 1
+			var bj := em.boss_index()
+			if bj >= 0:
+				em.hp[bj] = 0.0   # this phase's hit points are spent: hold, then the transition beat and the add wave
 	_net_loot_step(t, me)
 
 ## Host side of the shared-loot staging (tools/net_fx_test.sh): a chest and a blessing triggered by the host's wizard, then by the
@@ -1762,6 +1895,14 @@ func _net_loot_step(t: float, me: PlayerState) -> void:
 	if t > 22.0 and not _nev.has("l_chest1"):
 		_nev["l_chest1"] = 1
 		Sim.open_chest(1, "clientchest", 3)
+	if t > 25.0 and not _nev.has("l_reroll"):   # the client rerolls item 0 and discards item 1 of its own 3-item chest (net_fx_test.sh)
+		_nev["l_reroll"] = 1
+		_nev["rr_gold_host0"] = Sim.gold
+		_nev["rr_props_host"] = Sim.map.prop_count()
+		Sim.open_chest(1, "rerollchest", 3)
+	if t > 27.0 and _nev.has("l_reroll") and not _nev.has("rr_gold_logged") and _nev.has("rr_host_discard_1"):
+		_nev["rr_gold_logged"] = 1
+		_nev["rr_gold_gain"] = Sim.gold - int(_nev.get("rr_gold_host0", 0))
 	if t > 28.0 and not _nev.has("l_shrine0"):
 		_nev["l_shrine0"] = 1
 		Sim._on_shrine_charged(0, 0)

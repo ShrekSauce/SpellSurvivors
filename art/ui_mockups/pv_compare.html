@@ -1,0 +1,9 @@
+﻿<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Spell Survivors · Preview layouts</title>
+<style>
+*{box-sizing:border-box}body{background:#111427;color:white;font:bold 20px "Trebuchet MS";margin:auto;max-width:1344px;padding:0 32px 32px}nav,header{display:flex;align-items:center;gap:20px;height:80px}nav{border-bottom:2px solid #353957}a{color:inherit;text-decoration:none}nav a{color:#b9bfdd;font-size:18px}nav strong{margin-right:auto;letter-spacing:1px}nav .on{color:#53ecff;border-bottom:3px solid;padding:8px 0}b{background:#ffd23f;border-radius:10px;padding:5px 13px;color:#202340;font-size:26px}header{font-size:25px}span{color:#b9bfdd;font-size:18px}img{display:block;width:100%;border-radius:15px;outline:2px solid #424866} @media(max-width:850px){body{padding:0 10px}nav,header{gap:9px;font-size:16px;flex-wrap:wrap}span,nav a{font-size:14px}}
+</style><nav><strong>SPELL SURVIVORS　 /　 ABILITY PREVIEWS</strong></nav><main></main>
+<script>
+const s=new URLSearchParams(location.search).get('state')||''
+for(const [key,name] of Object.entries({'':'3 cards',crowded:'7 cards',grimoire:'Grimoire',tome:'Tome focus'}))document.querySelector('nav').innerHTML+=`<a class="${s===key?'on':''}" href="?state=${key}">${name}</a>`
+for(const [id,title,note] of [['A','Card pop-out','The clip sits above the selection and moves beside it for two rows.'],['B','Fixed stage','The clip stays on the right as you move between spells.'],['C','Inside the card','The focused card expands and swaps its icon for gameplay.']])document.querySelector('main').innerHTML+=`<a href="pv_${id}.html?state=${s}"><header><b>${id}</b>${title}<span>${note}</span></header><img src="pv_${id}${s?'_'+s:''}.png"></a>`
+</script>

@@ -113,3 +113,9 @@ Events can spawn special enemy packs: a guarded chest gets an elite with 2 modif
 3. An elite modifier framework with 4 modifiers: Volatile, Molten, Hasted, Shielded.
 4. Boss phases for the Brute King.
 5. The rest as content.
+
+## Difficulty pass (2026-12-18)
+- Knockback is limited per enemy (`WaveConfig` `knock_cooldown` 0.6 s, `knock_max` 4 u/s, `EnemyDef.knock_resist`: brute 0.5, warden 0.7, broodmother 0.5, bloater 0.3, charger 0.2).
+- Chasers (CHASE and CHARGER behaviours) get extra HP from 6:00 and a crowd controller from 9:00 so the crowd reaches the wizards; ranged types keep the old HP curve.
+- Elites stomp (a telegraphed circle at the nearest wizard within 5 u, every 7 s; champions do not) and enrage under 50 % HP (x1.3 speed, x1.25 contact damage). Their HP follows the team's damage (about 18 s for an elite, 22 s for a champion).
+- The bosses have four phases and both arrive at 17:00 now (the table's boss row moved up from 19:00). See `DECISIONS.md` "Difficulty and boss pass".

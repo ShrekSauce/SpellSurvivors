@@ -5,7 +5,7 @@ extends RefCounted
 ## Juice, the HUD toasts and the damage numbers work unchanged). Positions are int16 centimetres (±327 m), angles one
 ## or two bytes. Pure functions, no state: NetHost encodes, NetClient decodes.
 
-const VERSION := 7   # 4: summoning altars section after the shrines; 5: co-op lives (u8 pool + regain progress) after the altars; 6: per player: momentum + burst bytes after pick_left (movement tomes); 7: newer objectives (points, order, flash, carrier... after the totems) and the endless / victory-wait flags + trailer after the lives
+const VERSION := 8   # 8: boss bar phase byte carries the shield bit (bit 7), four boss phases; 4: summoning altars section after the shrines; 5: co-op lives (u8 pool + regain progress) after the altars; 6: per player: momentum + burst bytes after pick_left (movement tomes); 7: newer objectives (points, order, flash, carrier... after the totems) and the endless / victory-wait flags + trailer after the lives
 const POS_SCALE := 100.0
 
 # ---------------------------------------------------------------- string tables
@@ -327,7 +327,7 @@ static func encode_snapshot(frame: int, acks: Dictionary, pick_left: Dictionary)
 	b.put_u8(0 if bi.is_empty() else 1)
 	if not bi.is_empty():
 		put_q8(b, bi.get("frac", 1.0), 255.0)
-		b.put_u8(bi.get("phase", 0))
+		b.put_u8(int(bi.get("phase", 0)) | (128 if bi.get("shield", false) else 0))   # bit 7: shielded (between phases, or a phase's hp is spent)
 		b.put_u16(int(bi.get("uid", 0)) & 65535)
 		put_str(b, bi.get("name", "Boss"))
 	_put_objective(b)
@@ -565,7 +565,7 @@ static func decode_snapshot(data: PackedByteArray) -> Dictionary:
 		var frac := get_q8(b, 255.0)
 		var ph := b.get_u8()
 		var uid := b.get_u16()
-		s.boss = {"frac": frac, "phase": ph, "uid": uid, "name": get_str(b)}
+		s.boss = {"frac": frac, "phase": ph & 127, "shield": (ph & 128) != 0, "uid": uid, "name": get_str(b)}
 	var ob := {"state": b.get_u8()}
 	if ob.state != ObjectiveManager.State.NONE:
 		ob.kind = b.get_u8()

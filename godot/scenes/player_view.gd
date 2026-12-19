@@ -102,7 +102,7 @@ func _on_landing_slam(pos: Vector2, _r: float) -> void:
 ## Run-start drop: hidden until the fall starts, then falls fast and squashes on impact. True while the wizard is in the air.
 func _drop_phase(p: PlayerState, delta: float) -> bool:
 	# A client builds its arena before the host's drop event reaches it: until then the wizard is not shown standing there.
-	var pre_drop: bool = Sim.net_client and Sim.tick == 0 and not _drop_seen and p.drop_left > 0.0
+	var pre_drop: bool = Sim.net_client and (Sim.tick == 0 or Net.gate_late_me) and not _drop_seen and p.drop_left > 0.0
 	var locked := p.drop_left > 0.0 if not Sim.net_client else (_drop_left > 0.0 or Sim.drop_locked(player_id) or pre_drop)
 	if not Sim.net_client and p.drop_left <= 0.0:
 		_drop_left = 0.0

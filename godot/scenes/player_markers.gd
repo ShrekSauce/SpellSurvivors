@@ -66,6 +66,8 @@ static func teammate_list(from_id: int, local_id: int) -> Array:
 		if id == local_id:
 			continue
 		var o: PlayerState = Sim.players[id]
+		if Net.gate_late.has(id) or o.late_state == 1:
+			continue   # still loading (co-op start gate): no arrow to a wizard who is not in the world yet
 		out.append({"id": id, "name": Net.name_of(id), "dist": me.pos.distance_to(o.pos), "dim": not o.alive, "col": Net.color_of(id)})
 	out.sort_custom(func(a, b): return a["dist"] < b["dist"])
 	return out
@@ -128,9 +130,10 @@ func _process(_delta: float) -> void:
 		var p := pl.prev_pos.lerp(pl.pos, f)
 		var at := Vector3(p.x, 0, p.y)
 		var dead := not pl.alive and not pl.downed
-		m.ring.visible = not dead
+		var waiting := Net.gate_phase != StartGate.Phase.GO or Net.gate_late.has(id) or pl.late_state == 1   # co-op start gate: no tags over a wizard who is not in the world yet
+		m.ring.visible = not dead and not waiting
 		m.ring.position = at + Vector3(0, RING_Y, 0)
-		m.label.visible = id != Sim.local_player_id or pl.downed
+		m.label.visible = (id != Sim.local_player_id or pl.downed) and not waiting
 		m.label.position = at + Vector3(0, NAME_Y if pl.alive else 1.4, 0)
 		var nm := Net.name_of(id)
 		if m.label.text != nm:

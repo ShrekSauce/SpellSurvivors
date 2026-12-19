@@ -20,7 +20,7 @@ const UPGRADES: Array[Dictionary] = [
 	{"id": "revive", "name": "Revive", "cat": "body", "glyph": "✚", "label": "Come back once you fall", "costs": [800, 2000, 4500], "per": 0.0, "unit": "revive"},
 	{"id": "damage", "name": "Damage", "cat": "power", "icon": "tome_damage", "label": "All spell damage", "costs": [150, 300, 500, 800, 1200], "per": 5.0, "unit": "%"},
 	{"id": "cooldown", "name": "Cooldown", "cat": "power", "icon": "hourglass", "label": "Faster casting", "costs": [200, 400, 650, 1000, 1500], "per": 3.0, "unit": "-%"},
-	{"id": "luck", "name": "Luck", "cat": "power", "icon": "tome_luck", "label": "Rarer level-up cards", "costs": [150, 300, 500, 800], "per": 5.0, "unit": "%"},
+	{"id": "luck", "name": "Luck", "cat": "power", "icon": "tome_luck", "label": "Rarer cards, bigger chests", "costs": [150, 300, 500, 800], "per": 5.0, "unit": "%"},
 	{"id": "xp", "name": "XP Gain", "cat": "power", "icon": "tome_xp", "label": "Level up faster", "costs": [120, 240, 400, 650], "per": 5.0, "unit": "%"},
 	{"id": "magnet", "name": "Pickup Range", "cat": "tricks", "icon": "gem_magnet", "label": "Gem magnet radius", "costs": [80, 160, 280, 440], "per": 15.0, "unit": "%"},
 	{"id": "reroll", "name": "Reroll", "cat": "tricks", "glyph": "↻", "label": "Rerolls per run", "costs": [250, 500, 900], "per": 1.0, "unit": ""},

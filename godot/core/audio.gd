@@ -701,6 +701,18 @@ func reel_fanfare(tier: int) -> void:
 func coin_shower() -> void:
 	ui("coin_shower")
 
+## A chest with several items (2+): a rising run of confirm chimes and thunks, one per item, then the big fanfare and the coin shower under
+## the reel's own tier fanfare. Built from the sounds that exist (no new samples).
+func chest_multi(items: int) -> void:
+	var n := clampi(items, 2, 5)
+	for k in n:
+		get_tree().create_timer(0.11 * k).timeout.connect(func():
+			ui("ui_confirm", 1.0 + 0.14 * k)
+			ui("reel_thunk", 1.1 + 0.05 * k, 1.0 + 0.4 * k))
+	get_tree().create_timer(0.11 * n + 0.05).timeout.connect(func():
+		ui("fanfare_3", 1.0 + 0.04 * n, -2.0)
+		ui("coin_shower"))
+
 # ---------------------------------------------------------------------------------------- music
 
 func _track_path(name: String) -> String:

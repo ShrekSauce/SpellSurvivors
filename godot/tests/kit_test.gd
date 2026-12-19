@@ -3,6 +3,8 @@ extends Node
 ## Wizard kits: the three new spells, their statuses and the four passives, on a controlled sim
 ## (no waves, hand-placed enemies). Prints PASS/FAIL lines and quits with exit code 1 on any failure.
 
+const SolidChecks := preload("res://tests/solid_checks.gd")   # the 2026-12-18 blocking pass: chests, altars, shrines, objective props and totems are solid
+const LootChecks := preload("res://tests/loot_checks.gd")   # the 2026-12-18 loot pass: chest sizes, Luck, reroll / discard
 const NewSpellsTest := preload("res://tests/new_spells_test.gd")   # the eight 2026-12-18 base spells (a separate file)
 
 var fails := 0
@@ -20,6 +22,8 @@ func _frames(n: int) -> void:
 func _setup(wizard: String, spell_ids: Array = []) -> PlayerState:
 	Sim.player_joins.clear() # so restart() doesn't re-add last test's wizard
 	Sim.restart(1234)
+	Sim.enemies.ranged_scale = 1.0   # the checks assert the damage numbers as written in the defs, not the difficulty dials
+	Sim.enemies.boss_scale = 1.0
 	var p := Sim.add_player(0, wizard)
 	Sim.waves.enabled = false
 	Sim.enemies.clear()
@@ -90,6 +94,9 @@ func _run() -> void:
 	if "--tomesonly" in OS.get_cmdline_user_args():   # dev: just the movement / dodge tome block
 		await _movement_tome_checks()
 		return
+	if "--droponly" in OS.get_cmdline_user_args():   # dev: just the run-start drop block
+		await _drop_checks()
+		return
 	if "--livesonly" in OS.get_cmdline_user_args():   # dev: just the co-op lives block
 		_lives_checks()
 		return
@@ -105,6 +112,12 @@ func _run() -> void:
 	if "--enemiesonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 enemies and map events block
 		_enemy_events_checks()
 		return
+	if "--lootonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 loot pass block
+		await LootChecks.new().run(self)
+		return
+	if "--solidonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 blocking pass block
+		await SolidChecks.new().run(self)
+		return
 	if "--newspellsonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 base spells block
 		await NewSpellsTest.new().run(self)
 		return
@@ -115,6 +128,9 @@ func _run() -> void:
 		_obj2_checks()
 		await _endless_checks()
 		return
+	if "--bossfightonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 difficulty and boss block
+		await _boss_fight_checks()
+		return
 	if "--pacingonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 progression and pacing block
 		await _pacing_checks()
 		return
@@ -123,6 +139,8 @@ func _run() -> void:
 		return
 	_audio_checks()
 	_enemy_events_checks()
+	await LootChecks.new().run(self)   # tests/loot_checks.gd
+	await SolidChecks.new().run(self)   # tests/solid_checks.gd
 	await NewSpellsTest.new().run(self)   # tests/new_spells_test.gd: the eight 2026-12-18 base spells, Wisp -> Traps
 	await _drop_checks()
 	# Starting spells and wizard data.
@@ -809,12 +827,14 @@ func _altar_checks() -> void:
 	_check(def.altar_spots.size() == 5 and def.champion_altar_spots.size() == 2 and am.count == 7,
 		"park has 5 elite + 2 champion altars (%d)" % am.count)
 	var clear := true
+	Sim.map.clear_props()   # the ground under the altars, not the altars themselves (they are solid props now)
 	for i in am.count:
 		clear = clear and Sim.map.spawn_ok(am.pos[i], 3.0) and not Sim.map.in_water(am.pos[i])
 		for c in def.chest_spots:
 			clear = clear and c.distance_to(am.pos[i]) > am.radius(i) + 2.0
 		for c in def.shrine_spots:
 			clear = clear and c.distance_to(am.pos[i]) > am.radius(i) + 2.0
+	Sim._sync_props()
 	_check(clear, "every altar stands on clear ground away from chests and shrines")
 	# no automatic elites: two minutes of real waves
 	p = _setup("orbit", ["bolt"])
@@ -2401,21 +2421,23 @@ func _loot_and_juice() -> void:
 	for luck in [0.0, 1.5]:
 		p = _setup("orbit", ["bolt"])
 		p.luck = luck
-		var hist := {1: 0, 3: 0, 5: 0}
+		var hist := {1: 0, 2: 0, 3: 0, 4: 0}
 		for i in 3000:
 			hist[Sim.chest_item_count(p, "elite")] += 1
 		counts[luck] = hist
-	_check(counts[1.5][5] > counts[0.0][5] * 1.8 and counts[1.5][1] < counts[0.0][1],
-		"Luck makes big chests likelier (5-item share %.1f%% -> %.1f%%, 1-item %.0f%% -> %.0f%%)" % [
-			counts[0.0][5] / 30.0, counts[1.5][5] / 30.0, counts[0.0][1] / 30.0, counts[1.5][1] / 30.0])
+	_check(counts[1.5][4] > counts[0.0][4] * 1.8 and counts[1.5][1] < counts[0.0][1],
+		"Luck makes big chests likelier (4-item share %.1f%% -> %.1f%%, 1-item %.0f%% -> %.0f%%)" % [
+			counts[0.0][4] / 30.0, counts[1.5][4] / 30.0, counts[0.0][1] / 30.0, counts[1.5][1] / 30.0])
 
 	# --- Map chests: spots, cost scaling, buy hold
 	p = _setup("orbit", ["bolt", "nova"])
 	var cm := Sim.chests
 	_check(cm.count >= 6 and cm.count <= 10, "park has 6-10 map chests (%d)" % cm.count)
 	var all_ok := true
+	Sim.map.clear_props()   # the chests are solid props themselves now: judge the bare map
 	for i in cm.count:
 		all_ok = all_ok and Sim.map.spawn_ok(cm.pos[i], 0.8)
+	Sim._sync_props()
 	_check(all_ok, "every map chest stands on clear walkable ground")
 	var near_clear := 0
 	for c in Sim.map.def.clearings:
@@ -2561,7 +2583,7 @@ func _loot_and_juice() -> void:
 	_check(p.alive and is_equal_approx(p.hp, p.max_hp * 0.5) and winds == [0], "first death: revived at 50%% HP (hp %.0f) with one second_wind event" % p.hp)
 	_check(hurts.size() == 1 and hurts[0][2].distance_to(Vector2(-1, 0)) < 0.01, "player_hurt carries the blow direction %s" % str(hurts[0][2] if not hurts.is_empty() else null))
 	_check(p.second_wind_left == 0 and p.wind_invuln > 1.9 and p.hurt_cd >= 1.9, "2 s of invulnerability (%.1f)" % p.wind_invuln)
-	_check(Sim.enemies.hp[foes[0]] < foe_hp - 200.0 and Sim.enemies.stun_t[foes[0]] > 1.0 and Sim.enemies.vel[foes[0]].length() > 10.0,
+	_check(Sim.enemies.hp[foes[0]] < foe_hp - 200.0 and Sim.enemies.stun_t[foes[0]] > 1.0 and Sim.enemies.vel[foes[0]].length() > 2.0,
 		"the revive nova damages, stuns and shoves enemies (hp -%.0f, stun %.1f)" % [foe_hp - Sim.enemies.hp[foes[0]], Sim.enemies.stun_t[foes[0]]])
 	var hp_w := p.hp
 	_sim(60)
@@ -2663,9 +2685,9 @@ func _hollow_sexton() -> void:
 	_check(seen["circle"] >= 4 and seen["line"] >= 3 and seen["zone"] >= 1 and phases.is_empty(),
 		"phase 1: open graves (circles that leave mist zones) and the spade fan (lines) (circles %d, lines %d, zones %d)" % [seen["circle"], seen["line"], seen["zone"]])
 	_check(seen["fair"], "every Sexton telegraph is at least a fair walk-out long")
-	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.6
+	Sim.enemies.hp[ki] = 0.0
 	_sim(3)
-	_check(phases == [1] and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "at 66%% hp the Sexton enters phase 2 (%s)" % str(phases))
+	_check(phases == [1] and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "when phase 1's hit points are spent the Sexton enters phase 2 (%s)" % str(phases))
 	for k in Sim.enemies.count:
 		if Sim.enemies.defs[Sim.enemies.type[k]] == Sim.enemies.defs[sx].add_def:
 			ghouls0 += 1
@@ -2680,20 +2702,29 @@ func _hollow_sexton() -> void:
 					g += 1
 			ghouls = maxi(ghouls, g)
 	_check(seen["marker"] >= 3 and ghouls >= ghouls0 + 4, "phase 2: Raise Dead marks the ground (no damage), then ghouls climb out (%d marks, ghouls %d -> %d)" % [seen["marker"], ghouls0, ghouls])
-	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.3
+	Sim.enemies.hp[ki] = 0.0
 	_sim(3)
-	_check(phases == [1, 2], "at 33%% hp the Sexton enters phase 3 (%s)" % str(phases))
+	_check(phases == [1, 2], "... and phase 3 after that (%s)" % str(phases))
 	seen["peak"] = 0
 	for k in 60 * 30:
 		_sim(1)
 		watch.call()
 	_check(seen["peak"] >= 10 and seen["fair"], "phase 3: the dirge winds many circles outward (%d at once), still fair" % seen["peak"])
+	Sim.enemies.hp[ki] = 0.0
+	_sim(3)
+	_check(phases == [1, 2, 3], "the Sexton has a fourth phase (%s)" % str(phases))
+	seen["peak"] = 0
+	seen["marker"] = 0
+	for k in 60 * 40:
+		_sim(1)
+		watch.call()
+	_check(seen["peak"] >= 8 and seen["marker"] >= 3 and seen["line"] >= 6, "phase 4 keeps the dirge, the graves and the raise-dead going (peak %d, marks %d)" % [seen["peak"], seen["marker"]])
 	Sim.boss_phase.disconnect(ph_cb)
 	# killing it wins the run
 	p = _arena4()
 	ki = Sim.enemies.spawn(sx, p.pos + Vector2(0, -10), 2, 1.0)
 	_sim(2)
-	Sim.enemies.hp[ki] = 0.0
+	Sim.enemies.boss_finish(ki)
 	_sim(3)
 	_check(Sim.run_state == Sim.RunState.VICTORY and Sim.run_result.get("boss_killed", false), "killing the Hollow Sexton wins the run")
 	Sim.map_id = Sim.DEFAULT_MAP
@@ -2963,9 +2994,9 @@ func _enemy_hazards() -> void:
 	Sim.hazard_fired.connect(burst_cb)
 	_sim(330)
 	_check(phases.is_empty() and bb.size() >= 1, "phase 1: slams only (slam bursts=%d, phases=%s)" % [bb.size(), str(phases)])
-	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.6
+	Sim.enemies.hp[ki] = 0.0   # phase 1's hit points are spent (a boss has 4 phases, each with its own hit points)
 	_sim(3)
-	_check(phases == [1] and Sim.enemies.boss_info.get("phase") == 1 and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "at 66%% hp the King enters phase 2 (%s)" % str(phases))
+	_check(phases == [1] and Sim.enemies.boss_info.get("phase") == 1 and Sim.enemies.state[ki] == EnemyManager.ST_ROAR, "when phase 1's hit points are spent the King enters phase 2 (%s)" % str(phases))
 	var saw_line := false
 	var saw_rock := false
 	for k in 900:
@@ -2973,9 +3004,9 @@ func _enemy_hazards() -> void:
 		saw_line = saw_line or Sim.hazards.count_kind(HazardManager.Kind.LINE) > 0
 		saw_rock = saw_rock or Sim.hazards.rock_count > 0
 	_check(saw_line and saw_rock, "phase 2: charges along a red line and leaves rock walls (line=%s rocks=%s)" % [saw_line, saw_rock])
-	Sim.enemies.hp[ki] = Sim.enemies.hp_max[ki] * 0.3
+	Sim.enemies.hp[ki] = 0.0
 	_sim(3)
-	_check(phases == [1, 2] and Sim.enemies.boss_info.get("phase") == 2, "at 33%% hp the King enters phase 3 (%s)" % str(phases))
+	_check(phases == [1, 2] and Sim.enemies.boss_info.get("phase") == 2, "... and phase 3 after that (%s)" % str(phases))
 	var meteors := 0
 	for k in 600:
 		_sim(1)
@@ -2985,6 +3016,20 @@ func _enemy_hazards() -> void:
 				m += 1
 		meteors = maxi(meteors, m)
 	_check(meteors >= 5, "phase 3: a meteor rain with many landing circles (%d at once)" % meteors)
+	Sim.enemies.hp[ki] = 0.0
+	_sim(3)
+	_check(phases == [1, 2, 3] and Sim.enemies.boss_info.get("phase") == 3 and Sim.enemies.boss_info.get("phases") == 4, "... and a fourth, last phase (%s)" % str(phases))
+	var last_slams := 0
+	var last_lines := 0
+	var last_meteors := 0
+	for k in 900:
+		_sim(1)
+		last_slams += 1 if Sim.hazards.count_kind(HazardManager.Kind.CIRCLE) > 0 and k % 60 == 0 else 0
+		last_lines = maxi(last_lines, Sim.hazards.count_kind(HazardManager.Kind.LINE))
+		for h in Sim.hazards.count:
+			if (Sim.hazards.flags[h] & HazardManager.F_SKY) != 0:
+				last_meteors += 1
+	_check(last_slams >= 3 and last_lines >= 1 and last_meteors >= 5, "phase 4 keeps all three attacks going (circles %d, lines %d, meteors %d)" % [last_slams, last_lines, last_meteors])
 	Sim.boss_phase.disconnect(ph_cb)
 	Sim.hazard_fired.disconnect(burst_cb)
 
@@ -2998,11 +3043,15 @@ func _enemy_hazards() -> void:
 	_check(Sim.run_state == Sim.RunState.RUNNING, "the run is still going with the King alive")
 	Sim.enemies.hp[ki] = 0.0
 	_sim(3)
+	_check(Sim.run_state == Sim.RunState.RUNNING and Sim.enemies.hp[ki] > 0.0, "spending a boss's first phase does not kill it")
+	Sim.enemies.boss_finish(ki)
+	_sim(3)
 	_check(Sim.run_state == Sim.RunState.VICTORY and Sim.run_result.get("boss_killed", false) and defeated.size() == 1,
 		"killing the Brute King wins the run")
 	Sim.boss_defeated.disconnect(def_cb)
 
 	await _hollow_sexton()
+	await _boss_fight_checks()
 
 	# --- Past 20:00 with the King alive: no victory, and unkillable shades start hunting
 	p = _arena4()
@@ -3045,7 +3094,7 @@ func _enemy_hazards() -> void:
 	for r in table.rows:
 		auto_elites += (1 if r.elite_chance > 0.0 or r.event == WaveRow.Event.ELITE_AMBUSH else 0)
 	_check(auto_elites == 0, "no wave row spawns elites (elite fights start at summoning altars only)")
-	_check(table.rows[19].boss != null and table.rows[19].boss.final_boss, "the Brute King is the 19:00 boss")
+	_check(table.rows[17].boss != null and table.rows[17].boss.final_boss and table.rows[19].boss == null, "the Brute King is the 17:00 boss (a ~3 minute fight ends before the shades come)")
 	var worst := 0.0
 	for r in range(5, 20):
 		var row: WaveRow = table.rows[r]
@@ -3096,8 +3145,10 @@ func _p5_shrines() -> void:
 	_check(def.shrine_spots.size() >= 4 and def.shrine_spots.size() <= 6, "the map has 4-6 charge shrines (%d)" % def.shrine_spots.size())
 	_check(def.curse_spots.size() >= 2 and def.curse_spots.size() <= 3, "the map has 2-3 curse shrines (%d)" % def.curse_spots.size())
 	var ok := true
+	Sim.map.clear_props()   # the ground under the shrines, not the shrines themselves (they are solid props now)
 	for sp in def.shrine_spots + def.curse_spots:
 		ok = ok and Sim.map.spawn_ok(sp, 1.5) and not Sim.map.in_water(sp)
+	Sim._sync_props()
 	_check(ok, "every shrine stands on dry, open ground")
 	_check(chests_near >= 5.0, "no shrine sits on a chest (nearest %.1f u)" % chests_near)
 
@@ -3417,7 +3468,7 @@ func _p5_schedule() -> void:
 	var w := Sim.waves
 	_check(w.event_near(210.0, 10.0, 22.0) and w.event_near(195.0, 10.0, 22.0), "the 3:30 swarm blocks a start from 3:15 on")
 	_check(not w.event_near(150.0, 10.0, 22.0), "2:30 is a quiet moment")
-	_check(w.event_near(19 * 60.0 + 3.0, 10.0, 22.0) or w.event_near(19 * 60.0, 10.0, 22.0), "the 19:00 boss is a blocked window")
+	_check(w.event_near(17 * 60.0 + 3.0, 10.0, 22.0) or w.event_near(17 * 60.0, 10.0, 22.0), "the 17:00 boss is a blocked window")
 	var clock := [0.0]
 	var o2 := ObjectiveManager.new(Sim.enemies, Sim.waves, Sim.map, SimRng.stream(7, "objectives"))
 	var all_ok := true
@@ -4642,6 +4693,202 @@ func _obj2_checks() -> void:
 		"net: the brazier layout, order and flash count are in the snapshot")
 	Sim.objectives._end(false, "cancelled")
 
+## Difficulty and boss pass (2026-12-18): knockback limits, boss phase gates and transition beats, boss hit points that follow the team's
+## damage rate, add waves that scale with the team, and the boss bar over the wire.
+func _boss_fight_checks() -> void:
+	print("-- difficulty and boss pass")
+	var p := _arena4()
+	p.invulnerable = true
+	var em := Sim.enemies
+	var cfg := Sim.DEFAULT_WAVES
+	# --- Knockback limits: one push per cooldown, capped, heavy types resist
+	var br := -1
+	for k in em.defs.size():
+		if em.defs[k].display_name == "Brute":
+			br = k
+	var c := p.pos + Vector2(12.0, 0.0)
+	var ga := em.spawn(0, c + Vector2(1.0, 0.0), 0, 1.0)
+	var gb := em.spawn(br, c + Vector2(0.0, 1.0), 0, 1.0)
+	_sim(1)   # (the spatial hash is rebuilt on a tick)
+	em.vel[ga] = Vector2.ZERO
+	em.vel[gb] = Vector2.ZERO
+	em.knock_cd[ga] = 0.0
+	em.knock_cd[gb] = 0.0
+	em.knockback(c, 3.0, 3.0)
+	var v1: Vector2 = em.vel[ga]
+	_check(absf(v1.length() - 3.0) < 0.01 and absf(em.vel[gb].length() - 3.0 * (1.0 - em.defs[br].knock_resist)) < 0.01,
+		"knockback: a ghoul takes the push (%.2f), a brute resists %d%% of it (%.2f)" % [v1.length(), roundi(em.defs[br].knock_resist * 100.0), em.vel[gb].length()])
+	em.knockback(c, 3.0, 3.0)
+	_check(em.vel[ga] == v1, "knockback: a second push inside the cooldown is dropped (garlic, tentacles and several players do not stack)")
+	em.knock_cd[ga] = 0.0
+	em.vel[ga] = Vector2.ZERO
+	em.knockback(c, 3.0, 60.0)
+	_check(em.vel[ga].length() <= cfg.knock_max + 0.01 and em.vel[ga].length() > cfg.knock_max - 0.01, "knockback: one push is capped at %.1f (%.2f)" % [cfg.knock_max, em.vel[ga].length()])
+	_check(em.knock_cooldown == cfg.knock_cooldown and em.knock_max == cfg.knock_max, "the knockback limits come from the wave config")
+	em.hp[ga] = 0.0
+	em.hp[gb] = 0.0
+	_sim(2)
+
+	# --- A boss: four phases, each with its own hit points, gated by a minimum time and a transition beat
+	var kt := -1
+	for k in em.defs.size():
+		if em.defs[k].final_boss and em.defs[k].boss_kind == 0:
+			kt = k
+	var plan := {"phase_secs": cfg.boss_phase_secs, "min_secs": 5.0, "prior_dps": 1000.0, "extra": 1.0, "floor_mult": 1.0}
+	em.boss_plan = plan.duplicate()
+	var ki := em.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
+	_check(absf(em.hp[ki] - 1000.0 * cfg.boss_phase_secs) < 1.0 and em.boss_info.get("phases") == 4,
+		"boss: phase 0 starts at the team's estimated damage x %.0f s = %.0f hp, four phases (%.0f)" % [cfg.boss_phase_secs, 1000.0 * cfg.boss_phase_secs, em.hp[ki]])
+	var phases := []
+	var ph_cb := func(ph, _pos): phases.append(ph)
+	Sim.boss_phase.connect(ph_cb)
+	em.hp[ki] = 0.0
+	_sim(2)
+	_check(em.hp[ki] == 1.0 and em.boss_info.get("shield", false) and em.phase[ki] == 0 and phases.is_empty() and absf(em.boss_info.get("frac", 0.0) - 0.75) < 0.01,
+		"boss: a spent phase holds at 1 hp, shielded, the bar sits on the 75%% gate (frac %.3f)" % em.boss_info.get("frac", 0.0))
+	em.damage_enemy(ki, 5000.0, 0, "bolt")
+	_sim(1)
+	_check(em.hp[ki] == 1.0 and phases.is_empty(), "boss: more damage while shielded changes nothing")
+	_sim(int(3.0 / Sim.tick_dt))
+	_check(phases.is_empty(), "boss: ... and it cannot leave the phase before its minimum time (%s)" % str(phases))
+	_sim(int(2.5 / Sim.tick_dt))
+	_check(phases == [1] and em.state[ki] == EnemyManager.ST_ROAR and em.boss_info.get("shield", false) and absf(em.hp[ki] - em.hp_max[ki]) < 0.01,
+		"boss: then the transition beat opens phase 2 with fresh hit points, invulnerable (%s)" % str(phases))
+	var hp_roar := em.hp[ki]
+	em.damage_enemy(ki, 9999.0, 0, "bolt")
+	em.hp[ki] -= 500.0   # a burn tick or a blast that bypasses damage_enemy is undone at the start of the next tick
+	_sim(1)
+	_check(em.hp[ki] == hp_roar, "boss: nothing hurts it during the transition beat")
+	_sim(int((cfg.boss_roar_s + 0.5) / Sim.tick_dt))
+	_check(em.state[ki] != EnemyManager.ST_ROAR and not em.boss_info.get("shield", false), "boss: the beat ends and the shield drops")
+	for ph in 4:   # the bar: a phase is an equal quarter whatever its hit points are
+		em.boss_force_phase(ki, ph, 0.5)
+		em.hp_max[ki] = 12345.0 * (ph + 1)
+		em.hp[ki] = em.hp_max[ki] * 0.5
+		_sim(1)
+		_check(absf(em.boss_info.get("frac", 0.0) - (3.0 - ph + 0.5) / 4.0) < 0.01, "boss bar: phase %d at half is %.3f (want %.3f)" % [ph + 1, em.boss_info.get("frac", 0.0), (3.0 - ph + 0.5) / 4.0])
+	var snap := NetCodec.decode_snapshot(NetCodec.encode_snapshot(0, {}, {}))
+	em.boss_force_phase(ki, 2, 0.5)
+	_sim(1)
+	snap = NetCodec.decode_snapshot(NetCodec.encode_snapshot(0, {}, {}))
+	_check(not snap.boss.is_empty() and snap.boss.phase == 2 and absf(snap.boss.frac - 0.375) < 0.01 and snap.boss.shield == false, "boss over the wire: phase and bar arrive (phase %s, frac %.3f)" % [str(snap.boss.get("phase")), snap.boss.get("frac", 0.0)])
+	em.hp[ki] = 0.0
+	_sim(2)   # phase 3, spent, held (min time 5 s)
+	snap = NetCodec.decode_snapshot(NetCodec.encode_snapshot(0, {}, {}))
+	_check(snap.boss.shield == true and snap.boss.phase == 2, "boss over the wire: the shield bit arrives while a phase is spent")
+	Sim.boss_phase.disconnect(ph_cb)
+	em.boss_finish(ki)
+	em.hp[ki] = 0.0
+	_sim(3)
+
+	# --- Hit points follow the team's damage: re-measured in phase 0, then carried phase to phase
+	p = _arena4()
+	p.invulnerable = true
+	em = Sim.enemies
+	em.boss_plan = plan.duplicate()
+	ki = em.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
+	var hp0: float = em.hp_max[ki]
+	for k in 8:
+		em.damage_enemy(ki, 2500.0, 0, "bolt")
+		_sim(62)
+	var want := 2500.0 * p.damage_mult * cfg.boss_dps_uptime * cfg.boss_phase_secs
+	_check(absf(em.hp_max[ki] / want - 1.0) < 0.05 and em.hp_max[ki] > hp0 * 1.5,
+		"boss hp: a team doing 2500 a second raises phase 1 from %.0f to %.0f (want %.0f)" % [hp0, em.hp_max[ki], want])
+	_check(em.hp[ki] > 0.0 and em.hp[ki] < em.hp_max[ki], "boss hp: the share left is kept (%.0f of %.0f)" % [em.hp[ki], em.hp_max[ki]])
+	em.hp[ki] = 0.0
+	_sim(int(6.0 / Sim.tick_dt))
+	_check(em.phase[ki] == 1 and absf(em.hp_max[ki] / want - 1.0) < 0.1, "boss hp: phase 2 gets what the team showed in phase 1 (%.0f, want %.0f)" % [em.hp_max[ki], want])
+	em.boss_finish(ki)
+	_sim(3)
+	p = _arena4()
+	em = Sim.enemies
+	em.boss_plan = {"phase_secs": 42.0, "min_secs": 5.0, "prior_dps": 10.0, "extra": 1.0, "floor_mult": 3.25}
+	ki = em.spawn(kt, p.pos + Vector2(0, -10), 2, 1.0)
+	_check(em.hp[ki] == cfg.boss_phase_hp_floor * 3.25, "boss hp: a weak team still meets the co-op floor (%.0f)" % em.hp[ki])
+	em.boss_finish(ki)
+	_sim(3)
+
+	# --- Add waves scale with the team
+	var counts := []
+	for n in [1, 4]:
+		p = _arena4()
+		em = Sim.enemies
+		Sim.waves.coop_n = n
+		Sim.waves.enabled = true
+		_sim(2)
+		var before := em.count
+		Sim.waves.on_boss_phase(1, p.pos)
+		counts.append(em.count - before)
+		Sim.waves.enabled = false
+		Sim.waves.coop_n = 1
+	_check(counts[0] >= 6 and counts[1] >= counts[0] * 2, "boss adds: a phase change sends a wave that is %d solo and %d for four players" % [counts[0], counts[1]])
+
+	# --- Elites and champions: sized to the team's damage so they take elite_ttk_s / champion_ttk_s, not one second
+	p = _arena4()
+	em = Sim.enemies
+	Sim.waves.coop_n = 1
+	Sim.waves.elapsed = 600.0
+	var ttks := []
+	for dps in [400.0, 4000.0]:
+		Sim.waves.team_dps = dps
+		for champ in [false, true]:
+			var uid: int = Sim.waves.spawn_altar_enemy(p.pos + Vector2(14.0, 0.0), champ, 0)
+			_sim(1)
+			var ei := -1
+			for k in em.count:
+				if em.uid[k] == uid:
+					ei = k
+			var want_s: float = cfg.champion_ttk_s if champ else cfg.elite_ttk_s
+			var ttk: float = em.hp[ei] / (dps * cfg.elite_dps_share) if ei >= 0 else -1.0
+			ttks.append(ttk)
+			_check(ei >= 0 and ttk >= want_s * 0.97 and ttk <= want_s * 1.6, "%s at %.0f team dps takes %.1f s of its share (want %.0f s)" % ["champion" if champ else "elite", dps, ttk, want_s])
+			if ei >= 0:
+				em.hp[ei] = 0.0
+				_sim(2)
+	Sim.waves.team_dps = 0.0
+	# Enrage: under the hp share an elite moves and hits harder
+	var uid2: int = Sim.waves.spawn_altar_enemy(p.pos + Vector2(14.0, 0.0), false, 0)
+	_sim(1)
+	var ej := -1
+	for k in em.count:
+		if em.uid[k] == uid2:
+			ej = k
+	_check(ej >= 0 and em.elite[ej] == 1, "an altar elite is flagged elite")
+	if ej >= 0:
+		var hp_full: float = em.hp[ej]
+		em.hp[ej] = em.hp_max[ej] * 0.4
+		var d0: float = em.pos[ej].distance_to(p.pos)
+		em.vel[ej] = Vector2.ZERO
+		_sim(30)
+		_check(hp_full > 0.0 and em.pos[ej].distance_to(p.pos) < d0, "an enraged elite still closes in (%.1f -> %.1f)" % [d0, em.pos[ej].distance_to(p.pos)])
+		em.hp[ej] = 0.0
+		_sim(2)
+	# Co-op: the elite is sized to the part of the team's damage that lands on one target, so two and four wizards fight it about as long as one
+	for n in [2, 4]:
+		Sim.waves.coop_n = n
+		Sim.waves.team_dps = 4000.0 * n
+		var uid3: int = Sim.waves.spawn_altar_enemy(p.pos + Vector2(14.0, 0.0), false, 0)
+		_sim(1)
+		var ek := -1
+		for k in em.count:
+			if em.uid[k] == uid3:
+				ek = k
+		var one: float = 4000.0 * n * cfg.elite_dps_share * CoopScaling.elite_focus(n)
+		var tt: float = em.hp[ek] / one if ek >= 0 else -1.0
+		_check(ek >= 0 and tt >= cfg.elite_ttk_s * 0.97 and tt <= cfg.elite_ttk_s * 1.3, "co-op x%d: an elite takes %.1f s of the share that lands on it (want %.0f to %.0f s)" % [n, tt, cfg.elite_ttk_s, cfg.elite_ttk_s * 1.25])
+		_check(CoopScaling.damage(n) > CoopScaling.damage(n - 1) and CoopScaling.damage(1) == 1.0, "co-op enemy damage rises with the team (x%.2f at %d)" % [CoopScaling.damage(n), n])
+		if ek >= 0:
+			em.hp[ek] = 0.0
+			_sim(2)
+	Sim.waves.coop_n = 1
+	Sim.waves.team_dps = 0.0
+	# A scaled-down tick of damage is not lifted back up to 1 by the armor floor
+	p = _arena4()
+	p.armor = 0.0
+	var hp_a := p.hp
+	Sim.enemies.hurt_player(p, 0.3, -1, Vector2.INF, true)
+	_check(absf((hp_a - p.hp) - 0.3) < 0.001, "a 0.3 damage tick costs 0.3 (not 1) hit points (%.2f)" % (hp_a - p.hp))
+
 func _kill_king() -> void:
 	var kt := -1
 	for k in Sim.enemies.defs.size():
@@ -4649,7 +4896,7 @@ func _kill_king() -> void:
 			kt = k
 	var pl: PlayerState = Sim.players[0]
 	var ki := Sim.enemies.spawn(kt, pl.pos + Vector2(0, -10), 2, 1.0)
-	Sim.enemies.hp[ki] = 0.0
+	Sim.enemies.boss_finish(ki)
 
 func _boss_index() -> int:
 	for i in Sim.enemies.count:
@@ -4741,6 +4988,7 @@ func _endless_checks() -> void:
 	_check(Sim.enemies.speed_mult > sp0 and Sim.enemies.contact_damage_mult > d0, "endless: enemies get faster and hit harder (speed x%.2f -> x%.2f)" % [sp0, Sim.enemies.speed_mult])
 	_check(Sim.enemies.speed_mult <= cfg.endless_speed_cap + 0.001, "endless: speed has a cap")
 	# the boss returns, stronger
+	Sim.waves.team_dps = 8000.0   # (a damage rate to size it from: the budget's floor would hide the growth)
 	Sim.enemies.clear()
 	Sim.enemies.boss_info = {}
 	Sim.waves.elapsed = Sim.waves.endless_t0 + cfg.endless_boss_first + 1.0
@@ -4750,7 +4998,7 @@ func _endless_checks() -> void:
 	_check(b1 >= 0 and Sim.waves.endless_boss_n == 1, "endless: the boss returns")
 	var hp1: float = Sim.enemies.hp_max[b1] if b1 >= 0 else 0.0
 	if b1 >= 0:
-		Sim.enemies.hp[b1] = 0.0
+		Sim.enemies.boss_finish(b1)
 	_simr(5)
 	_check(Sim.endless_bosses == 1 and Sim.run_state == Sim.RunState.RUNNING and not Sim.victory_wait, "endless: felling it again is no victory, the run goes on")
 	Sim.enemies.clear()
@@ -4758,7 +5006,7 @@ func _endless_checks() -> void:
 	Sim.waves.elapsed += cfg.endless_boss_every + 60.0
 	_simr(10)
 	var b2 := _boss_index()
-	_check(b2 >= 0 and Sim.waves.endless_boss_n == 2 and Sim.enemies.hp_max[b2] > hp1 * 1.2, "endless: the second return is stronger (%.0f -> %.0f HP)" % [hp1, Sim.enemies.hp_max[b2] if b2 >= 0 else 0.0])
+	_check(b2 >= 0 and Sim.waves.endless_boss_n == 2 and Sim.enemies.hp_max[b2] > hp1 * 1.1, "endless: the second return is stronger (%.0f -> %.0f HP)" % [hp1, Sim.enemies.hp_max[b2] if b2 >= 0 else 0.0])
 	Sim.enemies.clear()
 	Sim.enemies.boss_info = {}
 	# objectives and altars keep coming

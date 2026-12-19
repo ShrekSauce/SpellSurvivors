@@ -38,6 +38,9 @@ var _boss_name: Label
 var _boss_bar: ProgressBar
 var _boss_pips: Control
 var _boss_phase := 0
+var _boss_shield := false
+var _boss_fill_box: StyleBoxFlat
+var _boss_shield_box: StyleBoxFlat
 
 func _ready() -> void:
 	layer = 1
@@ -201,6 +204,9 @@ func _build_boss_bar() -> void:
 	fill.set_corner_radius_all(7)
 	_boss_bar.add_theme_stylebox_override("background", bg)
 	_boss_bar.add_theme_stylebox_override("fill", fill)
+	_boss_fill_box = fill
+	_boss_shield_box = fill.duplicate()
+	_boss_shield_box.bg_color = Color("#8fb6d8")
 	v.add_child(_boss_bar)
 	_boss_pips = Control.new()
 	_boss_pips.custom_minimum_size = Vector2(420, 14)
@@ -212,17 +218,17 @@ func _build_boss_bar() -> void:
 	thr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	thr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	thr.draw.connect(func():
-		for f in [EnemyManager.BOSS_PHASE_1, EnemyManager.BOSS_PHASE_2]:
-			var x: float = thr.size.x * f
+		for k in range(1, EnemyManager.BOSS_PHASES):   # the gates between phases: a phase is an equal quarter of the bar
+			var x: float = thr.size.x * (1.0 - float(k) / EnemyManager.BOSS_PHASES)
 			thr.draw_line(Vector2(x, 2), Vector2(x, thr.size.y - 2), Color(0, 0, 0, 0.75), 3.0))
 	_boss_bar.add_child(thr)
 	_root.add_child(_boss_panel)
 
-## Three pips under the bar: lit up to the current phase.
+## One pip per boss phase under the bar: lit up to the current phase.
 func _draw_boss_pips() -> void:
 	var w := _boss_pips.size.x
-	for k in 3:
-		var c := Vector2(w * 0.5 + (k - 1) * 30.0, 7.0)
+	for k in EnemyManager.BOSS_PHASES:
+		var c := Vector2(w * 0.5 + (k - (EnemyManager.BOSS_PHASES - 1) * 0.5) * 30.0, 7.0)
 		var on := k <= _boss_phase
 		_boss_pips.draw_circle(c, 7.0, Color("#222222"))
 		_boss_pips.draw_circle(c, 5.0, BOSS_RED if on else Color(1, 1, 1, 0.16))
@@ -451,8 +457,15 @@ func _process(delta: float) -> void:
 	var show_boss := not bi.is_empty() and Sim.run_state == Sim.RunState.RUNNING
 	_boss_panel.visible = show_boss
 	if show_boss:
-		_boss_name.text = String(bi.get("name", "Boss")).to_upper()
+		var shielded: bool = bi.get("shield", false)
+		_boss_name.text = String(bi.get("name", "Boss")).to_upper() + ("   SHIELDED" if shielded else "")
 		_boss_bar.value = bi.get("frac", 1.0)
+		if shielded != _boss_shield:   # a pale fill while no damage lands (between phases, or a phase's hit points are spent)
+			_boss_shield = shielded
+			if shielded:
+				_boss_bar.add_theme_stylebox_override("fill", _boss_shield_box)
+			else:
+				_boss_bar.add_theme_stylebox_override("fill", _boss_fill_box)
 		var ph: int = bi.get("phase", 0)
 		if ph != _boss_phase:
 			_boss_phase = ph
