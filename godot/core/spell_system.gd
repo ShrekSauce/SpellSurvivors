@@ -64,6 +64,7 @@ const TRAP_CAP := 10             # traps lying around per wizard (the oldest goe
 const TRAP_REARM_GAP := 1.3      # no new trap within this of one of your own (so standing still does not stack them)
 const TRAP_CHAIN_GAP := 0.14     # Rune Minefield: seconds between neighbouring bursts
 const TIME_BOMB_CAP := 14
+const KitScript := preload("res://core/spell_kit.gd")   # composed fusions: hooks + reusable payloads (docs/FUSION_MATRIX.md)
 
 ## A fireball in flight (read by SpellRenderer: it lerps from -> to over `flight`, arcing up).
 class Lob extends RefCounted:
@@ -82,7 +83,8 @@ class Lob extends RefCounted:
 	var pl: PlayerState
 	var dmg := 1.0        # blast damage (spell damage at cast time, unless an ability scales it)
 	var sky := false      # falls from above (meteors, stars) instead of arcing
-	var style := "fire"   # "fire" (burning pool) or "star" (plain blast)
+	var style := "fire"   # "fire" (burning pool), "star" (plain blast) or "kit" (a composed fusion's small fireball: kit_fx status, pool if pool_time > 0)
+	var kit_fx := 0
 
 class Pool extends RefCounted:
 	var pos := Vector2.ZERO
@@ -122,6 +124,7 @@ class Spike extends RefCounted:
 	var root_time := 0.5
 	var burn_dps := 0.0     # > 0: the spike leaves a burning patch (Wildfire Vines)
 	var pool_time := 0.0
+	var dmg := -1.0         # >= 0: fixed damage (kit spikes) instead of the def's damage_at(level)
 
 ## A live spirit beam. The origin follows the wizard; the direction is fixed at the cast.
 class Beam extends RefCounted:
@@ -165,6 +168,7 @@ class Glaive extends RefCounted:
 	var seen := {}         # uids this throw has hit (both legs; Wardrobe achievement "hit 30 with one throw")
 	var logged := 0        # hit_log entries already copied into `seen`
 	var extra := 0         # enemies hit by the turn-around blasts
+	var hops := 0          # kit mod "hops": re-aims at a new foe this many more times before it turns
 
 ## A rune trap: arms after `arm` seconds, then bursts when a foe steps within `trig`.
 class Trap extends RefCounted:
@@ -219,6 +223,8 @@ var _pulses: Array[NovaPulse] = []
 var traps: Array[Trap] = []
 var time_bombs: Array[TimeBomb] = []
 var _later_q: Array[Later] = []
+## Composed fusions (SpellKit): payload runner + its own host-only objects (bent rays, ground strips).
+var kit
 
 var _enemies: EnemyManager
 var _projectiles: ProjectileManager
@@ -230,6 +236,7 @@ func _init(enemies: EnemyManager, projectiles: ProjectileManager) -> void:
 	_projectiles.shattered.connect(_on_shattered)
 	_projectiles.seeded.connect(_on_seeded)
 	_projectiles.bounced.connect(_on_bounced)
+	kit = KitScript.new(self, enemies, projectiles)
 
 ## Spells per cast / shards / jumps / spikes for this player: the spell's own growth plus the Projectiles tome.
 ## One place, so every kind reads the tome the same way.
@@ -286,8 +293,11 @@ static func shard_angle(sp: SpellInstance, pl: PlayerState, k: int, a: float) ->
 static func shard_pos(sp: SpellInstance, pl: PlayerState, center: Vector2, k: int, a: float) -> Vector2:
 	return center + Vector2.from_angle(shard_angle(sp, pl, k, a)) * shard_dist(sp, pl, k)
 
+var _clock := 0.0   # sim seconds since this SpellSystem was made (kit shard cooldowns)
+
 func tick(dt: float, now: int, players: Dictionary) -> void:
 	_players = players
+	_clock += dt
 	for id in players:
 		var pl: PlayerState = players[id]
 		if not pl.alive:
@@ -328,6 +338,7 @@ func tick(dt: float, now: int, players: Dictionary) -> void:
 		_tick_time_bombs(dt)
 	if not _later_q.is_empty():
 		_tick_later(dt)
+	kit.tick(dt)
 
 ## Counts down a spell's cooldown and fires it when ready. A spell that needs a target and has none
 ## keeps its cooldown at 0 (it fires the moment something is in range).
@@ -340,6 +351,8 @@ func _cast(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
 		return
 	if pl.second_orbit_every > 0:
 		_second_orbit(sp, pl, glaives_before)
+	if not sp.def.kit.is_empty() and sp.def.kit.has("cast"):
+		kit.run("cast", sp.def, sp.level, pl.id, pl.pos, {"dir": Vector2(-sin(pl.facing), -cos(pl.facing))})
 	sp.cd_left = sp.def.cooldown_at(sp.level) * pl.cooldown_mult * aug_cooldown(sp)
 	if sp.augments.has("echo"):
 		pl.aug_echoes.append([sp, Augments.ECHO_DELAY])
@@ -473,7 +486,14 @@ func _shoot(sp: SpellInstance, pl: PlayerState, at: Vector2, vel: Vector2, dmg: 
 		bits |= ProjectileManager.F_SHATTER
 	elif sp.def.ability == "seed_shot":
 		bits |= ProjectileManager.F_SEED
+	if not sp.def.kit.is_empty():
+		bits |= KitScript.shot_bits(sp.def)
+		var fz := float(KitScript.mod(sp.def, "fuse", 0.0))
+		if fz > 0.0:
+			life = fz * pl.duration_mult
 	_projectiles.spawn(at, vel, dmg, r, pierce, life, pl.id, sp.def.id, sp.level, bits, br)
+	if not sp.def.kit.is_empty() and float(KitScript.mod(sp.def, "fuse", 0.0)) > 0.0:
+		_projectiles.fuse[_projectiles.count - 1] = life
 
 func _blast_radius(sp: SpellInstance, pl: PlayerState) -> float:
 	return Augments.BLAST_RADIUS * pl.area_mult * (Augments.BIGGER_AREA if sp.augments.has("bigger") else 1.0)
@@ -514,6 +534,8 @@ func _orbit(sp: SpellInstance, pl: PlayerState, dt: float, now: int) -> void:
 			orbit_hit.emit(c, d.id, sp.level)
 			if bramble:
 				_enemies.knockback(c, rad * 1.3, d.status_power)
+			if not d.kit.is_empty() and d.kit.has("hit"):
+				_kit_shard_hit(sp, pl, k, c, rad)
 		if burn:
 			_enemies.blast(c, rad * 1.2, 0.0, pl.id, d.id, EnemyManager.FX_BURN, d.status_time * pl.duration_mult,
 				d.burn_dps_at(sp.level) * pl.damage_mult)
@@ -521,6 +543,19 @@ func _orbit(sp: SpellInstance, pl: PlayerState, dt: float, now: int) -> void:
 			_enemies.blast(c, rad * 1.3, 0.0, pl.id, d.id, EnemyManager.FX_SLOW, d.status_time * pl.chill_mult * pl.duration_mult, d.status_power)
 	if d.fx_interval > 0.0:
 		_orbit_ability(sp, pl, dt, n)
+
+## A ring shard of a composed fusion struck something: its "hit" payload, at most once per `shard_cd` seconds per shard.
+func _kit_shard_hit(sp: SpellInstance, pl: PlayerState, k: int, c: Vector2, rad: float) -> void:
+	var cd := float(KitScript.mod(sp.def, "shard_cd", 0.0))
+	if cd > 0.0:
+		while sp.items.size() <= k:
+			sp.items.append(-1.0e9)
+		var now_s := _clock
+		if now_s - float(sp.items[k]) < cd * pl.cooldown_mult:
+			return
+		sp.items[k] = now_s
+	var t := _enemies.nearest(c, rad + 0.8)
+	kit.run("hit", sp.def, sp.level, pl.id, c, {"target": t, "dir": (c - pl.pos).normalized()})
 
 ## Timed extras of orbit spells: Satellite Battery bolts, Blizzard Halo pulse, Tesla Ring arcs, Crescent Halo throws.
 func _orbit_ability(sp: SpellInstance, pl: PlayerState, dt: float, n: int) -> void:
@@ -579,6 +614,8 @@ func _orbit_ability(sp: SpellInstance, pl: PlayerState, dt: float, n: int) -> vo
 					d.fx_radius * pl.area_mult, dmg)
 				_glaive_augments(cg, sp, pl, dmg)
 			glaive_cast.emit(pl.pos, (_enemies.pos[targets[0]] - pl.pos).normalized(), d.id, sp.level)
+		"kit":
+			kit.run("tick", d, sp.level, pl.id, pl.pos, {"dir": Vector2.from_angle(sp.angle)})
 	sp.aux = d.fx_interval * pl.cooldown_mult * aug_cooldown(sp)
 
 func _fire_nova(sp: SpellInstance, pl: PlayerState) -> bool:
@@ -713,12 +750,32 @@ func _tick_lobs(dt: float) -> void:
 
 func _explode(l: Lob) -> void:
 	var d := l.def
+	if l.style == "kit":   # a composed fusion's small fireball (SpellKit "lob"): blast + its status, a pool when it has one
+		_enemies.blast(l.to, l.radius, l.dmg, l.owner, d.id, l.kit_fx, l.burn_time, l.burn_dps)
+		if l.pool_time > 0.0:
+			var kp := Pool.new()
+			kp.pos = l.to
+			kp.radius = l.radius
+			kp.left = l.pool_time
+			kp.burn_time = l.burn_time * 0.5
+			kp.dps = l.burn_dps
+			kp.fx = l.kit_fx if l.kit_fx != EnemyManager.FX_NONE else EnemyManager.FX_BURN
+			kp.owner = l.owner
+			kp.src = d.id
+			kp.level = l.level
+			pools.append(kp)
+			fireball_land.emit(l.to, l.radius, l.pool_time, d.id, l.level)
+		else:
+			fx_event.emit("kit_ember", l.to, Vector2.ZERO, l.radius, 0.3, d.id, l.level)
+		return
 	if l.style == "star":
 		_enemies.blast(l.to, l.radius, l.dmg, l.owner, d.id)
 		fx_event.emit("star", l.to, Vector2.ZERO, l.radius, 0.3, d.id, l.level)
 		return
 	_enemies.blast(l.to, l.radius, l.dmg, l.owner, d.id, EnemyManager.FX_BURN, l.burn_time, l.burn_dps)
 	fireball_land.emit(l.to, l.radius, l.pool_time, d.id, l.level)
+	if not d.kit.is_empty() and d.kit.has("end"):
+		kit.run("end", d, l.level, l.owner, l.to, {"dmg": l.dmg, "dir": (l.to - l.from).normalized()})
 	var p := Pool.new()
 	p.pos = l.to
 	p.radius = l.radius
@@ -900,6 +957,8 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 		chain_arc.emit(from, at, d.id, sp.level)
 		visited.append(cur)
 		_chain_hits += 1
+		if d.kind == SpellDef.Kind.CHAIN and KitScript.has(d, "hit"):
+			kit.run("hit", d, sp.level, pl.id, at, {"target": cur, "dmg": dmg, "n": hop, "dir": (at - from).normalized()})
 		if d.ability == "storm_lord":
 			_chain_hits += _enemies.blast(at, d.fx_radius * pl.area_mult, dmg * d.fx_power, pl.id, d.id, EnemyManager.FX_STUN, stun)
 			fx_event.emit("storm_pop", at, Vector2.ZERO, d.fx_radius, 0.3, d.id, sp.level)
@@ -916,6 +975,8 @@ func _chain_run(sp: SpellInstance, pl: PlayerState, first: int, visited: Array) 
 			break
 	if last != Vector2.INF and sp.augments.has("blast"):
 		_aug_blast(sp, pl, last, last_dmg)
+	if last != Vector2.INF and d.kind == SpellDef.Kind.CHAIN and KitScript.has(d, "end"):
+		kit.run("end", d, sp.level, pl.id, last, {"dmg": last_dmg})
 
 # ---------------------------------------------------------------- Thornline
 
@@ -976,9 +1037,11 @@ func _tick_spikes(dt: float) -> void:
 		if s.delay <= 0.0:
 			spikes.remove_at(k)
 			var d := s.def
-			_enemies.blast(s.pos, s.radius, d.damage_at(s.level), s.owner, d.id, EnemyManager.FX_ROOT,
-				s.root_time, 0.0, s.hit_log)
+			_enemies.blast(s.pos, s.radius, s.dmg if s.dmg >= 0.0 else d.damage_at(s.level), s.owner, d.id,
+				EnemyManager.FX_ROOT if (s.root_time > 0.0 or s.dmg < 0.0) else EnemyManager.FX_NONE, s.root_time, 0.0, s.hit_log)
 			thorn_spike.emit(s.pos, s.radius, d.id, s.level)
+			if d.kind == SpellDef.Kind.THORN and KitScript.has(d, "hit"):
+				kit.run("hit", d, s.level, s.owner, s.pos, {"dmg": s.dmg if s.dmg >= 0.0 else d.damage_at(s.level)})
 			if s.burn_dps > 0.0:
 				_add_vine_fire(s)
 		k -= 1
@@ -1020,7 +1083,25 @@ func _fire_beam(sp: SpellInstance, pl: PlayerState) -> bool:
 			b.blast_r = _blast_radius(sp, pl)
 			b.blast_dmg = d.damage_at(sp.level) * Augments.BLAST_DAMAGE
 		beam_cast.emit(pl.pos, dir, length, width, b.time, d.id, sp.level)
+		if not d.kit.is_empty() and d.kit.has("hit"):   # the first foe on the beam's line
+			var first := _first_on_line(pl.pos, dir, length, width)
+			if first >= 0:
+				kit.run("hit", d, sp.level, pl.id, _enemies.pos[first], {"target": first, "dir": dir})
 	return true
+
+## The living enemy nearest `from` whose body touches the segment (from, dir, length, half width w), or -1.
+func _first_on_line(from: Vector2, dir: Vector2, length: float, w: float) -> int:
+	var best := -1
+	var bd := INF
+	for t in _enemies.nearest_k(from + dir * length * 0.5, length * 0.5 + w + 1.0, 32):
+		var rel := _enemies.pos[t] - from
+		var along := rel.dot(dir)
+		if along < 0.0 or along > length or absf(rel.cross(dir)) > w + 0.6:
+			continue
+		if along < bd:
+			bd = along
+			best = t
+	return best
 
 func _add_beam(pl: PlayerState, d: SpellDef, level: int, dir: Vector2, length: float, width: float, dmg: float,
 		time: float, sweep: float) -> Beam:
@@ -1100,6 +1181,8 @@ func _spawn_glaive(pl: PlayerState, d: SpellDef, level: int, dir: Vector2, reach
 	g.speed = speed
 	g.radius = radius
 	g.dmg = dmg
+	if not d.kit.is_empty():
+		g.hops = int(KitScript.mod(d, "hops", 0))
 	glaives.append(g)
 	return g
 
@@ -1115,6 +1198,8 @@ func _tick_glaives(dt: float) -> void:
 			g.traveled += g.speed * dt
 			if g.traveled >= g.reach:
 				g.returning = true
+				if not g.def.kit.is_empty() and g.def.kit.has("turn"):
+					kit.run("turn", g.def, g.level, g.pl.id, g.pos, {"dmg": g.dmg, "dir": g.dir})
 				g.hit_log = [] # the way home can hit everything again
 				g.logged = 0
 				if g.pop_radius > 0.0:
@@ -1127,6 +1212,8 @@ func _tick_glaives(dt: float) -> void:
 			var to := g.pl.pos - g.pos
 			var dist := to.length()
 			if dist <= GLAIVE_CATCH or not g.pl.alive:
+				if g.pl.alive and not g.def.kit.is_empty() and g.def.kit.has("end"):
+					kit.run("end", g.def, g.level, g.pl.id, g.pos, {"dmg": g.dmg})
 				if g.second_orbit and g.pl.alive:
 					var g2 := _spawn_glaive(g.pl, g.def, g.level, g.dir0, g.reach, g.speed, g.radius, g.dmg * SECOND_ORBIT_POWER)
 					g2.pop_radius = g.pop_radius
@@ -1142,6 +1229,8 @@ func _tick_glaives(dt: float) -> void:
 		var d := g.def
 		if _enemies.blast(g.pos, g.radius, g.dmg, g.pl.id, d.id, EnemyManager.FX_NONE, 0.0, 0.0, g.hit_log) > 0:
 			glaive_hit.emit(g.pos, d.id, g.level)
+			if not d.kit.is_empty():
+				_kit_glaive_hit(g)
 			for h in range(g.logged, g.hit_log.size()):
 				g.seen[g.hit_log[h]] = true
 			g.logged = g.hit_log.size()
@@ -1149,6 +1238,31 @@ func _tick_glaives(dt: float) -> void:
 		if g.life > GLAIVE_MAX_LIFE:
 			glaives.remove_at(k)
 		k -= 1
+
+## A composed glaive struck something: its "hit" payload, and (mod "hops") on the way out it re-aims at the next foe it has not cut
+## yet instead of flying on, its outward distance starting again from the hop.
+func _kit_glaive_hit(g: Glaive) -> void:
+	var d := g.def
+	if d.kit.has("hit"):
+		var t := _enemies.nearest(g.pos, g.radius + 0.6)
+		kit.run("hit", d, g.level, g.pl.id, g.pos, {"target": t, "dmg": g.dmg, "dir": g.dir})
+	if g.returning or g.hops <= 0:
+		return
+	var skip: Array = []
+	for u in g.hit_log:
+		var i := _enemies.uid.find(u)
+		if i >= 0 and i < _enemies.count:
+			skip.append(i)
+	var nxt := _enemies.nearest(g.pos, 7.0, skip)
+	if nxt < 0:
+		return
+	var v := _enemies.pos[nxt] - g.pos
+	if v.length() < 0.2:
+		return
+	g.hops -= 1
+	fx_event.emit("bounce", g.pos, v, 0.5, 0.2, d.id, g.level)
+	g.dir = v.normalized()
+	g.traveled = maxf(0.0, g.reach - v.length() - 1.0)
 
 # ---------------------------------------------------------------- Wisp Familiar
 
@@ -1210,6 +1324,7 @@ func clear_pending() -> void:
 	traps.clear()
 	time_bombs.clear()
 	_later_q.clear()
+	kit.clear()
 
 # ---- Tentacle Slap
 
@@ -1238,6 +1353,17 @@ func _fire_tentacle(sp: SpellInstance, pl: PlayerState) -> bool:
 		var owner := pl.id
 		var knock := d.status_power
 		fx_event.emit("tentacle", base, dir * half, reach, delay, d.id, sp.level)
+		if not d.kit.is_empty() and d.kit.has("end"):   # the slap lands on its target: the payload starts from that foe
+			var tu := _enemies.uid[targets[k % targets.size()]]
+			var lvl := sp.level
+			_later(delay, func():
+				_enemies.blast_arc(base, dir, reach, half, dmg, owner, d.id, knock)
+				var ti := _enemies.uid.find(tu)
+				if ti >= 0 and ti < _enemies.count and _enemies.hp[ti] > 0.0:
+					kit.run("end", d, lvl, owner, _enemies.pos[ti], {"target": ti, "dmg": dmg, "dir": dir})
+				else:
+					kit.run("end", d, lvl, owner, base + dir * reach * 0.7, {"dmg": dmg, "dir": dir}))
+			continue
 		_later(delay, func(): _enemies.blast_arc(base, dir, reach, half, dmg, owner, d.id, knock))
 	return true
 
@@ -1257,6 +1383,9 @@ func _garlic(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
 		if d.status_power > 0.0:
 			_enemies.knockback(pl.pos, r, d.status_power)
 		fx_event.emit("garlic_tick", pl.pos, Vector2.ZERO, r, interval, d.id, sp.level)
+	if not d.kit.is_empty() and d.kit.has("tick"):
+		kit.run("tick", d, sp.level, pl.id, pl.pos, {"dir": Vector2.from_angle(float(sp.aux2) * 2.4), "range": r})
+		sp.aux2 += 1
 
 # ---- Trail
 
@@ -1278,6 +1407,8 @@ func _trail(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
 				sp.items.pop_front()
 			sp.items.append([sp.anchor, life])   # [position, seconds left]
 			fx_event.emit("trail_seg", sp.anchor, Vector2.ZERO, r, life, d.id, sp.level)
+			if KitScript.has(d, "travel"):
+				kit.run("travel", d, sp.level, pl.id, sp.anchor, {"dir": (pl.pos - sp.anchor).normalized()})
 	else:
 		sp.anchor = Vector2.INF
 	var k := sp.items.size() - 1
@@ -1294,6 +1425,11 @@ func _trail(sp: SpellInstance, pl: PlayerState, dt: float) -> void:
 	var log: Array = []
 	for it in sp.items:
 		_enemies.blast(it[0], r, dmg, pl.id, d.id, EnemyManager.FX_NONE, 0.0, 0.0, log)
+	if KitScript.has(d, "tick"):
+		var newest: Vector2 = sp.items[sp.items.size() - 1][0]
+		var back: Vector2 = sp.items[maxi(0, sp.items.size() - 2)][0]
+		kit.run("tick", d, sp.level, pl.id, newest, {"dmg": dmg, "n": sp.items.size(),
+			"dir": (back - newest).normalized() if newest != back else Vector2.RIGHT})   # dir points back down the trail
 
 # ---- Delayed Blasts
 
@@ -1316,8 +1452,11 @@ func _fire_blasts(sp: SpellInstance, pl: PlayerState) -> bool:
 		var delay := d.duration + MARK_STAGGER * k
 		fx_event.emit("mark", at, Vector2.ZERO, r, delay, d.id, sp.level)
 		_later(delay, func():
-			_enemies.blast(at, r, dmg, owner, d.id)
-			fx_event.emit("mark_pop", at, Vector2.ZERO, r, 0.4, d.id, sp.level))
+			if not (KitScript.mod(d, "replace_end", false)):
+				_enemies.blast(at, r, dmg, owner, d.id)
+				fx_event.emit("mark_pop", at, Vector2.ZERO, r, 0.4, d.id, sp.level)
+			if not d.kit.is_empty() and d.kit.has("end"):
+				kit.run("end", d, sp.level, owner, at, {"dmg": dmg}))
 	return true
 
 # ---- Mega Bomb
@@ -1342,8 +1481,11 @@ func _fire_megabomb(sp: SpellInstance, pl: PlayerState) -> bool:
 		var flight := clampf(from.distance_to(at) / (d.speed * pl.proj_speed_mult), BOMB_MIN_FLIGHT, BOMB_MAX_FLIGHT) + 0.25 * k
 		fx_event.emit("bomb_throw", from, at - from, r, flight, d.id, sp.level)
 		_later(flight, func():
-			_enemies.blast(at, r, dmg, owner, d.id)
-			fx_event.emit("bomb_blast", at, Vector2.ZERO, r, 0.9, d.id, sp.level))
+			if not (KitScript.mod(d, "replace_end", false)):
+				_enemies.blast(at, r, dmg, owner, d.id)
+				fx_event.emit("bomb_blast", at, Vector2.ZERO, r, 0.9, d.id, sp.level)
+			if not d.kit.is_empty() and d.kit.has("end"):
+				kit.run("end", d, sp.level, owner, at, {"dmg": dmg}))
 	return true
 
 # ---- Traps (and Rune Minefield / Cinder Mines)
@@ -1422,6 +1564,12 @@ func _tick_traps(dt: float) -> void:
 
 func _burst_trap(t: Trap) -> void:
 	var d := t.def
+	if d.kind == SpellDef.Kind.TRAPS and KitScript.has(d, "end"):   # only a Traps-led recipe's own runes run its "end"
+		var trig := _enemies.nearest(t.pos, t.trig + 0.5)
+		kit.run("end", d, t.level, t.owner, t.pos, {"target": trig, "dmg": t.dmg})
+		if KitScript.mod(d, "replace_end", false):
+			fx_event.emit("trap_burst", t.pos, Vector2.ZERO, t.radius * 0.6, 0.5, d.id, t.level)
+			return
 	if t.burn_dps > 0.0:   # Cinder Mines: a fireball's blast, burn and pool
 		_enemies.blast(t.pos, t.radius, t.dmg, t.owner, d.id, EnemyManager.FX_BURN, t.burn_time, t.burn_dps)
 		var p := Pool.new()
@@ -1458,8 +1606,11 @@ func _fire_ricochet(sp: SpellInstance, pl: PlayerState) -> bool:
 		var dir := (_enemies.pos[targets[k % targets.size()]] - pl.pos).normalized()
 		if k >= targets.size():
 			dir = dir.rotated(0.2 * float(k - targets.size() + 1) * (1.0 if k % 2 == 0 else -1.0))
+		var bounces := d.pierce_at(sp.level)
+		if not d.kit.is_empty():
+			bounces = int(KitScript.mod(d, "bounces", bounces))
 		_shoot(sp, pl, pl.pos, dir * d.speed * bolt_speed_mult * pl.proj_speed_mult * aug_speed(sp), d.damage_at(sp.level),
-			radius_for(sp, pl), d.pierce_at(sp.level), d.duration * pl.duration_mult)
+			radius_for(sp, pl), bounces, d.duration * pl.duration_mult)
 	bolt_cast.emit(pl.pos, first, d.id, sp.level)
 	return true
 
@@ -1509,4 +1660,6 @@ func _tick_time_bombs(dt: float) -> void:
 			time_bombs.remove_at(k)
 			_enemies.blast(b.pos, b.radius, b.dmg, b.owner, b.def.id)
 			fx_event.emit("timebomb_pop", b.pos, Vector2.ZERO, b.radius, 0.5, b.def.id, b.level)
+			if b.def.kind == SpellDef.Kind.TIMEBOMB and not b.def.kit.is_empty() and b.def.kit.has("end"):
+				kit.run("end", b.def, b.level, b.owner, b.pos, {"dmg": b.dmg})
 		k -= 1

@@ -152,7 +152,13 @@ const DEFAULT_MAP := "park"
 ## start_run() does not reset it, so restart() and PLAY AGAIN keep the map.
 var map_id := DEFAULT_MAP
 const DEFAULT_WAVES := preload("res://content/wave_config.tres")
-static var PROGRESSION: ProgressionConfig = preload("res://content/progression_config.tres")   # (not const: the editor folds a const before the resource script is attached and reports parse errors)
+static var PROGRESSION: ProgressionConfig = _progression()   # (not const: the editor folds a const before the resource script is attached and reports parse errors)
+
+## The progression config with every fusion / evolution .tres on disk added to its pools (ProgressionConfig.discover).
+static func _progression() -> ProgressionConfig:
+	var pc: ProgressionConfig = preload("res://content/progression_config.tres")
+	pc.discover()
+	return pc
 
 var run_seed: int = 0
 var tick: int = 0

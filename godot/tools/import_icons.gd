@@ -79,8 +79,29 @@ func _init() -> void:
 		elif a == "--no-tres":
 			tres = false
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/icons"))
+	# Auto-map (2026-12-19): fusion_<id>.png -> content/fusions/<id>.tres and evo_<id>.png -> content/evolutions/<id>.tres for every
+	# PNG in the source folder, so a new fusion needs no line in MAP. --only=a,b limits the run to those result ids (parallel-safe).
+	var map := MAP.duplicate()
+	for f in DirAccess.get_files_at(src):
+		var stem := f.get_basename()
+		for pre in [["fusion_", "res://content/fusions/"], ["evo_", "res://content/evolutions/"]]:
+			if stem.begins_with(pre[0]) and not map.has(stem):
+				var tres_path: String = pre[1] + stem.substr(pre[0].length()) + ".tres"
+				if FileAccess.file_exists(tres_path):
+					map[stem] = tres_path
+	var only := []
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):
+			for x in a.substr(7).split(","):
+				only.append(x)
+	if not only.is_empty():
+		var keep := {}
+		for k in map:
+			if only.has(String(k).trim_prefix("fusion_").trim_prefix("evo_")) or only.has(k):
+				keep[k] = map[k]
+		map = keep
 	var found := 0
-	for id in MAP:
+	for id in map:
 		var path := src.path_join(id + ".png")
 		if not FileAccess.file_exists(path):
 			print("missing: ", id)
@@ -96,8 +117,8 @@ func _init() -> void:
 		found += 1
 		print("imported: ", id)
 		if tres and FileAccess.file_exists(out + ".import"):
-			_hook(MAP[id], out)
-	print("icons imported: %d / %d" % [found, MAP.size()])
+			_hook(map[id], out)
+	print("icons imported: %d / %d" % [found, map.size()])
 	quit()
 
 func _key_magenta(img: Image) -> void:

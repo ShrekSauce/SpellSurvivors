@@ -6,6 +6,7 @@ extends Node
 const SolidChecks := preload("res://tests/solid_checks.gd")   # the 2026-12-18 blocking pass: chests, altars, shrines, objective props and totems are solid
 const LootChecks := preload("res://tests/loot_checks.gd")   # the 2026-12-18 loot pass: chest sizes, Luck, reroll / discard
 const NewSpellsTest := preload("res://tests/new_spells_test.gd")   # the eight 2026-12-18 base spells (a separate file)
+const FusionKitTest := preload("res://tests/fusion_kit_test.gd")   # composed fusions / evolutions (core/spell_kit.gd), data driven
 
 var fails := 0
 
@@ -118,6 +119,9 @@ func _run() -> void:
 	if "--solidonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 blocking pass block
 		await SolidChecks.new().run(self)
 		return
+	if "--fusionkitonly" in OS.get_cmdline_user_args():   # dev: just the composed fusions (tests/fusion_kit_test.gd)
+		await FusionKitTest.new().run(self)
+		return
 	if "--newspellsonly" in OS.get_cmdline_user_args():   # dev: just the 2026-12-18 base spells block
 		await NewSpellsTest.new().run(self)
 		return
@@ -142,6 +146,7 @@ func _run() -> void:
 	await LootChecks.new().run(self)   # tests/loot_checks.gd
 	await SolidChecks.new().run(self)   # tests/solid_checks.gd
 	await NewSpellsTest.new().run(self)   # tests/new_spells_test.gd: the eight 2026-12-18 base spells, Wisp -> Traps
+	await FusionKitTest.new().run(self)   # tests/fusion_kit_test.gd: every composed fusion / evolution (FUSION_MATRIX.md)
 	await _drop_checks()
 	# Starting spells and wizard data.
 	for pair in [["orbit", "bolt"], ["kiln", "fireball"], ["rime", "nova"], ["clover", "thornline"], ["volt", "chain_spark"], ["dusk", "moon_glaive"]]:
@@ -2017,15 +2022,17 @@ func _crowd(p: PlayerState) -> void:
 func _fusions_and_evolutions() -> void:
 	var cfg := Sim.PROGRESSION
 	Sim.fusion_odds_override = 1.0
-	_check(cfg.fusion_pool.size() >= 8 and cfg.fusion_pool.size() == 18, "%d fusions defined" % cfg.fusion_pool.size())
-	_check(cfg.evolution_pool.size() == 9, "%d evolutions defined (one per base spell)" % cfg.evolution_pool.size())
+	var composed := cfg.fusion_pool.filter(func(f): return f.ability == "kit").size()
+	_check(cfg.fusion_pool.size() - composed == 18, "%d fusions defined (18 hand-built + %d composed)" % [cfg.fusion_pool.size(), composed])
+	_check(cfg.evolution_pool.size() >= 9, "%d evolutions defined (one per base spell at most)" % cfg.evolution_pool.size())
 	var bases := {}
 	for d in cfg.spell_pool:
 		bases[d.id] = true
 	var evolved_from := {}
 	for e in cfg.evolution_pool:
 		evolved_from[e.evolves_from] = true
-	_check(evolved_from.size() == 9 and evolved_from.keys().all(func(b): return bases.has(b)), "each of the 9 base spells has exactly one evolution")
+	_check(evolved_from.size() == cfg.evolution_pool.size() and evolved_from.keys().all(func(b): return bases.has(b)),
+		"each of the %d evolving base spells has exactly one evolution" % evolved_from.size())
 	for f in cfg.fusion_pool:
 		_check(f.is_fusion() and f.fusion_parents.size() == 2 and bases.has(f.fusion_parents[0]) and bases.has(f.fusion_parents[1]) \
 			and f.max_level == 5 and f.icon != null and f.ability != "", "%s is a valid fusion (%s + %s, levels 1-5, icon)" % [f.id, f.fusion_parents[0], f.fusion_parents[1]])

@@ -157,9 +157,9 @@ func _build_streaks() -> void:
 		mi.visible = false
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-		_streaks.append({"mi": mi, "mat": m, "t0": -10.0, "life": 0.2})
+		_streaks.append({"mi": mi, "mat": m, "t0": -10.0, "life": 0.2, "w": 0.16})
 
-func _streak(from: Vector2, to: Vector2, col: Color, life: float) -> void:
+func _streak(from: Vector2, to: Vector2, col: Color, life: float, width := 0.16) -> void:
 	var d := to - from
 	var len := d.length()
 	if len < 0.05:
@@ -174,6 +174,7 @@ func _streak(from: Vector2, to: Vector2, col: Color, life: float) -> void:
 	st.t0 = _clock
 	st.life = life
 	st.col = col
+	st.w = width
 	mi.visible = true
 
 func _tick_streaks() -> void:
@@ -188,7 +189,7 @@ func _tick_streaks() -> void:
 		var c: Color = st.col
 		var a := 1.0 - u
 		st.mat.albedo_color = Color(lerpf(c.r, 1.0, 0.55), lerpf(c.g, 1.0, 0.55), lerpf(c.b, 1.0, 0.55), a * a)
-		var w := 0.16 * (1.0 - u * 0.7)
+		var w: float = st.w * (1.0 - u * 0.7)
 		mi.scale = Vector3(w, w, mi.scale.z)
 
 func _build_props() -> void:
@@ -369,6 +370,10 @@ func _on_fx(fx: String, pos: Vector2, dir: Vector2, size: float, time: float, sp
 			if not _busy():
 				_streak(pos, pos + dir, col, 0.28)
 				Vfx.play("hit_tick", pos + dir, {"color": col.lightened(0.4), "height": 0.9})
+		"kit_ray":   # a composed fusion's lingering straight ray: wider and longer than a hop streak
+			_streak(pos, pos + dir, col, maxf(time, 0.15), clampf(size * 1.4, 0.16, 0.9))
+			if not _busy():
+				Vfx.play("hit_tick", pos + dir, {"color": col.lightened(0.4), "height": 1.0})
 
 func _drop_trap(pos: Vector2) -> void:
 	var best := -1

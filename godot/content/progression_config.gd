@@ -29,6 +29,47 @@ extends Resource
 @export var fusion_level := 8          # parents must be at this level (their max)
 @export var evolve_tome_level := 5     # the tome must be at this level (its max)
 
+## Auto-discovery (2026-12-19, docs/FUSION_MATRIX.md): every SpellDef in res://content/fusions/ and res://content/evolutions/ joins
+## fusion_pool / evolution_pool, so adding a fusion is ONE new .tres (no shared list to edit). The pools listed in the .tres keep
+## their order and come first; discovered ones follow, sorted by file name. Skipped: `enabled = false`, and recipes whose parents
+## are not in spell_pool (the retired Wisp Familiar's Ember Sprites / Wisp Choir). Idempotent; Sim calls it once at load.
+const FUSION_DIR := "res://content/fusions/"
+const EVOLUTION_DIR := "res://content/evolutions/"
+var _discovered := false
+
+func discover() -> void:
+	if _discovered:
+		return
+	_discovered = true
+	if OS.get_cmdline_user_args().has("--no-discovery"):   # balance A/B runs: the game as it was before composed fusions
+		return
+	var bases := {}
+	for d in spell_pool:
+		bases[d.id] = true
+	var have := {}
+	for d in fusion_pool + evolution_pool:
+		have[d.id] = true
+	for dir in [FUSION_DIR, EVOLUTION_DIR]:
+		var files: Array = []
+		for f in ResourceLoader.list_directory(dir):
+			var name := String(f).trim_suffix(".remap")
+			if name.ends_with(".tres") or name.ends_with(".res"):
+				files.append(name)
+		files.sort()
+		for f in files:
+			var d := load(dir + f) as SpellDef
+			if d == null or have.has(d.id) or not d.enabled:
+				continue
+			if dir == FUSION_DIR:
+				if d.fusion_parents.size() != 2 or not bases.has(d.fusion_parents[0]) or not bases.has(d.fusion_parents[1]):
+					continue
+				fusion_pool.append(d)
+			else:
+				if not bases.has(d.evolves_from):
+					continue
+				evolution_pool.append(d)
+			have[d.id] = true
+
 @export_group("Build layer")
 @export var spell_slots := 4           # spells a wizard can hold (the starting spell counts)
 @export var tome_slots := 4            # distinct tomes (passives) a wizard can hold

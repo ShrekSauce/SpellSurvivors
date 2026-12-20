@@ -44,6 +44,10 @@ func _ready() -> void:
 		if a.begins_with("--only="):
 			only = a.substr(7)
 	var base_cache := {}
+	if "--budget" in OS.get_cmdline_user_args():
+		await _budget(only)
+		get_tree().quit()
+		return
 	if "--bases" in OS.get_cmdline_user_args():   # every base spell in the card pool: level 1 and level 8 damage over SECS
 		for d in Sim.PROGRESSION.spell_pool:
 			if only != "" and not only.split(",").has(d.id):
@@ -71,3 +75,45 @@ func _ready() -> void:
 		var v: float = await _dmg([e.id], [1])
 		print("EVO    %-16s base    %6.0f  evolved %6.0f  ratio %.2f" % [e.id, base_cache[e.evolves_from], v, v / maxf(base_cache[e.evolves_from], 1.0)])
 	get_tree().quit()
+
+## Power budget (docs/FUSION_MATRIX.md, "Balance rule"): with A, B = the two parents' damage at level 8 in this arena and
+## S = the median level-8 damage of all base spells (what the freed slot is worth once something is maxed in it), a fusion at
+## level 1 must land in  [1.25 x max(A, B),  A + B + S]  (better than either parent alone, not better than both plus the slot);
+## an evolution at level 1 in [1.5, 2.6] x its base at level 8. Prints every recipe with its window and flags the outliers.
+##   godot --headless --path . res://tests/dps_probe.tscn -- --budget [--only=id,id]
+func _budget(only: String) -> void:
+	var l8 := {}
+	for d in Sim.PROGRESSION.spell_pool:
+		l8[d.id] = await _dmg([d.id], [8])
+	var vals: Array = l8.values()
+	vals.sort()
+	var slot: float = vals[vals.size() / 2]
+	print("BUDGET slot value S = median base L8 = %.0f (%.1f/s)" % [slot, slot / SECS])
+	var flagged := 0
+	var n := 0
+	for f in Sim.PROGRESSION.fusion_pool:
+		if only != "" and not only.split(",").has(f.id):
+			continue
+		var a: float = l8[f.fusion_parents[0]]
+		var b: float = l8[f.fusion_parents[1]]
+		var lo := 1.25 * maxf(a, b)
+		var hi := a + b + slot
+		var v: float = await _dmg([f.id], [1])
+		var tag := "ok" if v >= lo and v <= hi else ("LOW" if v < lo else "HIGH")
+		flagged += 0 if tag == "ok" else 1
+		n += 1
+		print("BUDGET fusion %-16s %-5s F1 %7.0f  window [%7.0f, %7.0f]  x(A+B) %.2f  %s%s" % [f.id, tag, v, lo, hi, v / maxf(a + b, 1.0),
+			"composed" if f.ability == "kit" else "hand-built", "" if tag == "ok" else "  <-- outlier"])
+	for e in Sim.PROGRESSION.evolution_pool:
+		if only != "" and not only.split(",").has(e.id):
+			continue
+		var b: float = l8[e.evolves_from]
+		var v: float = await _dmg([e.id], [1])
+		var r := v / maxf(b, 1.0)
+		var tag := "ok" if r >= 1.5 and r <= 2.6 else ("LOW" if r < 1.5 else "HIGH")
+		flagged += 0 if tag == "ok" else 1
+		n += 1
+		print("BUDGET evo    %-16s %-5s E1 %7.0f  base L8 %7.0f  ratio %.2f (window 1.50-2.60)  %s%s" % [e.id, tag, v, b, r,
+			"composed" if e.ability == "kit" else "hand-built", "" if tag == "ok" else "  <-- outlier"])
+	print("BUDGET %d recipes, %d outside the window" % [n, flagged])
+

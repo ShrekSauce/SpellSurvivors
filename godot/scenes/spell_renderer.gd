@@ -52,6 +52,14 @@ func _color_of(spell_id: String) -> Color:
 		_colors[spell_id] = d.color if d else Vfx.COL_BOLT
 	return _colors[spell_id]
 
+var _child_colors := {}
+func _child_color_of(spell_id: String) -> Color:
+	if not _child_colors.has(spell_id):
+		var d := Sim.spell_def(spell_id)
+		var other: SpellDef = Sim.spell_def(d.fusion_parents[1]) if d and d.fusion_parents.size() == 2 else null
+		_child_colors[spell_id] = other.color if other else _color_of(spell_id)
+	return _child_colors[spell_id]
+
 ## Drawn size / tail multipliers of a spell's projectiles (SpellDef.proj_size / proj_tail: Ricochet draws a big ball, short tail).
 var _looks := {}
 func _look_of(spell_id: String) -> Vector2:
@@ -76,6 +84,11 @@ func _draw_projectiles(f: float) -> void:
 	var lvl := pm.level
 	for i in n:
 		var p := prev[i].lerp(pos[i], f)
+		if lvl[i] >= ProjectileManager.CHILD_LEVEL:   # a composed fusion's child shot: a small bolt in the second parent's colour
+			var lc := Vfx.bolt_level(lvl[i] - ProjectileManager.CHILD_LEVEL)
+			Vfx.write_bolt(_buf, i, Vector3(p.x, SHARD_HEIGHT, p.y), vel[i], _child_color_of(src[i]),
+				lc["size"] * 0.7, lc["intensity"], fposmod(i * 0.37, 1.0), lc["tail_mul"])
+			continue
 		var lv := Vfx.bolt_level(lvl[i])
 		var look := _look_of(src[i])
 		Vfx.write_bolt(_buf, i, Vector3(p.x, SHARD_HEIGHT, p.y), vel[i], _color_of(src[i]),

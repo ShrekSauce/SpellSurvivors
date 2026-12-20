@@ -31,6 +31,17 @@ const CFG := {
 	"traps": {"level": 4, "rate": 1.4, "alive": 12, "walk": 0.55, "at_x": -3.0, "at_z": -1.0},
 	"ricochet": {"level": 4, "rate": 1.6, "alive": 16, "cd": 0.7, "hp": 4.0, "ring": [4.0, 7.0]},
 	"time_bomb": {"level": 4, "rate": 1.4, "alive": 12, "cd": 0.7},
+	"arc_bolt": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"living_conduit": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"prism_pulse": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"thunderclap": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"wildfire_vines": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"storm_comet": {"level": 3, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"storm_lord": {"level": 2, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"eclipse_glaive": {"level": 2, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"starfall_volley": {"level": 2, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"cataclysm": {"level": 2, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
+	"radiant_lance": {"level": 2, "rate": 1.8, "alive": 16, "cd": 0.4, "hp": 5.0, "ring": [4.0, 7.0]},
 }
 
 var _spell_id := "bolt"
@@ -59,7 +70,7 @@ func _ready() -> void:
 			_warmup = float(a.substr(9))
 		elif a.begins_with("--cam-dist="):
 			_cam = float(a.substr(11))
-	_cfg = CFG.get(_spell_id, {})
+	_cfg = CFG.get(_spell_id, _cfg_for(_spell_id))
 	if not level_given:
 		_level = int(_cfg.get("level", DEFAULT_LEVEL))
 	_cam = float(_cfg.get("cam", _cam))
@@ -77,6 +88,30 @@ func _ready() -> void:
 		elif "visible" in c:
 			c.visible = false
 	_setup.call_deferred(arena)
+
+## A fusion / evolution with no CFG line: tools/data/clip_cfg/<id>.json ({"cfg": {...}, "line": "..."}) if it exists (one file per spell,
+## so parallel work never edits a shared table), else the CFG of the base spell whose kind it is (a composed spell's delivery is its
+## leading parent's kind, so it frames the same way), with a denser crowd.
+func _cfg_for(id: String) -> Dictionary:
+	var path := "res://tools/data/clip_cfg/%s.json" % id
+	if FileAccess.file_exists(path):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if j is Dictionary and j.has("cfg"):
+			return j["cfg"]
+	var d := Sim.spell_def(id)
+	if d != null:
+		for base in Sim.PROGRESSION.spell_pool:
+			if base.kind == d.kind and CFG.has(base.id):
+				# A composed spell hits harder and its parts happen around its targets: a denser, tougher, closer crowd so
+				# they happen on screen (a clip_cfg json overrides all of this).
+				var c: Dictionary = CFG[base.id].duplicate()
+				c["alive"] = maxi(int(c.get("alive", 12)), 24)
+				c["rate"] = maxf(float(c.get("rate", 1.4)), 4.0)
+				c["hp"] = float(c.get("hp", HP_MULT)) * 6.0
+				if not c.has("walk"):
+					c["ring"] = [3.0, 6.0]
+				return c
+	return {}
 
 func _setup(arena: Node) -> void:
 	await get_tree().physics_frame

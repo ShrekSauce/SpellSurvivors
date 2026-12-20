@@ -223,6 +223,77 @@ func _on_fx_event(fx: String, pos: Vector2, _dir: Vector2, size: float, time: fl
 			Vfx.play("nova_cast", pos, {"radius": size, "color": col, "level": level})
 		"choir_pulse":
 			Vfx.play("nova_cast", pos, {"radius": size, "color": col, "level": 1})
+		_:
+			if fx.begins_with("kit_"):
+				_kit_fx(fx.substr(4), pos, _dir, size, time, spell_id, col, level)
+
+## Composed fusions (SpellKit payloads): "kit_<look>" events. A look ending in "_b" is tinted with the second parent's colour, so a
+## fusion's payload reads as the other spell's contribution. Shapes reuse the library effects; nothing here is spell specific.
+func _kit_fx(look: String, pos: Vector2, dir: Vector2, size: float, time: float, spell_id: String, col: Color, level: int) -> void:
+	if look.ends_with("_b"):
+		look = look.trim_suffix("_b")
+		col = _alt_color(spell_id, col)
+	match look:
+		"burst":
+			if _cheap():
+				return
+			Vfx.play("bolt_hit", pos, {"color": col, "level": level, "height": 0.8, "size": clampf(size * 0.8, 0.4, 2.5)})
+		"nova":
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("nova_cast", pos, {"radius": size, "color": col, "level": level})
+		"fire", "ember":
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("fire_blast", pos, {"radius": size, "color": col, "level": level, "intensity": 0.7 if look == "ember" else 1.0})
+		"bomb":
+			Vfx.play("fire_blast", pos, {"radius": size * 0.6, "color": col, "level": 3, "intensity": 1.1})
+			Vfx.play("nova_cast", pos, {"radius": size, "color": col.lightened(0.2), "level": 2})
+		"spark":
+			if _cheap():
+				return
+			Vfx.play("bolt_hit", pos, {"color": col, "level": level, "height": 1.0, "size": 1.1})
+			Vfx.play("hit_tick", pos, {"color": Color.WHITE, "height": 1.0})
+		"thorn":
+			if Vfx.active_count() > BUSY:
+				return
+			Vfx.play("thorn_spike", pos, {"color": col, "size": size / 0.75})
+		"pull":
+			Vfx.play("nova_cast", pos, {"radius": size, "color": col.darkened(0.2), "level": 1})
+		"ray":
+			pass   # drawn by SpellFx (a lingering straight ray)
+		_:
+			if _look_plugins().has(look):   # scenes/kit_looks/<batch>.gd: new looks without editing this file
+				if not _cheap():
+					_look_plugins()[look].play(look, pos, dir, size, time, col, level)
+			elif not _cheap():
+				Vfx.play("bolt_hit", pos, {"color": col, "level": level, "height": 0.8, "size": 0.8})
+
+const LOOK_DIR := "res://scenes/kit_looks"
+var _looks = null   # look name -> plug-in instance (scenes/kit_looks/*.gd: const LOOKS := [...]; func play(look, pos, dir, size, time, col, level))
+func _look_plugins() -> Dictionary:
+	if _looks == null:
+		_looks = {}
+		var files: Array = Array(ResourceLoader.list_directory(LOOK_DIR)).filter(func(f): return String(f).ends_with(".gd"))
+		files.sort()
+		for f in files:
+			var pi = load(LOOK_DIR + "/" + f).new()
+			for l in pi.LOOKS:
+				_looks[l] = pi
+	return _looks
+
+var _alts := {}
+## The second parent's colour of a fusion (the base spell's for an evolution): the tint of "_b" looks and kit child shots.
+func _alt_color(spell_id: String, fallback: Color) -> Color:
+	if not _alts.has(spell_id):
+		var d := Sim.spell_def(spell_id)
+		var other: SpellDef = null
+		if d and d.fusion_parents.size() == 2:
+			other = Sim.spell_def(d.fusion_parents[1])
+		elif d and d.evolves_from != "":
+			other = Sim.spell_def(d.evolves_from)
+		_alts[spell_id] = other.color if other else fallback
+	return _alts[spell_id]
 
 ## FUSED!: a big gold burst in the result spell's colour (the HUD adds the banner).
 func _on_spell_fused(_pid: int, pos: Vector2, result_id: String, _parents: PackedStringArray) -> void:

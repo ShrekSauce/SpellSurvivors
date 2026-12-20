@@ -872,3 +872,44 @@ Playtest (about four friends, online co-op): "15 minutes in and it has barely sc
 - **Not verified.** The balance runs are on frozen snapshots with the other pass's solid props switched off (`_sync_props` disabled in the snapshot only; with them on, the bot stranded on graveyard and died by 2 minutes), so props are unmeasured. The last two edits above and the endless-boss return length (aimed at 60 to 90 s) were not run through the bot. A real boss phase change over the network is covered by `net_fx_test.sh` (host and client both reach phase 4, shield seen, bar passes every gate, add waves seen, one boss body).
 - **For 👤:** keep the loot pass's one-item chests with these easing dials, or restore the old odds and take the dials back (`quota_scale`, `enemy_damage_scale`, `base_max_hp`)? And whether to push melee past 50 % by cutting ranged enemy counts.
 
+
+## Spell roster decisions (2026-12-19, 👤) — NOTED, NOT YET APPLIED TO THE GAME
+
+The user asked for these to be written down and shown on the spell review page, with **no game changes yet**.
+
+- 👤 **Cut six of the new base spells:** Trail, Delayed Blasts, Mega Bomb, Traps, Ricochet, Time Bomb ("I don't like any of the other new spells"). **Tentacle Slap and Garlic stay.** The roster becomes 10 base spells: Magic Bolt, Arcane Orbit, Frost Nova, Fireball, Chain Spark, Thornline, Spirit Beam, Moon Glaive, Tentacle Slap, Garlic.
+  - 🤖 Follows from this when applied: Cinder Mines (Traps + Fireball) and Rune Minefield (Traps evolution) go with Traps; Wisp Familiar was already replaced by Traps, so its legacy mapping needs a new target; clips, icons, tips and tests for the six go too.
+- 👤 **No standalone evolutions.** A spell only changes by being combined with another spell. The in-game "evolve at max level" step is to be removed (9 evolutions live today).
+  - 🤖 Open: what a maxed spell with no partner does (nothing, or keeps taking the endless basic boosts).
+- 👤 **Frost Nova is too similar to Garlic** (both are an area around the wizard). Garlic stays; Frost Nova keeps its idea but must play differently. New design not decided; ideas are collected on the review page (`rework_nova`).
+- 👤 Earlier the same day: a fusion for **every pair** of base spells, each with a video on the review page. With the cuts this means 10 spells = 45 pairs (not 120), and no evolutions.
+- 🤖 Review page (`review/index.html`) updated on 2026-12-19: the six cut spells and every fusion involving them are hidden, the Evolution section is gone, and Frost Nova / Garlic carry a "to rework" note. `review/data.js` still holds the old data; the page filters it.
+
+## Playtest notes for later (2026-12-19, 👤) — NOTED, NOT YET APPLIED
+
+The user asked for these to be written down only; no game changes yet.
+
+- 👤 **Controller double input (bug):** on a friend's Steam Deck / Steam controller every press registered twice ("whenever you press left, it would press left twice"), at least in menus. 🤖 Likely suspects: Steam Input sending both a gamepad event and an emulated keyboard/d-pad event, or stick + d-pad both mapped and both firing, or our own repeat logic in `core/pad.gd` / `scenes/ui/kbd_nav.gd`. Needs a per-direction debounce that ignores a second source within a few frames. Not reproducible here without the hardware.
+- 👤 **Difficulty is still wrong; the last push overshot.** "Everything getting shields and stuff, it's just kind of made it crazy." The diagnosis in the user's words:
+  - Everything dies too fast, so the player kills the whole wave before anything can melee them. **Enemies are not hitting you in melee.**
+  - **Too many ranged attacks**, especially late ("range attack hell"), and already early on.
+  - Wanted feel: even one minute in, waves should **push** you with melee pressure; you don't want to take the hit, so you have to move around them.
+- 👤 **How to work on difficulty from now on:** do NOT do a whole-game pass. Tune only the **first 2-3 minutes**, get that right with the user, then move to the next segment. Whole-game passes take too long to build and to test.
+- 👤 **Between-run progression must not be the same thing as coins.** The player earns a currency between runs and buys upgrades with it; it should be based on **performance**, not on coins picked up, and it should get its **own name** (not "coins"/"gold") because sharing the name is confusing.
+  - 🤖 Today: the banked amount is already computed from kills, level reached, time survived and a win bonus, not from coins picked up; but it is shown as "gold", the same word as the in-run coin counter. So this is mostly a rename plus making the end-of-run screen show how the reward was earned. New name to be chosen with the user.
+- 👤 **Treasure Goblin dies far too easily.** It should take as long to kill as an elite.
+
+## Fusion matrix (2026-12-19)
+- **Scope after the roster decision above:** 10 spells = 45 pairs, no evolutions, nothing new built yet. `docs/FUSION_MATRIX.md` holds the design for all 45 (17 live kept as they are, 28 designed, Nova row provisional, Cinder Mines goes with Traps), the balance rule, the how-to and four batches of 7.
+- **Framework kept (no composed spell ships):** `core/spell_kit.gd` (hooks → reusable parts, host-side, deterministic, existing replicated events only, no net change), plug-in parts in `core/kit_ops/`, plug-in looks in `scenes/kit_looks/`, auto-discovery of `content/fusions/*.tres` in `ProgressionConfig.discover()`, a data-driven test `tests/fusion_kit_test.gd`, a budget mode in `tests/dps_probe.gd --budget`, per-spell clip config files (`tools/data/clip_cfg/<id>.json`) and a lock-safe merge in `record_spell_clip.py`. Every new code path runs only for a def with a non-empty `kit`; no live def has one.
+- **Removed the same day:** 15 Ricochet-row composed fusions and 2 evolutions (Perpetual Orb, Cluster Bomb) that were built and tested before the roster decision, with their icons and clips.
+- **Balance rule:** a fusion's level 1 in [1.25 × max(A, B), A + B + S] (A, B parents at level 8, S the median base at level 8), measured by `dps_probe --budget`. 13 of the 17 live fusions sit outside it (they were tuned by play); not changed.
+- **For 👤:** which flagged designs to keep (Static Ward, Frost Censer, the beam-spawning trio); whether 45 clips (about 25 MB) fit the build.
+
+## Relics: a third upgrade tier (2026-12-19, 👤) — NOTED, NOT YET APPLIED
+
+- 👤 Three tiers of upgrades: **Spells**, **Tomes**, and a third tier of one-off items with their own effect, obtained "the same way Megabonk does" its items (the "+1 jump" kind of upgrade). Name chosen by the user: **Relics**.
+- 👤 **Movement leaves the tomes.** Dash (Rush Rune), Blink (Blink Pearl), Alarm Bell, Pinwheel and Drifting Feather (dodge) all become Relics. Tomes are then pure stat upgrades.
+- 🤖 Reading of "the same way Megabonk does": relics are **found, not picked on level-up**: from map chests and from elite / champion / Treasure Goblin / objective rewards (and possibly a map merchant later); they take **no slot**, are not limited in number, can stack where it makes sense, and have rarities. Level-ups then offer only spells and tomes (plus fusions and basic boosts). To confirm with the user when this is built: whether chests still give spell/tome levels too, or only relics.
+- 🤖 Existing systems this touches: chest reel (already has rarity frames, reroll, discard, luck), `core/augments.gd` (per-spell modifiers from objectives; decide whether these fold into relics), shrine blessings, the 5 movement `content/stats/*.tres` tomes (dash, blink, alarm_bell, pinwheel, dodge), tome slot count, controller/keyboard binding of Space for Dash/Blink, the Grimoire.
+- 🤖 Open: a starting list of relics beyond the five movement ones (the tier needs maybe 15-25 to feel like a pool); whether two Space abilities (Dash and Blink) can both be held.

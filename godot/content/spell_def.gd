@@ -69,6 +69,10 @@ const MAX_LEVEL := 8
 @export var fx_power := 1.0
 @export var fx_radius := 0.0
 @export var blurb := ""               # one-line card text for the fused / evolved form
+## Composed fusions / evolutions (core/spell_kit.gd, docs/FUSION_MATRIX.md): `kind` is the delivery, this says what happens at its
+## hooks ("cast", "hit", "bounce", "end", "turn", "tick", "travel": a payload {"do": op, ...} or an Array of them) plus optional
+## "mods" (grow, speedup, fuse, bounces, hops, replace_end, shard_cd). Empty for every hand-coded spell. Set `ability = "kit"`.
+@export var kit: Dictionary = {}
 @export_group("Look (projectile spells)")
 @export var proj_size := 1.0          # multiplies the drawn size of this spell's projectiles (Ricochet draws a big ball)
 @export var proj_tail := 1.0          # ... and the length of their tail

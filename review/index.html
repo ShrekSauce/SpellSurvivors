@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Spell combination review</title>
-<meta name="claude:search" content="A review board for the spells of a wizard survivors game. Pick a base spell on the left, then mark each of its fusions and evolutions as makes sense, change it, or cut it, and type suggestions. Shows game screenshots for spells that exist and parent icons for proposed ones. An approval checklist for ability combos.">
+<meta name="claude:search" content="A review board for the spells of a wizard survivors game. Pick a base spell on the left, then mark each of its fusions as makes sense, change it, or cut it, and type suggestions. Shows game screenshots for spells that exist and parent icons for proposed ones. An approval checklist for ability combos.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,800&display=swap" rel="stylesheet">
@@ -68,6 +68,7 @@ button{font:inherit;color:inherit;cursor:pointer}
   display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);overflow:hidden}
 .card.v-yes{border-left-color:var(--yes)} .card.v-no{border-left-color:var(--no)} .card.v-change{border-left-color:var(--change)}
 .pic{background:#0a161c;min-height:170px;display:grid;place-items:center;position:relative}
+.pic{position:relative}.pic img.clip{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.cliptag{position:absolute;left:10px;bottom:10px;font:700 11px/1 system-ui,sans-serif;letter-spacing:.04em;padding:5px 8px;border-radius:6px;background:rgba(15,17,40,.78);color:#fff}
 .pic img.shot{width:100%;height:100%;object-fit:cover;aspect-ratio:16/9;cursor:zoom-in}
 .pair{display:flex;align-items:center;gap:12px;padding:18px}
 .pair .ico{width:72px;height:72px;border-radius:14px}
@@ -154,9 +155,17 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 <dialog id="out"><p style="margin:0 0 8px">Copy this and paste it into the chat.</p><textarea id="outText" readonly></textarea><div class="row"><button class="btn" id="outClose">Close</button></div></dialog>
 
 <script src="data.js"></script>
+<script src="matrix.js"></script>
 <script>
 "use strict";
 const LS = "spell-review-v1";
+// Decisions of 2026-12-19: six new spells are cut, and there are no standalone evolutions any more (spells only change by combining).
+const CUT = new Set(["trail", "blasts", "megabomb", "traps", "ricochet", "timebomb"]);
+BASES.splice(0, BASES.length, ...BASES.filter(b => !CUT.has(b.id)));
+FUSIONS.splice(0, FUSIONS.length, ...FUSIONS.filter(f => !CUT.has(f.a) && !CUT.has(f.b)));
+EVOS.length = 0;
+// The 2026-12-19 design table (docs/FUSION_MATRIX.md) replaces the older proposals: one design for every pair that is not in the game.
+FUSIONS.splice(0, FUSIONS.length, ...FUSIONS.filter(f => f.status === "live"), ...MATRIX.filter(m => !FUSIONS.some(f => f.status === "live" && ((f.a === m.a && f.b === m.b) || (f.a === m.b && f.b === m.a)))));
 const BY = Object.fromEntries(BASES.map(b => [b.id, b]));
 FUSIONS.forEach(f => { f.id = (f.status === "live" ? "f_" : "p_") + f.slug; f.kind = "fusion"; });
 EVOS.forEach(e => { e.kind = "evo"; e.status = "live"; });
@@ -166,7 +175,8 @@ BASES.forEach(b => { b.kind = "base"; b.rid = "n_" + b.id; });
 const ITEMS = [...BASES.filter(b => b.status === "new").map(b => ({ id: b.rid, name: b.name, kind: "new spell" })), ...EVOS, ...FUSIONS];
 const NAME = Object.fromEntries(ITEMS.map(i => [i.id, i.name]));
 BASES.forEach(b => { NAME["ideas_" + b.id] = "Ideas for " + b.name; NAME["tome_" + b.id] = "Tome for " + b.name; });
-BASES.forEach((a, i) => { NAME["evoidea_" + a.id] = "Evolution idea for " + a.name; BASES.slice(i + 1).forEach(b => NAME[pairId(a.id, b.id)] = a.name + " + " + b.name + " (no combination yet)"); });
+NAME["rework_nova"] = "Frost Nova rework (too close to Garlic)";
+BASES.forEach((a, i) => { BASES.slice(i + 1).forEach(b => NAME[pairId(a.id, b.id)] = a.name + " + " + b.name + " (no combination yet)"); });
 const ok = id => !!BY[id];
 
 let state = {};      // id -> {verdict, note}
@@ -259,23 +269,29 @@ function noteBox(id, ph) {
 }
 function link(bid) { return h("button", { onclick: () => go(bid) }, BY[bid].name); }
 function pairId(a, b) { return "pair_" + [a, b].sort().join("_"); }
+const CLIPS = { bolt: "bolt", orbit: "orbit", nova: "nova", fireball: "fireball", chain: "chain_spark", thorn: "thornline", beam: "spirit_beam", glaive: "moon_glaive", slap: "tentacle_slap", garlic: "garlic", trail: "trail", blasts: "delayed_blasts", megabomb: "mega_bomb", traps: "traps", ricochet: "ricochet", timebomb: "time_bomb" };
+const COMBO_CLIPS = new Set(["arc_bolt", "blizzard_halo", "bramble_guard", "cinder_mines", "crescent_halo", "ember_sprites", "frost_garden", "living_conduit", "meteor_lance", "prism_pulse", "satellite_battery", "seed_shot", "shatter_shot", "steam_burst", "storm_comet", "sun_wheel", "tesla_ring", "thunderclap", "wildfire_vines", "starfall_volley", "grand_orrery", "permafrost", "cataclysm", "storm_lord", "worldroot", "radiant_lance", "eclipse_glaive", "rune_minefield"]);
+function clipPic(file, name) { return h("div", { class: "pic" }, h("img", { class: "clip", loading: "lazy", src: "img/c_" + file + ".webp", alt: name + " in action (looping clip)" }), h("span", { class: "cliptag" }, "Looping clip")); }
 function noImg(label) { return h("div", { class: "pic noimg" }, h("div", null, h("b", null, "No image"), h("small", null, label))); }
 function parents(a, b) { return h("span", { class: "parents" }, icon(BY[a]), b ? h("i", null, "+") : null, b ? icon(BY[b]) : null); }
 function card(it) {
   const v = get(it.id).verdict, c = h("article", { class: "card" + (v ? " v-" + v : ""), "data-id": it.id });
   let pic, recipe, pill;
   if (it.kind === "evo") {
-    pic = it.noshot ? noImg("No screenshot taken yet") : shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name);
+    pic = COMBO_CLIPS.has(it.id.slice(2)) ? clipPic(it.id.slice(2), it.name) : it.noshot ? noImg("No screenshot taken yet") : shotOr("s_evo_" + it.id.slice(2) + ".jpg", it.name);
     recipe = h("div", { class: "recipe" }, parents(it.base), "Evolution: ", link(it.base), " at max level.");
     pill = h("span", { class: "pill" }, "In game · evolution");
   } else {
-    pic = it.status === "live" && !it.noshot ? shotOr("s_fuse_" + it.slug + ".jpg", it.name)
-      : noImg(it.status === "live" ? "No screenshot taken yet" : "Not built yet");
+    pic = it.status === "live" && COMBO_CLIPS.has(it.slug) ? clipPic(it.slug, it.name) : it.status === "live" && !it.noshot ? shotOr("s_fuse_" + it.slug + ".jpg", it.name)
+      : noImg(it.status === "live" ? "No screenshot taken yet" : "Not built yet, so no video");
     recipe = h("div", { class: "recipe" }, parents(it.a, it.b), "Fusion: ", link(it.a), " + ", link(it.b));
     pill = it.status === "live" ? h("span", { class: "pill" }, "In game · fusion") : h("span", { class: "pill new" }, "Proposed fusion");
   }
   c.append(pic, h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, it.name), pill), recipe,
-    h("p", { class: "desc" }, it.desc), verdictRow(it.id, c), noteBox(it.id, "Suggestion: what would you change, rename or swap?")));
+    h("p", { class: "desc" }, it.desc),
+    it.why ? h("p", { class: "like" }, "How it differs from its parents: " + it.why + ".") : null,
+    it.flag ? h("p", { class: "like" }, it.flag.includes("Nova") ? "Provisional: waits for the Frost Nova rework." : "Flagged: close to another fusion, may need a new idea.") : null,
+    verdictRow(it.id, c), noteBox(it.id, "Suggestion: what would you change, rename or swap?")));
   return c;
 }
 // A box for a pairing (or an evolution) that has nothing designed yet.
@@ -322,17 +338,23 @@ function drawMain() {
     h("div", { class: "head" }, h("h2", null, b.name), b.status === "new" ? h("span", { class: "pill new" }, b.maybe ? "New spell · built · maybe" : "New spell · built") : h("span", { class: "pill" }, b.leaving ? "In game · being removed" : "In game")),
     h("p", null, b.desc), h("p", { class: "like" }, "Plays like: " + b.like)));
   main.append(head);
-  main.append(h("article", { class: "card hero" }, b.shot ? shotOr(b.shot, b.name) : noImg("No screenshot of " + b.name + " on its own yet")));
+  const clip = CLIPS[b.id];
+  main.append(h("article", { class: "card hero" }, clip
+    ? h("div", { class: "pic" }, h("img", { class: "clip", src: "img/c_" + clip + ".webp", alt: b.name + " in action (looping clip)" }), h("span", { class: "cliptag" }, "Looping clip"))
+    : b.shot ? shotOr(b.shot, b.name) : noImg("No screenshot of " + b.name + " on its own yet")));
   if (b.status === "new") {
     const c = h("article", { class: "card" + (get(b.rid).verdict ? " v-" + get(b.rid).verdict : ""), style: "grid-template-columns:minmax(0,1fr)" });
     c.append(h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, "Keep " + b.name + " in the game?")), verdictRow(b.rid, c), noteBox(b.rid, "Suggestion: how should it behave, look or be named?")));
     main.append(c);
   }
   const items = itemsFor(cur), hide = i => onlyOpen && get(i.id).verdict;
-  const evo = items.find(i => i.kind === "evo");
-  main.append(h("div", { class: "sect" }, "Evolution"));
-  if (evo) { if (!hide(evo)) main.append(card(evo)); else main.append(h("div", { class: "empty" }, "Reviewed.")); }
-  else main.append(emptyCard("evoidea_" + cur, "No evolution yet", h("div", { class: "recipe" }, parents(cur), b.name + " at max level"), "Idea for " + b.name + "'s evolution"));
+  if (cur === "nova" || cur === "garlic") {
+    const c = h("article", { class: "card none", style: "grid-template-columns:minmax(0,1fr)" });
+    c.append(h("div", { class: "body" }, h("div", { class: "head" }, h("h3", null, "Frost Nova is too similar to Garlic"), h("span", { class: "pill new" }, "To rework")),
+      h("p", { class: "desc" }, "Both are an area around the wizard. Garlic stays as it is. Frost Nova keeps its idea but needs to play differently. Nothing has changed in the game yet."),
+      cur === "nova" ? noteBox("rework_nova", "How should Frost Nova be different from Garlic?") : h("div", { class: "recipe" }, "Write ideas on the ", link("nova"), " page.")));
+    main.append(c);
+  }
 
   const others = BASES.filter(x => x.id !== cur);
   const designed = others.filter(x => items.some(i => i.kind === "fusion" && (i.a === x.id || i.b === x.id))).length;
@@ -360,7 +382,7 @@ addEventListener("hashchange", () => { const id = location.hash.slice(1); if (ok
 function rows() {
   const lab = { yes: "Makes sense", change: "Change it", no: "Cut it", "": "Not reviewed" };
   const all = [...ITEMS.map(i => ({ id: i.id, kind: i.kind })), ...BASES.map(b => ({ id: "ideas_" + b.id, kind: "ideas" })),
-    ...Object.keys(NAME).filter(k => k.startsWith("pair_") || k.startsWith("evoidea_")).map(k => ({ id: k, kind: "ideas" }))];
+    ...Object.keys(NAME).filter(k => k.startsWith("pair_") || k.startsWith("rework_")).map(k => ({ id: k, kind: "ideas" }))];
   return [].concat(all.filter(r => r.kind !== "ideas" || get(r.id).note).map(r => ({ Item: NAME[r.id], Kind: r.kind, Verdict: r.kind === "ideas" ? "" : lab[get(r.id).verdict], Suggestion: get(r.id).note || "" })));
 }
 function resultText() {
